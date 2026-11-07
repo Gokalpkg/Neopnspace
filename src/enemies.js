@@ -2424,11 +2424,12 @@ export class PowerUp {
   }
 }
 
-// === ALTIN KOZMİK SANDIK (LUCKY CHEST) ===
+// === ALTIN KOZMİK SANDIK (LUCKY CHEST - 4 KADEMELİ) ===
 export class LuckyChest {
-  constructor(x, y) {
+  constructor(x, y, tier = 'common') {
     this.x = x;
     this.y = y;
+    this.tier = tier; // 'common' | 'rare' | 'epic' | 'legendary'
     this.radius = 20;
     this.toRemove = false;
     this.pulse = 0;
@@ -2462,40 +2463,62 @@ export class LuckyChest {
     const scale = 1 + Math.sin(this.pulse) * 0.08;
     ctx.scale(scale, scale);
 
-    // Dönen Altın Yörünge Enerji Halkası (Orbital Beacon Ring)
+    const isLegendary = this.tier === 'legendary';
+    const isEpic = this.tier === 'epic';
+    const isRare = this.tier === 'rare';
+
+    const ringStroke = isLegendary
+      ? 'rgba(255, 190, 11, 0.75)'
+      : (isEpic ? 'rgba(5, 255, 161, 0.75)' : (isRare ? 'rgba(191, 90, 242, 0.7)' : 'rgba(0, 240, 255, 0.65)'));
+
+    const haloFill = isLegendary
+      ? 'rgba(255, 190, 11, 0.25)'
+      : (isEpic ? 'rgba(5, 255, 161, 0.22)' : (isRare ? 'rgba(191, 90, 242, 0.22)' : 'rgba(0, 240, 255, 0.18)'));
+
+    // Dönen Yörünge Enerji Halkası (Orbital Beacon Ring)
     ctx.save();
     const ringPulse = Math.sin(this.pulse * 1.5);
-    ctx.strokeStyle = 'rgba(255, 190, 11, 0.65)';
+    ctx.strokeStyle = ringStroke;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.ellipse(0, 4, 22 + ringPulse * 3, 8, this.pulse * 0.7, 0, Math.PI * 2);
     ctx.stroke();
-    // Yörüngede dönen 2 mikro parıltı parçacığı
+
+    // Yörüngede dönen mikro parıltı parçacıkları
     const sparkAngle = this.pulse * 2.2;
     const spX = Math.cos(sparkAngle) * (22 + ringPulse * 3);
     const spY = 4 + Math.sin(sparkAngle) * 8;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(spX - 1.5, spY - 1.5, 3, 3);
+    if (isLegendary || isEpic) {
+      const spX2 = Math.cos(sparkAngle + Math.PI) * (22 + ringPulse * 3);
+      const spY2 = 4 + Math.sin(sparkAngle + Math.PI) * 8;
+      ctx.fillStyle = isLegendary ? '#ff0055' : '#ffd700';
+      ctx.fillRect(spX2 - 1.5, spY2 - 1.5, 3, 3);
+    }
     ctx.restore();
 
-    // Hacimsel Altın Radyal Hale
+    // Hacimsel Radyal Hale
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 190, 11, 0.22)';
+    ctx.fillStyle = haloFill;
     ctx.beginPath();
     ctx.arc(0, 0, 20 + Math.sin(this.pulse * 3) * 3, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // 8-bit Retro Piksel Lucky Chest (Altın Kozmik Sandık)
+    // 8-bit Retro Piksel Chest (Kademeye göre stilize)
     const p = 2.4;
-    const chestPalette = {
-      1: '#1c1917',
-      2: '#ffbe0b',
-      3: '#ffffff',
-      4: '#00f0ff',
-      5: '#ff3d00',
-      6: '#ffe600'
-    };
+    let chestPalette;
+    if (isLegendary) {
+      chestPalette = { 1: '#1c1917', 2: '#ffbe0b', 3: '#ffffff', 4: '#00f0ff', 5: '#ff3d00', 6: '#ffe600' };
+    } else if (isEpic) {
+      chestPalette = { 1: '#0a1d13', 2: '#05ffa1', 3: '#ffffff', 4: '#ffd700', 5: '#10b981', 6: '#6ee7b7' };
+    } else if (isRare) {
+      chestPalette = { 1: '#1e0c2b', 2: '#bf5af2', 3: '#ffffff', 4: '#00f0ff', 5: '#7c3aed', 6: '#e9d5ff' };
+    } else {
+      chestPalette = { 1: '#071521', 2: '#00f0ff', 3: '#ffffff', 4: '#38bdf8', 5: '#0284c7', 6: '#bae6fd' };
+    }
+
     const chestRows = [
       [0, 2, 2, 2, 2, 2, 0],
       [2, 3, 6, 6, 6, 3, 2],
@@ -2522,7 +2545,7 @@ export class LuckyChest {
     }
     ctx.restore();
 
-    // Merkezdeki Mavi Kristal Parıldaması
+    // Merkezdeki Kristal Parıldaması
     ctx.save();
     const gemPulse = Math.sin(this.pulse * 4);
     if (gemPulse > 0.4) {
@@ -2534,4 +2557,3 @@ export class LuckyChest {
     ctx.restore();
   }
 }
-

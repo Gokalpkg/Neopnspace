@@ -5857,9 +5857,16 @@ html, body {
   padding: 8px 12px;
   margin-bottom: 8px;
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: inset 0 0 12px rgba(255, 215, 0, 0.05);
+}
+
+.trophies-summary-stats {
+  display: flex;
   align-items: center;
   justify-content: space-around;
-  box-shadow: inset 0 0 12px rgba(255, 215, 0, 0.05);
+  width: 100%;
 }
 
 .trophies-summary-item {
@@ -6441,6 +6448,26 @@ html, body {
   will-change: transform, opacity;
 }
 
+.wheel-card.quantum-reactor-card {
+  background: radial-gradient(circle at 50% 25%, #0f1c38 0%, #060b18 75%, #02050e 100%) !important;
+  border: 2px solid rgba(0, 240, 255, 0.75) !important;
+  box-shadow: 0 0 45px rgba(0, 240, 255, 0.4), inset 0 0 30px rgba(0, 240, 255, 0.15) !important;
+  position: relative;
+  overflow: hidden;
+}
+
+.wheel-card.quantum-reactor-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: 
+    radial-gradient(circle at 50% 50%, rgba(0, 240, 255, 0.08) 0%, transparent 70%),
+    linear-gradient(rgba(0, 240, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 240, 255, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 20px 20px, 20px 20px;
+  pointer-events: none;
+}
+
 #lucky-wheel-modal:not(.hidden) .wheel-card.wheel-pop-in {
   animation: quantumCorePopIn 0.24s cubic-bezier(0.18, 0.89, 0.32, 1.25) forwards;
 }
@@ -6501,10 +6528,6 @@ html, body {
   -webkit-user-select: none !important;
   cursor: grab;
   transition: transform 0.08s ease-out;
-  image-rendering: -moz-crisp-edges;
-  image-rendering: -webkit-crisp-edges;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 #lucky-wheel-canvas.is-dragging {
@@ -6531,9 +6554,79 @@ html, body {
   pointer-events: none;
 }
 
+.quantum-laser-reticle {
+  transition: transform 0.08s cubic-bezier(0.2, 0.9, 0.4, 1.2);
+  transform-origin: 50% 0%;
+}
+
+.quantum-laser-reticle.needle-tick-right {
+  transform: translateX(-50%) rotate(13deg) scale(1.08) !important;
+}
+
+.quantum-laser-reticle.needle-tick-left {
+  transform: translateX(-50%) rotate(-13deg) scale(1.08) !important;
+}
+
 @keyframes wheelSwipeBounce {
   0%, 100% { transform: translateY(0); opacity: 0.85; }
   50% { transform: translateY(3px); opacity: 1; }
+}
+
+/* Google Play Games Achievements CTA Button */
+.trophy-pgs-btn {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: linear-gradient(135deg, rgba(5, 255, 161, 0.16) 0%, rgba(0, 240, 255, 0.08) 100%);
+  border: 1.5px solid #05ffa1;
+  border-radius: 8px;
+  color: #05ffa1;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 800;
+  font-size: 0.88rem;
+  letter-spacing: 1.2px;
+  padding: 10px 14px;
+  margin-top: 4px;
+  cursor: pointer;
+  box-shadow: 0 0 16px rgba(5, 255, 161, 0.22), inset 0 0 12px rgba(5, 255, 161, 0.08);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  text-shadow: 0 0 8px rgba(5, 255, 161, 0.5);
+  position: relative;
+  overflow: hidden;
+}
+
+.trophy-pgs-btn::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+  transition: left 0.6s ease;
+}
+
+.trophy-pgs-btn:hover, .trophy-pgs-btn:focus-visible {
+  background: linear-gradient(135deg, rgba(5, 255, 161, 0.28) 0%, rgba(0, 240, 255, 0.18) 100%);
+  box-shadow: 0 0 24px rgba(5, 255, 161, 0.45), inset 0 0 16px rgba(5, 255, 161, 0.15);
+  transform: translateY(-1px);
+  color: #ffffff;
+}
+
+.trophy-pgs-btn:hover::before {
+  left: 100%;
+}
+
+.trophy-pgs-btn:active {
+  transform: scale(0.98);
+  box-shadow: 0 0 12px rgba(5, 255, 161, 0.3);
+}
+
+.trophy-pgs-btn svg {
+  filter: drop-shadow(0 0 4px rgba(5, 255, 161, 0.6));
 }
 
 .leaderboard-card {
@@ -9829,7 +9922,6 @@ html, body {
 
 /* 1. FTUE Progressive Disclosure on Start Screen (Flights < 3) */
 #start-screen.ftue-first-flight #btn-ship-starup,
-#start-screen.ftue-first-flight #btn-lucky-wheel,
 #start-screen.ftue-first-flight #btn-endless,
 #start-screen.ftue-first-flight #btn-boss-rush,
 #start-screen.ftue-first-flight #mode-mutator,
@@ -10462,6 +10554,114 @@ body.ftue-active #btn-start {
   0% { transform: scale(1.04); box-shadow: 0 0 25px rgba(0, 240, 255, 0.6); }
   100% { transform: scale(1.10); box-shadow: 0 0 45px rgba(0, 240, 255, 0.95), 0 0 25px rgba(5, 255, 161, 0.7); }
 }
+
+/* === QUICK SYNERGY PICK & LEVEL QUEUE BADGE === */
+.quick-synergy-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  cursor: pointer;
+  letter-spacing: 0.5px;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.quick-synergy-pick-btn:hover {
+  transform: translateY(-1px) scale(1.02);
+  box-shadow: 0 0 20px rgba(5, 255, 161, 0.7) !important;
+}
+
+.quick-synergy-pick-btn:active {
+  transform: scale(0.96);
+}
+
+.level-queued-badge {
+  display: inline-block;
+  margin: 4px auto 6px auto;
+  padding: 3px 10px;
+  background: rgba(255, 190, 11, 0.18);
+  border: 1px solid #ffbe0b;
+  border-radius: 12px;
+  color: #ffbe0b;
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 1px;
+  box-shadow: 0 0 10px rgba(255, 190, 11, 0.35);
+  animation: levelQueuePulse 1.2s infinite alternate;
+}
+
+@keyframes levelQueuePulse {
+  0% { transform: scale(0.97); opacity: 0.85; }
+  100% { transform: scale(1.03); opacity: 1.0; }
+}
+
+/* Offline Earnings & Drone Miner Welcome Dialog */
+.offline-earnings-card {
+  position: relative;
+  background: radial-gradient(circle at 50% 10%, rgba(0, 240, 255, 0.15) 0%, rgba(7, 11, 25, 0.98) 75%);
+  border: 1.5px solid #00f0ff;
+  box-shadow: 0 0 35px rgba(0, 240, 255, 0.45), inset 0 0 25px rgba(0, 240, 255, 0.15);
+}
+
+.offline-bounty-box {
+  background: rgba(0, 240, 255, 0.06);
+  border: 1px solid rgba(0, 240, 255, 0.3);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.offline-double-btn {
+  background: linear-gradient(135deg, #ffd700 0%, #ffbe0b 100%) !important;
+  color: #030712 !important;
+  font-weight: 800 !important;
+  border-color: #ffe600 !important;
+  box-shadow: 0 0 20px rgba(255, 215, 0, 0.5) !important;
+}
+
+/* Rating Prompt Modal */
+.rating-prompt-card {
+  position: relative;
+  background: radial-gradient(circle at 50% 10%, rgba(255, 215, 0, 0.14) 0%, rgba(7, 11, 25, 0.98) 75%);
+  border: 1.5px solid #ffd700;
+  box-shadow: 0 0 35px rgba(255, 215, 0, 0.35), inset 0 0 20px rgba(255, 215, 0, 0.1);
+}
+
+.pixel-star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s cubic-bezier(0.18, 0.89, 0.32, 1.25);
+}
+
+.pixel-star-btn:hover {
+  transform: scale(1.25);
+}
+
+.pixel-star-btn:active {
+  transform: scale(0.9);
+}
+
+.pixel-star-btn.active svg polygon {
+  fill: #ffd700;
+  filter: drop-shadow(0 0 6px rgba(255, 215, 0, 0.8));
+}
+
+.pixel-star-btn.inactive svg polygon {
+  fill: #475569;
+  filter: none;
+}
+
+/* Pilot Referral & Challenge Banner */
+.lb-referral-banner {
+  box-shadow: 0 0 16px rgba(0, 240, 255, 0.2);
+  transition: border-color 0.2s ease;
+}
+
+.lb-referral-banner:hover {
+  border-color: rgba(0, 240, 255, 0.7);
+}
+
 
 
 

@@ -56,18 +56,18 @@ export const ECONOMY_FORMULAS = {
 
 // === ROGUELITE MATEMATİKSEL İLERLEME VE DENGE MERKEZİ ===
 export const XP_CURVE = {
-  base: 8,
-  linear: 7,
+  base: 14,
+  linear: 14,
   gemVariance: [0.7, 1.3],
   // Vampire Survivors & Survivor.io Kademeli Polinom Modeli:
-  // Seviye 1->2 (8 XP), 2->3 (15 XP), 3->4 (23 XP) ile oyuncuyu ısıtır.
-  // Seviye 4'ten itibaren katlanarak dikleşir (Seviye 5: 64 XP, Seviye 10: 307 XP, Seviye 15: 743 XP).
+  // Seviye 1->2 (14 XP), 2->3 (28 XP), 3->4 (50 XP) ile oyuncuyu bogmayan akici muharebe.
+  // Seviye 4'ten itibaren katlanarak diklesir (Seviye 4: 73 XP, Seviye 5: 104 XP).
   calcLevelXp(level) {
-    if (level <= 1) return 8;
-    if (level === 2) return 15;
-    if (level === 3) return 23;
+    if (level <= 1) return 14;
+    if (level === 2) return 28;
+    if (level === 3) return 50;
     const step = level - 3;
-    return Math.round(23 + step * 12 + Math.pow(step, 1.95) * 4.5);
+    return Math.round(50 + step * 18 + Math.pow(step, 1.95) * 4.5);
   }
 };
 

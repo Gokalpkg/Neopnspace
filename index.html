@@ -180,8 +180,8 @@
           </button>
         </div>
         <div class="menu-top-right">
-          <button id="btn-lucky-wheel" class="sound-icon-btn menu-header-btn pulse relative-btn" title="Kozmik Şans Çarkı" aria-label="Şans Çarkı" style="position: relative; border-color: rgba(255, 215, 0, 0.45); background: rgba(255, 215, 0, 0.12);">
-            <svg class="pixel-icon pixel-icon-md" viewBox="0 0 12 12"><path d="M5 0h2v2H5zM5 10h2v2H5zM0 5h2v2H0zM10 5h2v2h-2zM2 2h2v2H2zM8 2h2v2H8zM2 8h2v2H2zM8 8h2v2H8z" fill="#ffd700"/><rect x="5" y="5" width="2" height="2" fill="#fff"/></svg>
+          <button id="btn-lucky-wheel" class="sound-icon-btn menu-header-btn pulse relative-btn" title="Kuantum Reaktörü" aria-label="Kuantum Reaktörü" data-i18n-title="lucky_wheel_title" data-i18n-aria="lucky_wheel_title" style="position: relative; border-color: rgba(0, 240, 255, 0.45); background: rgba(0, 240, 255, 0.12);">
+            <svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#00f0ff" stroke-width="1.6"/><circle cx="8" cy="8" r="3.5" fill="none" stroke="#c084fc" stroke-width="1.2"/><circle cx="8" cy="8" r="1.8" fill="#00f0ff"/><rect x="7" y="0" width="2" height="2" fill="#00f0ff"/><rect x="7" y="14" width="2" height="2" fill="#00f0ff"/><rect x="0" y="7" width="2" height="2" fill="#00f0ff"/><rect x="14" y="7" width="2" height="2" fill="#00f0ff"/></svg>
             <span id="wheel-badge-dot" class="badge-dot" style="position: absolute; top: -1px; right: -1px;"></span>
           </button>
           <div class="crystals-pill clickable-pill" id="btn-menu-crystals" title="Pilot Atölyesi" data-i18n-title="crystals_tooltip">
@@ -587,11 +587,11 @@
           </svg>
         </div>
         <h2 class="game-title quantum-title" style="color: #00f0ff; font-size: 1.4rem; letter-spacing: 1px; margin-bottom: 2px;" data-i18n="quantum_core_title">KUANTUM REAKTÖRÜ</h2>
-        <div id="wheel-status-subtitle" style="font-size: 0.82rem; color: #94a3b8; margin-bottom: 12px;" data-i18n="quantum_core_sub">Aşırı Yüklü Tekillik Haznesi • Günde 1 Kez Çevir</div>
+        <div id="wheel-status-subtitle" style="font-size: 0.82rem; color: #94a3b8; margin-bottom: 12px;" data-i18n="quantum_core_sub">Aşırı Yüklü Tekillik Haznesi • Günde 3 Hak</div>
 
         <div class="wheel-stage-container quantum-stage-container" style="position: relative; width: 260px; height: 260px; margin: 0 auto 14px;">
           <!-- Lazer Hedefleme Retikülü & Plazma Probu -->
-          <div class="quantum-laser-reticle" style="position: absolute; top: -14px; left: 50%; transform: translateX(-50%); z-index: 10;">
+          <div id="quantum-laser-reticle" class="quantum-laser-reticle" style="position: absolute; top: -14px; left: 50%; transform: translateX(-50%); z-index: 10;">
             <svg width="32" height="36" viewBox="0 0 32 36">
               <defs>
                 <linearGradient id="quantumLaserGrad" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -619,8 +619,18 @@
           <span><span style="color:#c084fc;"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="vertical-align:middle; margin-right:2px;"><path d="M5 0L1 6h4l-1 4 5-6H5l1-4z" fill="#c084fc"/></svg>ŞARJ:</span> 8%</span>
         </div>
 
+        <div class="quantum-drone-status" style="margin-bottom: 9px; background: rgba(0, 240, 255, 0.08); border: 1px solid rgba(0, 240, 255, 0.25); border-radius: 6px; padding: 6px 10px; display: flex; justify-content: space-between; align-items: center; font-family: 'Rajdhani', sans-serif;">
+          <div style="text-align: left;">
+            <div style="font-size: 0.72rem; color: #00f0ff; letter-spacing: 0.5px; font-weight: 700;" data-i18n="quantum_drone_title">OTONOM DRON MADENCİSİ</div>
+            <div id="quantum-drone-timer" style="font-size: 0.78rem; color: #f8fafc; font-weight: 600;">Dolum: 04:00:00 • 0 / 150 CR</div>
+          </div>
+          <button id="btn-quantum-drone-claim" class="neon-btn-secondary" style="padding: 4px 10px; font-size: 0.74rem; margin: 0; min-height: auto;" type="button">
+            <span id="quantum-drone-claim-text">TOPLA (+0)</span>
+          </button>
+        </div>
+
         <div style="display:flex; justify-content:center; margin-bottom:8px;">
-          <button id="wheel-fast-toggle" type="button" class="wheel-fast-toggle-btn" title="4.3s animasyonu 0.38s hızlı moda geçirir">
+          <button id="wheel-fast-toggle" type="button" class="wheel-fast-toggle-btn" title="Hızlı çevirme modu" data-i18n-title="wheel_fast_toggle_hint">
             <svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="margin-right:4px;"><path d="M6 1L2 5h3l-1 4 4-4H5l1-4z" fill="#ffbe0b"/></svg>
             <span id="wheel-fast-toggle-text">HIZLI ÇEVİR: KAPALI</span>
           </button>
@@ -633,6 +643,78 @@
         <button id="btn-close-wheel" class="neon-btn-secondary" style="margin-top: 4px;" data-i18n="btn_close">KAPAT</button>
       </div>
     </div>
+
+    <!-- Çevrimdışı Kristal Karşılaması (Autonomous Drone Offline Harvest Modal) -->
+    <div id="offline-earnings-modal" class="modal-overlay hidden">
+      <div class="modal-card offline-earnings-card" style="max-width: 360px; text-align: center;">
+        <div class="modal-icon" style="margin-bottom: 6px;">
+          <svg class="pixel-icon pixel-icon-xxl" viewBox="0 0 16 16">
+            <circle cx="8" cy="8" r="7" fill="none" stroke="#00f0ff" stroke-width="1.8"/>
+            <path d="M4 8h8M8 4v8" stroke="#05ffa1" stroke-width="1.6"/>
+            <circle cx="8" cy="8" r="2.5" fill="#ffd700"/>
+          </svg>
+        </div>
+        <h2 class="game-title" style="color: #00f0ff; font-size: 1.35rem; margin-bottom: 2px;" data-i18n="offline_earnings_title">OTONOM DRON MADENCİSİ</h2>
+        <div class="offline-earnings-subtitle" style="font-size: 0.8rem; color: #94a3b8; margin-bottom: 14px;" data-i18n="offline_earnings_sub">ÇEVRİMDİŞİ İKMAL PROTOKOLÜ</div>
+        
+        <div class="offline-bounty-box" style="background: rgba(0, 240, 255, 0.07); border: 1.5px solid rgba(0, 240, 255, 0.35); border-radius: 10px; padding: 14px 12px; margin-bottom: 16px;">
+          <div class="offline-duration-chip" style="display: inline-block; background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(0, 240, 255, 0.25); border-radius: 12px; padding: 3px 10px; font-size: 0.72rem; color: #38bdf8; font-weight: 700; margin-bottom: 8px;">
+            <span id="offline-duration-text">YOKLUK: 4s 00d</span>
+          </div>
+          <div class="offline-crystal-amount" style="display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 8px;">
+            <svg class="pixel-icon pixel-icon-lg" viewBox="0 0 12 12"><path d="M4 1h4v1H4zM2 2h8v2H2zM1 4h10v2H1zM2 6h8v2H2zM3 8h6v2H3zM4 10h4v1H4zM5 11h2v1H5z" fill="#00f0ff"/><path d="M4 3h4v4H4z" fill="#ffffff"/></svg>
+            <span id="offline-crystal-count" style="font-family: 'Rajdhani', sans-serif; font-size: 1.8rem; font-weight: 800; color: #ffd700; text-shadow: 0 0 12px rgba(255, 215, 0, 0.6);">+150 CR</span>
+          </div>
+          <p id="offline-bounty-msg" class="offline-bounty-msg" style="font-size: 0.85rem; color: #e2e8f0; line-height: 1.35; margin: 0;" data-i18n="offline_earnings_msg">Komutan, sen yokken dronların 150 kristal topladı!</p>
+        </div>
+
+        <div class="offline-actions-row" style="display: flex; flex-direction: column; gap: 8px;">
+          <button id="btn-offline-double" class="neon-btn pulse offline-double-btn" type="button" style="width: 100%; padding: 10px;">
+            <span class="btn-shimmer-badge" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
+              <svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10"><polygon points="2,1 8,5 2,9" fill="#000000"/></svg>
+              <span data-i18n="offline_btn_double">2X REKLAM İLE KATLA</span>
+            </span>
+            <span id="offline-double-amount" style="font-size: 0.88rem; font-weight: 800; color: #020617; margin-left: 6px;">(+300 CR)</span>
+          </button>
+          <button id="btn-offline-claim" class="neon-btn-secondary offline-claim-btn" type="button" style="width: 100%;" data-i18n="offline_btn_claim">
+            TOPLA
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Görev Değerlendirmesi & In-App Review Modalı -->
+    <div id="rating-prompt-modal" class="modal-overlay hidden">
+      <div class="modal-card rating-prompt-card" style="max-width: 340px; text-align: center;">
+        <div class="modal-icon" style="margin-bottom: 6px;">
+          <svg class="pixel-icon pixel-icon-xxl" viewBox="0 0 16 16">
+            <polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/>
+          </svg>
+        </div>
+        <h2 class="game-title" style="color: #ffd700; font-size: 1.35rem; margin-bottom: 2px;" data-i18n="rating_title">GÖREV DEĞERLENDİRMESİ</h2>
+        <div style="font-size: 0.8rem; color: #94a3b8; margin-bottom: 12px;" data-i18n="rating_sub">YILDIZ FİLOSU GERİ BİLDİRİMİ</div>
+        <p style="font-size: 0.86rem; color: #f8fafc; line-height: 1.4; margin-bottom: 14px;" data-i18n="rating_msg">
+          Komutan, Neon Space deneyimini nasıl buldun? 5 yıldız vererek filomuzu galakside zirveye taşı!
+        </p>
+
+        <!-- 5 Pixel Stars Interactive Row -->
+        <div class="rating-stars-row" id="rating-stars-container" style="display: flex; justify-content: center; gap: 8px; margin-bottom: 16px;">
+          <button type="button" class="pixel-star-btn active" data-star="1" aria-label="1 Yıldız" style="background:none; border:none; padding:4px; cursor:pointer;"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/></svg></button>
+          <button type="button" class="pixel-star-btn active" data-star="2" aria-label="2 Yıldız" style="background:none; border:none; padding:4px; cursor:pointer;"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/></svg></button>
+          <button type="button" class="pixel-star-btn active" data-star="3" aria-label="3 Yıldız" style="background:none; border:none; padding:4px; cursor:pointer;"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/></svg></button>
+          <button type="button" class="pixel-star-btn active" data-star="4" aria-label="4 Yıldız" style="background:none; border:none; padding:4px; cursor:pointer;"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/></svg></button>
+          <button type="button" class="pixel-star-btn active" data-star="5" aria-label="5 Yıldız" style="background:none; border:none; padding:4px; cursor:pointer;"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/></svg></button>
+        </div>
+
+        <button id="btn-rating-submit" class="neon-btn pulse" style="width: 100%; margin-bottom: 8px;" type="button" data-i18n="rating_btn_submit">
+          5 YILDIZ VER (PLAY STORE)
+        </button>
+        <button id="btn-rating-later" class="neon-btn-secondary" style="width: 100%;" type="button" data-i18n="rating_btn_later">
+          DAHA SONRA
+        </button>
+      </div>
+    </div>
+
 
     <!-- Global Lider Tablosu (Leaderboard) Modalı -->
     <div id="leaderboard-modal" class="modal-overlay hidden">
@@ -698,6 +780,17 @@
           <div id="leaderboard-list" class="leaderboard-list-container"></div>
         </div>
 
+        <!-- Arkadaşını Çağır & Pilot Kodu Paylaşım Protokolü -->
+        <div class="lb-referral-banner" style="margin: 8px 0; background: linear-gradient(90deg, rgba(0, 240, 255, 0.12), rgba(255, 190, 11, 0.12)); border: 1px solid rgba(0, 240, 255, 0.35); border-radius: 8px; padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <div style="text-align: left;">
+            <div style="font-size: 0.74rem; color: #00f0ff; font-weight: 700; letter-spacing: 0.5px;" data-i18n="referral_banner_title">ARKADAŞINI ÇAĞIR (+150 CR)</div>
+            <div style="font-size: 0.78rem; color: #e2e8f0;"><span data-i18n="referral_pilot_code_label">Pilot Kodun:</span> <strong id="lb-pilot-code-tag" style="color: #ffd700; letter-spacing: 1px;">#NEON-XXXX</strong></div>
+          </div>
+          <button id="btn-share-pilot-challenge" class="neon-btn pulse" style="padding: 6px 12px; font-size: 0.78rem; min-height: auto;" type="button" data-i18n="referral_btn_share">
+            MEYDAN OKU
+          </button>
+        </div>
+
         <!-- Kariyer Kayıtları Görünümü (Career Records Tab) -->
         <div id="lb-career-view" class="lb-career-view hidden">
           <!-- Dinamik kariyer istatistikleri -->
@@ -744,6 +837,16 @@
           <span data-i18n="lb_profile_title">PİLOT PROFİLİ</span>
           <span id="lb-profile-rank-tag" class="lb-hud-rank-inline">#...</span>
         </h3>
+
+        <div class="profile-pilot-code-box" style="margin-bottom: 12px; background: rgba(0, 240, 255, 0.08); border: 1px dashed rgba(0, 240, 255, 0.4); border-radius: 8px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center;">
+          <div style="text-align: left;">
+            <div style="font-size: 0.70rem; color: #94a3b8;" data-i18n="referral_pilot_code_label">Pilot Kodun:</div>
+            <div id="profile-pilot-code-tag" style="color: #ffd700; font-weight: 800; font-family: 'Rajdhani', sans-serif; font-size: 0.95rem; letter-spacing: 1px;">#NEON-XXXX</div>
+          </div>
+          <button id="btn-profile-share-code" class="neon-btn-secondary" style="font-size: 0.72rem; padding: 4px 8px; min-height: auto;" type="button" data-i18n="referral_btn_share">
+            PAYLAŞ (+150 CR)
+          </button>
+        </div>
         
         <div style="text-align: left; margin-bottom: 10px;">
           <label style="font-size: 0.72rem; color: #94a3b8; font-weight: 700;" data-i18n="lb_callsign_label">ÇAĞRI KODU (İSİM):</label>
@@ -772,6 +875,7 @@
             <svg class="pixel-icon pixel-icon-md" viewBox="0 0 10 10" style="margin: 0 4px;"><polygon points="5,0 6.5,3.5 10,5 6.5,6.5 5,10 3.5,6.5 0,5 3.5,3.5" fill="#ffbe0b"/></svg>
           </div>
           <h2 data-i18n="levelup_title">SEVİYE ATLADIN!</h2>
+          <span id="level-queued-badge" class="level-queued-badge hidden">+1 SIRADA</span>
           <p data-i18n="levelup_subtitle">Gemine bir yükseltme seç</p>
           <p class="role-hint" data-i18n="card_role">This flight only.</p>
         </div>
@@ -790,6 +894,10 @@
         </div>
 
         <div class="upgrade-footer-actions" style="margin-top: 10px; display: flex; justify-content: center; gap: 8px; flex-wrap: wrap;">
+          <button id="btn-quick-synergy-pick" type="button" class="neon-btn-primary quick-synergy-pick-btn" style="font-size: 0.82rem; padding: 6px 14px; background: linear-gradient(135deg, #05ffa1, #00f0ff); color: #070B19; font-weight: 700; border: none; box-shadow: 0 0 14px rgba(5, 255, 161, 0.45);">
+            <svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="margin-right:4px"><polygon points="5,0 6.5,3.5 10,5 6.5,6.5 5,10 3.5,6.5 0,5 3.5,3.5" fill="#070B19"/></svg>
+            <span id="quick-synergy-pick-text" data-i18n="btn_quick_synergy">HIZLI SEÇ / EN İYİ SİNERJİ</span>
+          </button>
           <button id="btn-reroll-cards" class="neon-btn-secondary" style="font-size: 0.82rem; padding: 6px 14px;">
             <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12" style="margin-right:4px"><path d="M1 4h2V2h6v2h2v6H9v2H3v-2H1V4z" fill="#1e293b" stroke="#00f0ff" stroke-width="1"/><circle cx="4" cy="5" r="1" fill="#fff"/><circle cx="8" cy="5" r="1" fill="#fff"/><circle cx="6" cy="7" r="1" fill="#fff"/><circle cx="4" cy="9" r="1" fill="#fff"/><circle cx="8" cy="9" r="1" fill="#fff"/></svg> <span data-i18n="levelup_reroll">KARTLARI YENİLE</span> (<span id="reroll-count-val">0</span>)
           </button>
@@ -953,8 +1061,8 @@
           </div>
           <div id="pause-quest-content" class="pause-quest-content">
             <div class="pause-quest-title-row">
-              <span id="pause-quest-title" class="pause-quest-title">25 Düşman Yok Et (0/25)</span>
-              <span id="pause-quest-reward" class="pause-quest-reward">+12 Kristal</span>
+              <span id="pause-quest-title" class="pause-quest-title" data-i18n="pause_quest_wait">Meydan okuma bekleniyor...</span>
+              <span id="pause-quest-reward" class="pause-quest-reward">--</span>
             </div>
             <div class="pause-quest-bar-track">
               <div id="pause-quest-bar-fill" class="pause-quest-bar-fill" style="width: 0%;"></div>
@@ -982,7 +1090,7 @@
           </button>
           <div class="vol-panel">
             <div class="vol-label-row">
-              <span>SES</span>
+              <span data-i18n="settings_audio">SES</span>
               <strong id="pause-sound-readout">8/8</strong>
             </div>
             <div id="pause-sound-steps" class="vol-steps"></div>
@@ -990,7 +1098,7 @@
           <button id="btn-pause-bgm" class="sound-menu-btn" type="button"><span id="pause-bgm-text">MÜZİK: AÇIK</span></button>
           <div class="vol-panel">
             <div class="vol-label-row">
-              <span>TİTREŞİM</span>
+              <span data-i18n="settings_vibration">TİTREŞİM</span>
               <strong id="pause-vibrate-readout">8/8</strong>
             </div>
             <div id="pause-vibrate-steps" class="vol-steps"></div>
@@ -1019,7 +1127,7 @@
               <span class="hangar-sub-badge" data-i18n="hangar_sub">TERSANESİ VE ATÖLYE</span>
               <h2 class="hangar-main-title" data-i18n="hangar_title">UZAY HANGARI</h2>
             </div>
-            <button id="btn-hangar-close-x" class="hangar-close-x" title="Kapat">✕</button>
+            <button id="btn-hangar-close-x" class="hangar-close-x" title="Kapat" data-i18n-title="btn_close_title">X</button>
           </div>
           <div class="hangar-currency-bar">
             <div class="crystals-pill">
@@ -1068,7 +1176,7 @@
         </div>
 
         <div id="boosters-container" class="hangar-boosters-view hidden">
-          <p class="role-hint" data-i18n="booster_role">One flight. Then it is gone.</p>
+          <p class="role-hint" data-i18n="booster_role">Tek uçuş. Sonra biter.</p>
         </div>
 
         <div id="tech-tab-view" class="tech-tab-view hidden">
@@ -1118,22 +1226,22 @@
             </div>
 
             <!-- Atölye Sıfırlama ve Kristal İade Butonu (Reroll / Reset) -->
-            <button id="btn-reset-tech" class="tech-reset-btn" title="Tüm kalıcı geliştirmeleri sıfırlar ve harcanan tüm kristalleri eksiksiz iade eder">
+            <button id="btn-reset-tech" class="tech-reset-btn" title="Tüm kalıcı geliştirmeleri sıfırlar ve harcanan tüm kristalleri eksiksiz iade eder" data-i18n-title="reset_tech_title">
               <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12" style="margin-right:5px;"><path d="M6 1a5 5 0 1 0 4.5 2.8L9.2 4.5A3.5 3.5 0 1 1 6 2.5V4l3-2.5L6 0v1z" fill="#ffbe0b"/></svg>
               <span data-i18n="ui_reset_workshop">ATÖLYEYİ SIFIRLA (İADE AL)</span>
             </button>
-            <button id="btn-open-codex-from-tech" class="tech-reset-btn" style="border-color: #00f0ff; color: #00f0ff;" title="10 Silah Evrim Tarifini ve Sinerji Rehberini Görüntüle">
+            <button id="btn-open-codex-from-tech" class="tech-reset-btn" style="border-color: #00f0ff; color: #00f0ff;" title="10 Silah Evrim Tarifini ve Sinerji Rehberini Görüntüle" data-i18n-title="codex_tech_title">
               <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12" style="margin-right:5px;"><path d="M2 1h8v10H2z" fill="none" stroke="#00f0ff" stroke-width="1.4"/><path d="M4 4h4M4 6h4M4 8h3" stroke="#ffbe0b" stroke-width="1.2"/></svg>
               <span data-i18n="tab_codex">EVRİM KODEKSİ</span>
             </button>
           </div>
 
           <div class="tech-workshop-toolbar">
-            <p class="role-hint" style="margin:0;" data-i18n="workshop_role">Permanent. Stays on every flight.</p>
+            <p class="role-hint" style="margin:0;" data-i18n="workshop_role">Kalıcı. Her uçuşta durur.</p>
             <div id="tech-buy-mult-bar" class="tech-buy-mult-bar" role="group" aria-label="Toplu Yükseltme Çarpanı">
               <button type="button" class="tech-mult-btn active" data-mult="1">1x</button>
               <button type="button" class="tech-mult-btn" data-mult="5">5x</button>
-              <button type="button" class="tech-mult-btn" data-mult="max">MAX</button>
+              <button type="button" class="tech-mult-btn" data-mult="max" data-i18n="tech_mult_max">MAKS</button>
             </div>
           </div>
           <div id="tech-container" class="tech-grid">
@@ -1145,7 +1253,7 @@
             <div class="mastery-title">
               <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M6 0l2 4h4l-3 3 1 5-4-2-4 2 1-5-3-3h4z" fill="#ffbe0b"/></svg>
               <span data-i18n="mastery_title">PİLOT SİBER-MATRİS USTALIK AĞACI</span>
-              <span class="role-hint" data-i18n="mastery_role">A small bonus when a flight starts.</span>
+              <span class="role-hint" data-i18n="mastery_role">Uçuş başında küçük bir pay. İkinci atölye değil.</span>
             </div>
             <div id="mastery-grid" class="mastery-grid">
               <!-- Dinamik olarak game.js'den doldurulacak -->

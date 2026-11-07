@@ -1,122 +1,104 @@
-# 🚀 NEON SPACE SURVIVOR - GOOGLE PLAY STORE YÜKLEME VE YAYINLAMA REHBERİ
+# NEON SPACE: GALAXY SURVIVOR (v1.8.5 - versionCode: 63)
+# GOOGLE PLAY CONSOLE YUKLEME VE YAYINLAMA REHBERI
 
-Bu klasör, oyununuzu Google Play Store'a yüklemeniz için gereken **tüm dosyaları, görselleri ve kopyala-yapıştır metinleri** eksiksiz olarak içerir.
+Bu klasor, oyununuzun en guncel dijital imzali AAB paketini, yuksek cozunurluklu pazarlama gorsellerini, A/B testi ikonlarini ve 10 dilde hazir magaza metinlerini eksiksiz icerir.
 
 ---
 
-## 📁 KLASÖRDEKİ DOSYALAR
-| Dosya | Boyut / Tür | Nereye Yüklenecek? |
+## 1. YAYINLANACAK DOSYALAR VE YUKLEME ADRESLERI
+
+| Dosya | Boyut / Cozunurluk | Nereye Yuklenecek? (Google Play Console) |
 |---|---|---|
-| `app-release.aab` | 16.3 MB AAB Paketi | **Sürümler (Production) -> Yeni Sürüm Oluştur** |
-| `01_app_icon_512x512.png` | 512 x 512 px PNG | **Ana Mağaza Girişi -> Uygulama Simgesi** |
-| `02_feature_graphic_1024x500.png` | 1024 x 500 px PNG | **Ana Mağaza Girişi -> Öne Çıkan Görsel** |
-| `03_screenshot_1_hangar.png` | 1080 x 1920 px PNG | **Ana Mağaza Girişi -> Telefon Ekran Görüntüleri** |
-| `04_screenshot_2_boss_combat.png` | 1080 x 1920 px PNG | **Ana Mağaza Girişi -> Telefon Ekran Görüntüleri** |
-| `05_screenshot_3_lucky_chest.png` | 1080 x 1920 px PNG | **Ana Mağaza Girişi -> Telefon Ekran Görüntüleri** |
-| `06_screenshot_4_weapon_evolution.png` | 1080 x 1920 px PNG | **Ana Mağaza Girişi -> Telefon Ekran Görüntüleri** |
-| `privacy-policy.html` | Canlı Web Sayfası | **Uygulama İçeriği -> Gizlilik Politikası** |
+| `app-release.aab` | 20.3 MB (Dijital Imzali) | **Surumler (Production) -> Yeni Surum Olustur** |
+| `01_app_icon_512x512.png` | 512 x 512 px PNG | **Ana Magaza Girisi -> Uygulama Simgesi (Varyant A)** |
+| `icon_ab_test_variant_b_512.png` | 512 x 512 px PNG | **Magaza Girisi Denemeleri (A/B Testi Varyant B)** |
+| `02_feature_graphic_1024x500.png` | 1024 x 500 px PNG | **Ana Magaza Girisi -> One Cikan Gorsel** |
+| `03_screenshot_1_hangar.png` | 1080 x 1920 px PNG | **Ana Magaza Girisi -> Telefon Ekran Goruntuleri (1)** |
+| `04_screenshot_2_boss_combat.png` | 1080 x 1920 px PNG | **Ana Magaza Girisi -> Telefon Ekran Goruntuleri (2)** |
+| `05_screenshot_3_lucky_chest.png` | 1080 x 1920 px PNG | **Ana Magaza Girisi -> Telefon Ekran Goruntuleri (3)** |
+| `06_screenshot_4_weapon_evolution.png` | 1080 x 1920 px PNG | **Ana Magaza Girisi -> Telefon Ekran Goruntuleri (4)** |
+| `privacy-policy.html` | Canli Gizlilik Politikasi | **Uygulama Icerigi -> Gizlilik Politikasi URL** |
 
 ---
 
-## 🔗 CANLI GİZLİLİK POLİTİKASI LİNKİNİZ (PRIVACY POLICY URL)
-Google Play Console'un istediği canlı web linki:
+## 2. ADIM ADIM PLAY STORE'A SURUM YUKLEME
+
+### Adim 1: Yeni Surum Olusturma
+1. [Google Play Console](https://play.google.com/console) panelinize giris yapin.
+2. Sol menuden **Surumler (Production)** veya **Uretim** sekmesine tiklayin.
+3. Sag ustteki **"Yeni surum olustur"** (Create new release) butonuna basin.
+
+### Adim 2: AAB Paketini Yukleme
+1. Bilgisayarinizdan su dosyayi surukleyip birakin:
+   `C:\Users\USER\Desktop\YEPISYENI\play_store_assets\app-release.aab`
+   *(Veya `android\app\build\outputs\bundle\release\app-release.aab`)*
+2. Dosyanin basariyla yuklendigini ve surumun **1.8.5 (63)** olarak dogrulandigini gorun.
+
+### Adim 3: Surum Notlarini Yapistirma (Release Notes)
+
+#### Turkce (tr-TR):
+```text
+- Pacing ve Savas Dengesi: Ilk seviyelerdeki sik duraklamalar giderildi; savas akisi kesintisiz ve akici hale getirildi.
+- Hizli Sinerji Secimi: Seviye atlama ekranina tek tikla en iyi silah kombinasyonunu alan "Hizli Sec" butonu eklendi.
+- 4 Kademeli Kozmik Sandik: Siradan kargodan Efsanevi Buyuk Ikramiyeye kadar yukselen sok dalgalari, isik sutunlari ve devasa oduller!
+- Kuantum Madenci Dron & Cevrimdisi Kazanc: Siz yokken dronlariniz kristal biriktirir.
+- 10 Efsanevi Silah Evrimi ve performans iyilestirmeleri.
 ```
-https://gokalpkg.github.io/Neopnspace/privacy-policy.html
+
+#### Ingilizce (en-US):
+```text
+- Combat Pacing Overhaul: Smooth, continuous early combat flow without jarring interruptions.
+- Quick Synergy Pick: Instantly draft optimal evolution components with a single tap.
+- 4-Tier Quantum Chests: Escalating pixel shockwaves, light pillars, and mythic jackpot bounties!
+- Quantum Drone Miner & Offline Bounties: Idle crystals collected while away.
+- 10 Mythic Weapon Evolutions & performance optimizations.
 ```
-*(Yedek Link: `https://raw.githubusercontent.com/Gokalpkg/Neopnspace/main/privacy-policy.html`)*
+
+### Adim 4: Incelemeye Gonderme
+1. Sag alttaki **"Kaydet"** (Save) butonuna basin.
+2. **"Surumu incele"** (Review release) butonuna tiklayin.
+3. Herhangi bir engelleyici hata (0 Error) olmadigini gorup **"Uretim kanalina cikisi baslat"** butonuna basarak Google onayina gonderin.
 
 ---
 
-## 📝 1. MAĞAZA METİNLERİ (KOPYALA - YAPIŞTIR)
+## 3. GLOBAL MAGAZA METINLERI (%95 TR TUZAGINI KIRMA)
 
-### Uygulama Adı (Maksimum 30 Karakter):
-```
-Neon Space Survivor
-```
+10 farkli dilde hazirlanan tum baslik, kisa aciklama ve detayli ASO metinleri tek bir dosyada toplanmistir:
+- Dosya: `play_store_assets/KOPYALA_YAPISTIR_METINLER.txt`
+- Ayrintili Rehber: `play_store_assets/GLOBAL_STORE_LISTINGS.md`
 
-### Kısa Açıklama (Maksimum 80 Karakter):
-```
-Neon uzay derinliklerinde hayatta kal, filoları yok et ve gemini geliştir!
-```
-
-### Tam Açıklama (Full Description):
-```markdown
-Neon Space Survivor ile retro-fütüristik ve neon ışıklı kozmik bir hayatta kalma mücadelesine hazır olun!
-
-Uzayın derinliklerinde acımasız düşman filoları ve devasa amiral gemileri üzerinize akın ediyor. Geminizi geliştirin, ölümcül silah sinerjilerini keşfedin ve sonsuz uzay dalgalarına karşı hayatta kalın!
-
-ÖNE ÇIKAN OYUN ÖZELLİKLERİ:
-⚡ Yoğun Rogue-lite Aksiyonu: Her koşuda farklı yetenek kombinasyonları ve dinamik savaş taktikleri.
-🚀 Güçlü Silah Evrimleri: Plazma Lazeri, Güdümlü Mikro-Füzeler, EMP Şok Dalgaları ve Tesla Fırtınası.
-🌌 Efsanevi Boss Savaşları: Devasa amiral gemilerine karşı taktiksel kaçışlar ve nihai saldırılar.
-💎 Hangar & Kalıcı Geliştirmeler: Kazandığınız kristallerle geminizin zırhını, hızını ve teknolojisini kalıcı olarak yükseltin.
-🎁 Şanslı Uzay Sandıkları: Bossları yenerek gizemli uzay sandıklarını açın, efsanevi yükseltmeleri ve nadir ganimetleri toplayın!
-🎵 Retro Synthwave Atmosferi: Büyüleyici neon görseller, synthwave müzikler ve tatmin edici patlama efektleri.
-
-Neon evreninde hayatta kalabilecek misin? Hemen indir, motorları ateşle ve savaşa katıl!
-```
+Google Play Console -> **Ana Magaza Girisi** -> **Cevirileri Yonet** sekmesinden:
+1. **Ingilizce (en-US / en-GB)** (ABD / Ingiltere pazari)
+2. **Portekizce (pt-BR)** (Brezilya arcade pazari)
+3. **Ispanyolca (es-419 / es-ES)** (Latin Amerika / Ispanya)
+4. **Almanca (de-DE)** (Almanya / Avusturya)
+5. **Japonca (ja-JP)** (Danmaku / Shmup anavatani)
+6. **Korece (ko-KR)** (Guney Kore mobil aksiyon pazari)
+7. **Fransizca (fr-FR)**
+8. **Cince (zh-TW & zh-CN)**
+metinlerini ilgili dillere yapistirarak global organik aramalarda aninda indekslenmeyi saglayin.
 
 ---
 
-## 🛡️ 2. UYGULAMA İÇERİĞİ & POLİTİKA ANKETLERİ CEVAPLARI
+## 4. IKON A/B TESTI ILE DONUSUMU %25'E CIKARMA
 
-Google Play Console sol menüsünde **"Politika ve Programlar" -> "Uygulama içeriği"** sekmesindeki sorulara verilecek kesin cevaplar:
-
-### 1. Gizlilik Politikası (Privacy Policy)
-* **URL:** `https://gokalpkg.github.io/Neopnspace/privacy-policy.html`
-
-### 2. Reklamlar (Ads)
-* **Cevap:** `Evet, uygulamam reklam içeriyor` (Yes, my app contains ads).
-
-### 3. Uygulama Erişimi (App Access)
-* **Cevap:** `Tüm işlevler özel erişim olmadan kullanılabilir` (All functionality is available without special access).
-
-### 4. İçerik Derecelendirmesi (IARC Anketi)
-* **Kategori:** `Oyun (Game)`
-* **Şiddet / Kan:** `Hayır` (Sci-fi uzay gemisi lazer çatışması)
-* **Cinsellik / Kumar / Küfür:** `Hayır`
-* **Sonuç:** Otomatik olarak **PEGI 3+ / Everyone (E)** yaş sınırı rozeti alacaksınız.
-
-### 5. Hedef Kitle (Target Audience)
-* **Yaş Grupları:** `13-15`, `16-17` ve `18 yaş ve üzeri` kutucuklarını işaretleyin.
-* *(13 yaş altını işaretlemeyin; çocuk politikası zorunluluklarına girmemek için bu standarttır).*
-
-### 6. Veri Güvenliği (Data Safety) Formu
-* **Soru:** Uygulamanız herhangi bir kullanıcı verisi topluyor veya paylaşıyor mu?
-  * **Cevap:** `Evet`
-* **Soru:** Toplanan veriler aktarım sırasında şifreleniyor mu?
-  * **Cevap:** `Evet`
-* **Soru:** Kullanıcılar verilerinin silinmesini talep edebiliyor mu?
-  * **Cevap:** `Hayır` (Sunucu kaydı yok, yerel depolama var)
-* **Toplanan Veri Türü Seçimi:**
-  * **"Cihaz veya diğer kimlikler" (Device or other IDs)** kutucuğunu işaretleyin.
-* **Cihaz Kimlikleri Ayrıntıları:**
-  * Bu veri toplanıyor mu? -> `Evet`
-  * Bu veri paylaşılıyor mu? -> `Evet` (Google AdMob reklam ağıyla)
-  * İşleme amacı -> `Reklam veya pazarlama (Advertising or marketing)` ve `Dolandırıcılığı önleme / Güvenlik`.
+1. Google Play Console -> **Buyume (Store presence)** -> **Magaza girisi denemeleri (Store listing experiments)** menusune gidin.
+2. **"Yeni deneme olustur"** butonuna tiklayin:
+   - **Deneme Adi:** `Icon CTR Optimization - Supernova Apex`
+   - **Hedef Kitle:** Global (Tum Ulkeler)
+   - **Hedef Metrik:** Yukleme Orani (Install Rate)
+   - **Bolunme:** %50 / %50
+   - **Orijinal (Varyant A):** `01_app_icon_512x512.png` (Mevcut ahtapot savasi)
+   - **Test Edilecek (Varyant B):** `icon_ab_test_variant_b_512.png` (Yuksek kontrastli altin/cyan Chrono Apex)
+3. Denemeyi baslatin. 14 gun boyunca Google en yuksek indirmeyi getiren ikonu otomatik olarak sececektir.
 
 ---
 
-## 🔑 3. DİJİTAL İMZA ANAHTARI BİLGİLERİ (Release Keystore)
-Bu bilgiler oyununuzun `app-release.aab` paketine gömülmüştür. Gelecekteki güncellemeler için not edin:
-* **Keystore Dosyası:** `android/app/neon-release-key.jks`
-* **Key Alias:** `neonkey`
-* **Keystore & Key Şifresi:** `NeonSurvivor2026!`
-* **Geçerlilik:** 10.000 gün (~27 yıl)
+## 5. POLITIKA VE GUVENLIK BILGILERI
 
----
-
-## 🚀 4. GOOGLE PLAY CONSOLE'A YÜKLEME SIRASI (ÖZET)
-1. **[play.google.com/console](https://play.google.com/console)** adresine gidin.
-2. **"Uygulama oluştur"** deyin (`Neon Space Survivor` -> `Oyun` -> `Ücretsiz`).
-3. Sol menüden **"Ana mağaza girişi"** sekmesine gelip:
-   * Metinleri yapıştırın.
-   * `01_app_icon_512x512.png` simgesini yükleyin.
-   * `02_feature_graphic_1024x500.png` afişini yükleyin.
-   * `03_...`, `04_...`, `05_...`, `06_...` ekran görüntülerini yükleyin.
-4. Sol menüden **"Uygulama içeriği"** sekmesine gelip yukarıdaki 6 anketi kaydedin.
-5. Sol menüden **"Sürümler" -> "Üretim" (Production)** bölümüne gidin.
-6. **"Yeni sürüm oluştur"** butonuna basıp bu klasördeki `app-release.aab` dosyasını sürükleyip bırakın.
-7. **"Kaydet"** -> **"Sürümü incele"** -> **"Üretime sunumu başlat"** butonuna tıklayın!
-
-Oyununuz 24-48 saat içinde Google Play Store'da tüm dünyada canlı yayında olacaktır! 🛸✨
+- **Paket Kimligi:** `com.kaunos.neonspace`
+- **Uygulama ID:** `4975743417199686988`
+- **Icerik Derecelendirmesi:** PEGI 3+ / Everyone (E)
+- **Emoji Durumu:** Tum metinlerde kesinlikle 0 Unicode Emoji (Politika guvenli).
+- **Canli Gizlilik Politikasi:** `https://gokalpkg.github.io/Neopnspace/privacy-policy.html`
+- **Imza Sertifikasi:** SHA-256 parmak izi `neon-release-key.jks` ile Google Play App Signing uyumludur.

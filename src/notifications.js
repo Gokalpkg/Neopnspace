@@ -183,8 +183,8 @@ export class NotificationManager {
       const hook = EVENT_HOOKS[dayOfWeek] || EVENT_HOOKS[1];
 
       // Determine language from localStorage or default
-      const lang = localStorage.getItem('neon_lang') || 'tr';
-      const content = lang === 'tr' ? hook.tr : hook.en;
+      const lang = localStorage.getItem('neon_language') || localStorage.getItem('neon_lang') || 'tr';
+      const content = lang.startsWith('tr') ? hook.tr : hook.en;
 
       // 3. Schedule the single daily notification
       await LocalNotifications.schedule({
@@ -210,6 +210,161 @@ export class NotificationManager {
     } catch (e) {
       console.warn('[Notifications] Scheduling error:', e);
     }
+  }
+
+  // +4 Saat (Kuantum Reaktörü) ve +24 Saat (Kozmik Sandık) İç Retention Kancaları
+  async scheduleRetentionNotifications() {
+    if (!LocalNotifications) return;
+
+    if (!this.hasPermission) {
+      try {
+        const check = await LocalNotifications.checkPermissions();
+        this.hasPermission = check.display === 'granted';
+      } catch (e) {}
+    }
+    if (!this.hasPermission) return;
+
+    try {
+      // 1. Önceki bekleyen retention bildirimlerini temizle (ID 2004 ve 2024)
+      const pending = await LocalNotifications.getPending();
+      if (pending && pending.notifications && pending.notifications.length > 0) {
+        const retentionIds = pending.notifications
+          .filter(n => n.id === 2004 || n.id === 2024)
+          .map(n => ({ id: n.id }));
+        if (retentionIds.length > 0) {
+          await LocalNotifications.cancel({ notifications: retentionIds });
+        }
+      }
+
+      const lang = localStorage.getItem('neon_language') || localStorage.getItem('neon_lang') || 'en-GB';
+      const now = Date.now();
+      const target4h = new Date(now + 4 * 60 * 60 * 1000);
+      const target24h = new Date(now + 24 * 60 * 60 * 1000);
+
+      const content4h = this.getRetentionHookContent(4, lang);
+      const content24h = this.getRetentionHookContent(24, lang);
+
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: 2004,
+            title: content4h.title,
+            body: content4h.body,
+            schedule: { at: target4h, allowWhileIdle: true },
+            channelId: NOTIFICATION_CHANNELS.DAILY_EVENTS,
+            smallIcon: 'ic_launcher',
+            extra: {
+              type: 'reactor_overcharge_4h',
+              scheduledAt: target4h.toISOString()
+            }
+          },
+          {
+            id: 2024,
+            title: content24h.title,
+            body: content24h.body,
+            schedule: { at: target24h, allowWhileIdle: true },
+            channelId: NOTIFICATION_CHANNELS.DAILY_EVENTS,
+            smallIcon: 'ic_launcher',
+            extra: {
+              type: 'cosmic_chest_24h',
+              scheduledAt: target24h.toISOString()
+            }
+          }
+        ]
+      });
+
+      console.log(`[Notifications] Retention hooks armed (+4h at ${target4h.toLocaleTimeString()}, +24h at ${target24h.toLocaleTimeString()})`);
+    } catch (e) {
+      console.warn('[Notifications] Retention scheduling notice:', e?.message || e);
+    }
+  }
+
+  getRetentionHookContent(hours, langCode = 'tr') {
+    const code = (langCode || 'en').toLowerCase();
+    if (hours === 4) {
+      if (code.startsWith('tr')) {
+        return {
+          title: '[REAKTÖR] Kuantum Reaktörün Aşırı Yüklendi!',
+          body: 'Kuantum reaktörün aşırı yüklendi! Kristallerini toplamayı unutma!'
+        };
+      }
+      if (code.startsWith('fr')) {
+        return {
+          title: '[REACTEUR] Reacteur quantique surcharge !',
+          body: 'Reacteur quantique surcharge ! N\'oubliez pas de reclamer vos cristaux !'
+        };
+      }
+      if (code.startsWith('de')) {
+        return {
+          title: '[REAKTOR] Quantenreaktor ueberladen!',
+          body: 'Quantenreaktor ueberladen! Hole dir jetzt deine Kristalle ab!'
+        };
+      }
+      if (code.startsWith('zh')) {
+        return {
+          title: '[反应堆] 量子反应堆充能过载！',
+          body: '量子反应堆充能过载！记得去领取你的水晶！'
+        };
+      }
+      if (code.startsWith('ja')) {
+        return {
+          title: '[リアクター] 量子リアクター過充電！',
+          body: '量子リアクターが過充電状態です！クリスタルを忘れず回収してください！'
+        };
+      }
+      if (code.startsWith('es') || code.startsWith('pt')) {
+        return {
+          title: '[REACTOR] Reactor cuantico sobrecargado!',
+          body: 'Reactor cuantico sobrecargado! No olvides reclamar tus cristales!'
+        };
+      }
+      return {
+        title: '[REACTOR] Quantum Reactor Overcharged!',
+        body: 'Quantum reactor overcharged! Claim your crystals now!'
+      };
+    }
+
+    // 24 Hours
+    if (code.startsWith('tr')) {
+      return {
+        title: '[İKMAL] Günün Kozmik Sandığı Seni Bekliyor!',
+        body: 'Günün Kozmik Sandığı ve 3x Kristal seni bekliyor!'
+      };
+    }
+    if (code.startsWith('fr')) {
+      return {
+        title: '[RAVITAILLEMENT] Coffre cosmique du jour disponible !',
+        body: 'Coffre cosmique du jour et prime de 3x cristaux vous attendent, Commandant !'
+      };
+    }
+    if (code.startsWith('de')) {
+      return {
+        title: '[NACHSCHUB] Taegliche Kosmos-Truhe wartet!',
+        body: 'Taegliche Kosmos-Truhe und 3x Kristallbelohnung warten auf dich, Kommandant!'
+      };
+    }
+    if (code.startsWith('zh')) {
+      return {
+        title: '[补给] 今日宇宙宝箱就绪！',
+        body: '今日宇宙宝箱和3倍水晶奖励正在等待，指挥官！'
+      };
+    }
+    if (code.startsWith('ja')) {
+      return {
+        title: '[補給] 本日の宇宙チェスト待機中！',
+        body: '本日の宇宙チェストと3倍クリスタルボーナスが待っています、司令官！'
+      };
+    }
+    if (code.startsWith('es') || code.startsWith('pt')) {
+      return {
+        title: '[SUMINISTRO] Cofre cosmico del dia disponible!',
+        body: 'Cofre cosmico del dia y bonificacion de 3x cristales te esperan, Comandante!'
+      };
+    }
+    return {
+      title: '[SUPPLY] Daily Cosmic Chest Awaits!',
+      body: 'Daily Cosmic Chest & 3x Crystal Bounty await you, Commander!'
+    };
   }
 }
 

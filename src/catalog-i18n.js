@@ -336,7 +336,7 @@ const RAW = {
 
   // Quantum Reactor Core
   quantum_core_title: row('QUANTUM REACTOR CORE', 'KUANTUM REAKTÖRÜ', 'CŒUR DE RÉACTEUR QUANTIQUE', 'QUANTENREAKTOR-KERN', '量子反应堆核心', '量子反應堆核心', '量子リアクターコア'),
-  quantum_core_sub: row('Overcharged Singularity Chamber • Spin Daily', 'Aşırı Yüklü Tekillik Haznesi • Günde 1 Kez Çevir', 'Chambre de singularité surchargée • Tour quotidien', 'Überladene Singularitätskammer • Täglich drehen', '过载奇点舱 • 每日运转', '過載奇點艙 • 每日運轉', '過充電特異点チャンバー • デイリー起動'),
+  quantum_core_sub: row('Overcharged Singularity Chamber • 3 Daily Spins', 'Aşırı Yüklü Tekillik Haznesi • Günde 3 Hak', 'Chambre de singularité surchargée • 3 tours quotidiens', 'Überladene Singularitätskammer • 3 tägliche Drehs', '过载奇点舱 • 每日3次运转', '過載奇點艙 • 每日3次運轉', '過充電特異点チャンバー • デイリー3回起動'),
   quantum_spin_btn: row('CHARGE REACTOR', 'REAKTÖRÜ YÜKLE', 'CHARGER LE RÉACTEUR', 'REAKTOR LADEN', '反应堆充能', '反應堆充能', 'リアクター充填'),
   quantum_free_spin: row('FREE CHARGE (1/1)', 'ÜCRETSİZ YÜKLEME (1/1)', 'CHARGE GRATUITE (1/1)', 'GRATIS-LADUNG (1/1)', '免费充能 (1/1)', '免費充能 (1/1)', '無料充填 (1/1)'),
 
@@ -763,7 +763,84 @@ const RAW = {
   codex_subtab_relics: row('COSMIC RELICS', 'KOZMİK ESERLER', 'RELIQUES COSMIQUES', 'KOSMISCHE RELIKTE', '宇宙遗物', '宇宙遺物', 'コズミックレリック'),
   codex_relic_title: row('COSMIC RELIC COLLECTION', 'KOZMİK ESERLER KOLEKSİYONU', 'COLLECTION DE RELIQUES COSMIQUES', 'KOSMISCHE RELIKT-SAMMLUNG', '宇宙遗物收藏', '宇宙遺物收藏', 'コズミックレリックコレクション'),
   codex_relic_subtitle: row('Discover 20 Ancient Relics by Defeating Elites & Bosses', 'Elit Düşmanları ve Bossları Yenerek 20 Kadim Eseri Keşfedin', 'Découvrez 20 reliques antiques en vainquant élites et boss', 'Entdecke 20 uralte Relikte durch das Besiegen von Eliten und Bossen', '击败精英与首领以发现 20 件古代遗物', '擊敗精英與首領以發現 20 件古代遺物', 'エリートやボスを倒して20個の古代レリックを発見する'),
-  codex_relic_locked_hint: row('Defeat Elite Enemies and Bosses in campaigns to discover this Relic.', 'Seferlerde Elit Düşmanları ve Bossları mağlup ederek bu eseri keşfet.', 'Battez des ennemis d\'élite et des boss pour découvrir cette relique.', 'Besiege Elite-Feinde und Bosse, um dieses Relikt zu entdecken.', '在战役中击败精英敌人和首领以解锁此遗物。', '在戰役中擊敗精英敵人和首領以解鎖此遺物。', 'キャンペーンでエリートやボスを倒してこのレリックを解放する。')
+  codex_relic_locked_hint: row('Defeat Elite Enemies and Bosses in campaigns to discover this Relic.', 'Seferlerde Elit Düşmanları ve Bossları mağlup ederek bu eseri keşfet.', 'Battez des ennemis d\'élite et des boss pour découvrir cette relique.', 'Besiege Elite-Feinde und Bosse, um dieses Relikt zu entdecken.', '在战役中击败精英敌人和首领以解锁此遗物。', '在戰役中擊敗精英敵人和首領以解鎖此遺物。', 'キャンペーンでエリートやボスを倒してこのレリックを解放する。'),
+
+  lucky_wheel_title: row('QUANTUM REACTOR CORE', 'KUANTUM REAKTÖRÜ', 'CŒUR DE RÉACTEUR QUANTIQUE', 'QUANTENREAKTOR-KERN', '量子反应堆核心', '量子反應堆核心', '量子リアクターコア'),
+  btn_continue_level: row('CONTINUE (SECTOR {n})', 'DEVAM ET (BÖLÜM {n})', 'CONTINUER (SECTEUR {n})', 'WEITER (SEKTOR {n})', '继续 (第 {n} 区)', '繼續 (第 {n} 區)', '再開 (セクター {n})'),
+  btn_start_new_run: row('START NEW VOYAGE', 'YENİ SEFERE BAŞLA', 'NOUVEAU VOYAGE', 'NEUE REISE STARTEN', '开启新征程', '開啟新征程', '新たな航海へ'),
+  btn_start_mission_1: row('LAUNCH MISSION (SECTOR 1)', 'GÖREVE BAŞLA (BÖLÜM 1)', 'LANCER LA MISSION (SECTEUR 1)', 'MISSION STARTEN (SEKTOR 1)', '开始任务 (第 1 区)', '開始任務 (第 1 區)', '出撃開始 (セクター 1)'),
+  quest_kill_title: row('Destroy {n} Enemies', '{n} Düşman Yok Et', 'Détruisez {n} ennemis', 'Vernichte {n} Gegner', '消灭 {n} 个敌人', '消滅 {n} 個敵人', '敵を{n}体倒す'),
+  quest_crystals_title: row('Collect {n} Crystals', '{n} Kristal Topla', 'Collectez {n} cristaux', 'Sammle {n} Kristalle', '收集 {n} 水晶', '收集 {n} 水晶', 'クリスタルを{n}集める'),
+  quest_combo_title: row('Reach {n}x Combo Streak', '{n}x Kombo Serisi Yap', 'Atteignez un combo {n}x', 'Erreiche {n}x-Kombo', '达成 {n} 连击', '達成 {n} 連擊', '{n}コンボに到達'),
+  quest_dodge_title: row('Fly {n}s Without Damage', '{n} Sn Hasarsız Uç', 'Volez {n}s sans dégâts', 'Fliege {n}s ohne Schaden', '{n} 秒内不受伤害', '{n} 秒內不受傷害', '{n}秒間被弾せず飛行'),
+  quest_completed_float: row('CHALLENGE COMPLETE! +{r} CR', 'MEYDAN OKUMA TAMAMLANDI! +{r} CR', 'DÉFI TERMINÉ ! +{r} CR', 'HERAUSFORDERUNG BEENDET! +{r} CR', '挑战完成！+{r} 水晶', '挑戰完成！+{r} 水晶', 'チャレンジ完了！+{r} CR'),
+  pgs_achievements_btn: row('GOOGLE PLAY ACHIEVEMENTS', 'GOOGLE PLAY BAŞARIMLARI', 'SUCCÈS GOOGLE PLAY', 'GOOGLE PLAY ERFOLGE', 'GOOGLE PLAY 成就', 'GOOGLE PLAY 成就', 'GOOGLE PLAY 実績'),
+  pgs_connecting_toast: row('Connecting to Google Play Games...', 'Google Play Games Servisi bağlanıyor...', 'Connexion à Google Play Jeux...', 'Verbindung zu Google Play Games...', '正在连接 Google Play 游戏服务...', '正在連接 Google Play 遊戲服務...', 'Google Play Gamesに接続中...'),
+  wheel_fast_toggle: row('FAST SPIN: {s}', 'HIZLI ÇEVİR: {s}', 'TOUR RAPIDE : {s}', 'SCHNELLES DREHEN: {s}', '快速旋转: {s}', '快速旋轉: {s}', '高速スピン: {s}'),
+  odds_revive: row('REVIVE:', 'CAN:', 'VIE :', 'REVIVE:', '复活:', '復活:', '復活:'),
+  odds_crystal: row('CRYSTAL:', 'KRİSTAL:', 'CRISTAL :', 'KRISTALL:', '水晶:', '水晶:', 'クリスタル:'),
+  odds_shield: row('SHIELD:', 'KALKAN:', 'BOUCLIER :', 'SCHILD:', '护盾:', '護盾:', 'シールド:'),
+  odds_charge: row('OVERDRIVE:', 'ŞARJ:', 'SURCHARGE :', 'ÜBERLADUNG:', '过载:', '過載:', '超充填:'),
+  trophy_done: row('CLAIMED', 'ALINDI', 'RÉCLAMÉ', 'ERHALTEN', '已领取', '已領取', '獲得済み'),
+  tech_ad_btn_title: row('Watch Ad +125 CR', 'Reklam İzle +125 CR', 'Regarder la vidéo +125 CR', 'Werbung ansehen +125 CR', '看广告 +125 水晶', '看廣告 +125 水晶', '広告視聴 +125 CR'),
+  tech_mult_max: row('MAX', 'MAKS', 'MAX', 'MAX', '最大', '最大', '最大'),
+  reset_tech_title: row('Reset all permanent upgrades and refund 100% crystals', 'Tüm kalıcı geliştirmeleri sıfırlar ve harcanan tüm kristalleri eksiksiz iade eder', 'Réinitialiser toutes les améliorations et rembourser 100 % des cristaux', 'Alle Upgrades zurücksetzen und 100 % Kristalle erstatten', '重置所有永久升级并全额返还水晶', '重置所有永久升級並全額返還水晶', 'すべての永続アップグレードをリセットしクリスタルを全額返金'),
+  codex_tech_title: row('View 10 Weapon Evolution Blueprints & Synergy Guide', '10 Silah Evrim Tarifini ve Sinerji Rehberini Görüntüle', 'Voir 10 schémas d\'évolution et le guide de synergie', '10 Waffen-Evolutionsbaupläne und Synergie-Leitfaden anzeigen', '查看 10 个武器进化蓝图与协同指南', '查看 10 個武器進化藍圖與協同指南', '10種類の武器進化設計図とシナジーガイドを表示'),
+  wheel_fast_toggle_hint: row('Toggle fast spin mode (0.38s)', 'Hızlı çevirme modunu aç/kapat (0.38s)', 'Basculer le mode rotation rapide (0.38s)', 'Schnelldrehmodus umschalten (0.38s)', '切换快速旋转模式 (0.38秒)', '切換快速旋轉模式 (0.38秒)', '高速スピンモードを切り替える (0.38秒)'),
+  drone_lvl_short: row('LVL {n}/5', 'SEV {n}/5', 'NIV {n}/5', 'STF {n}/5', '等级 {n}/5', '等級 {n}/5', 'LV {n}/5'),
+  test_flight_tooltip: row('15-Second Free Test Flight', '15 Saniye Ücretsiz Test Sürüşü', 'Essai gratuit de 15 secondes', '15 Sekunden kostenloser Testflug', '15秒免费试飞', '15秒免費試飛', '15秒無料試験飛行'),
+  quantum_ad_spin: row('AD CHARGE ({n}/3)', 'REKLAMLA YÜKLE ({n}/3)', 'CHARGE PUB ({n}/3)', 'WERBUNG-LADUNG ({n}/3)', '看广告充能 ({n}/3)', '看廣告充能 ({n}/3)', '広告で充填 ({n}/3)'),
+  quantum_done_spin: row('CORE LIMIT REACHED (3/3)', 'REAKTÖR LİMİTİ DOLDU (3/3)', 'LIMITE DU CŒUR ATTEINTE (3/3)', 'REAKTOR-LIMIT ERREICHT (3/3)', '反应堆充能已达上限 (3/3)', '反應堆充能已達上限 (3/3)', 'リアクター上限到達 (3/3)'),
+  btn_close_title: row('Close', 'Kapat', 'Fermer', 'Schließen', '关闭', '關閉', '閉じる'),
+
+  chest_tier_common: row('STANDARD CRATE', 'STANDART KARGO', 'CAISSE STANDARD', 'STANDARD-KISTE', '标准补给箱', '標準補給箱', 'スタンダードクレート'),
+  chest_tier_rare: row('RARE PLASMA VAULT', 'NADİR PLAZMA KASASI', 'COFFRE PLASMA RARE', 'SELTENER PLASMA-TRESOR', '稀有等离子宝箱', '稀有等離子寶箱', 'レアプラズマヴォルト'),
+  chest_tier_epic: row('EPIC HYPER CACHE', 'EPİK HİPER KASA', 'CACHE HYPER ÉPIQUE', 'EPISCHER HYPER-CACHE', '史诗超能宝匣', '史詩超能寶匣', 'エピックハイパーキャッシュ'),
+  chest_tier_legendary: row('COSMIC SUPERNOVA JACKPOT', 'KOZMİK BÜYÜK İKRAMİYE', 'JACKPOT SUPERNOVA COSMIQUE', 'KOSMISCHER SUPERNOVA-JACKPOT', '宇宙超新星大奖', '宇宙超新星大獎', 'コズミックスーパーノヴァジャックポット'),
+
+  chest_badge_common: row('[ STANDARD CRATE ]', '[ STANDART KARGO ]', '[ CAISSE STANDARD ]', '[ STANDARD-KISTE ]', '[ 标准补给箱 ]', '[ 標準補給箱 ]', '[ スタンダードクレート ]'),
+  chest_badge_rare: row('[ RARE PLASMA ]', '[ NADİR PLAZMA ]', '[ PLASMA RARE ]', '[ SELTENES PLASMA ]', '[ 稀有等离子 ]', '[ 稀有等離子 ]', '[ レアプラズマ ]'),
+  chest_badge_epic: row('[ EPIC HYPER ]', '[ EPİK HİPER ]', '[ HYPER ÉPIQUE ]', '[ EPISCHER HYPER ]', '[ 史诗超能 ]', '[ 史詩超能 ]', '[ エピックハイパー ]'),
+  chest_badge_legendary: row('[ COSMIC JACKPOT ]', '[ KOZMİK BÜYÜK İKRAMİYE ]', '[ JACKPOT COSMIQUE ]', '[ KOSMISCHER JACKPOT ]', '[ 宇宙超级大奖 ]', '[ 宇宙超級大獎 ]', '[ コズミックジャックポット ]'),
+
+  chest_claim_common: row('CLAIM CRATE (1)', 'KARGODAN AL (1 ADET)', 'RÉCUPÉRER (1)', 'KISTE ÖFFNEN (1)', '领取物资 (1件)', '領取物資 (1件)', '物資を受け取る (1個)'),
+  chest_claim_rare: row('CLAIM PLASMA REWARD', 'PLAZMA ÖDÜLÜNÜ AL', 'RÉCUPÉRER LE BUTIN', 'PLASMA-BEUTE NEHMEN', '领取等离子奖励', '領取等離子獎勵', 'プラズマ報酬を受け取る'),
+  chest_claim_epic: row('CLAIM HYPER TREASURE', 'HİPER HAZİNEYİ AL', 'RÉCUPÉRER LE TRÉSOR', 'HYPER-SCHATZ NEHMEN', '领取超能宝藏', '領取超能寶藏', 'ハイパー宝物を獲得'),
+  chest_claim_legendary: row('CLAIM COSMIC JACKPOT', 'BÜYÜK İKRAMİYEYİ AL', 'RÉCUPÉRER LE JACKPOT', 'JACKPOT BEANSPRUCHEN', '领取终极大奖', '領取終極大獎', 'ジャックポット獲得'),
+
+  chest_crystal_bonus: row('+{n} BONUS CRYSTALS', '+{n} BONUS KRİSTAL', '+{n} CRISTAUX BONUS', '+{n} BONUS-KRISTALLE', '+{n} 奖励水晶', '+{n} 獎勵水晶', '+{n} ボーナスクリスタル'),
+
+  // Offline Bounty & Drone Miner Retention
+  offline_earnings_title: row('AUTONOMOUS DRONE MINER', 'OTONOM DRON MADENCİSİ', 'MINEUR DE DRONES AUTONOME', 'AUTONOMER DROHNEN-MINER', '自主无人机矿工', '自主無人機礦工', '自律ドローンマイナー'),
+  offline_earnings_sub: row('OFFLINE HARVEST PROTOCOL', 'ÇEVRİMDİŞİ İKMAL PROTOKOLÜ', 'PROTOCOLE DE RECOLTE HORS LIGNE', 'OFFLINE-ERTRAGS-PROTOKOLL', '离线采集协议', '離線採集協議', 'オフライン収穫プロトコル'),
+  offline_earnings_msg: row('Commander, your drones harvested {n} crystals while you were away!', 'Komutan, sen yokken dronların {n} kristal topladı!', 'Commandant, vos drones ont recolte {n} cristaux pendant votre absence !', 'Kommandant, deine Drohnen haben {n} Kristalle gesammelt, waehrend du weg warst!', '指挥官，您不在时无人机采集了 {n} 颗水晶！', '指揮官，您不在時無人機採集了 {n} 顆水晶！', '司令官、離脱中にドローンが{n}クリスタルを回収しました！'),
+  offline_absence_duration: row('ABSENCE: {time}', 'YOKLUK: {time}', 'ABSENCE : {time}', 'ABWESENHEIT: {time}', '离线时间: {time}', '離線時間: {time}', '離脱時間: {time}'),
+  offline_btn_double: row('2X DOUBLE BOUNTY', '2X REKLAM İLE KATLA', '2X DOUBLER LA PRIME', '2X VERDOPPELN', '2倍翻倍领取', '2倍翻倍領取', '2倍ボーナスを受け取る'),
+  offline_btn_claim: row('CLAIM BOUNTY', 'TOPLA', 'RECUPERER', 'EINSAMMELN', '直接领取', '直接領取', '受け取る'),
+  quantum_drone_title: row('AUTONOMOUS DRONE MINING', 'OTONOM DRON MADENCİSİ', 'MINAGE PAR DRONES AUTONOMES', 'AUTONOMER DROHNENABBAU', '自主无人机采矿', '自主無人機採礦', '自律ドローンマイニング'),
+  quantum_drone_sub: row('4-Hour Quantum Charge Cycle', '4 Saatlik Kuantum Döngüsü', 'Cycle quantique de 4 heures', '4-Stunden-Quantenzyklus', '4小时量子充电周期', '4小時量子充電週期', '4時間量子充填サイクル'),
+  drone_miner_full: row('FULL CHARGE: {n} / {max} CR', 'TAM DOLUM: {n} / {max} CR', 'CHARGE PLEINE : {n} / {max} CR', 'VOLLE LADUNG: {n} / {max} CR', '充能全满: {n} / {max} CR', '充能全滿: {n} / {max} CR', '充填完了: {n} / {max} CR'),
+  drone_miner_charging: row('Charging: {time} • {n} / {max} CR', 'Dolum: {time} • {n} / {max} CR', 'Charge : {time} • {n} / {max} CR', 'Aufladung: {time} • {n} / {max} CR', '充能中: {time} • {n} / {max} CR', '充能中: {time} • {n} / {max} CR', '充填中: {time} • {n} / {max} CR'),
+
+  // Rating & Feedback (Google Play In-App Review)
+  rating_title: row('MISSION EVALUATION', 'GÖREV DEĞERLENDİRMESİ', 'EVALUATION DE MISSION', 'MISSIONS-BEWERTUNG', '任务评估', '任務評估', 'ミッション評価'),
+  rating_sub: row('STARFLEET PILOT FEEDBACK', 'YILDIZ FİLOSU GERİ BİLDİRİMİ', 'RETOURS DU PILOTE DE LA FLOTTE', 'STERNENFLOTTEN-PILOTEN-FEEDBACK', '星际舰队飞行员反馈', '星際艦隊飛行員反饋', '宇宙艦隊パイロットフィードバック'),
+  rating_msg: row('Commander, how was your combat sortie? Rate 5 stars to propel our fleet to the galactic apex!', 'Komutan, Neon Space deneyimini nasıl buldun? 5 yıldız vererek filomuzu galakside zirveye taşı!', 'Commandant, comment s\'est passee votre sortie ? Donnez 5 etoiles pour propulser notre flotte au sommet !', 'Kommandant, wie war dein Einsatz? Bewerte mit 5 Sternen, um unsere Flotte an die Spitze zu bringen!', '指挥官，本次任务体验如何？给予5星好评助我们的舰队登顶银河之巅！', '指揮官，本次任務體驗如何？給予5星好評助我們的艦隊登頂銀河之巔！', '司令官、出撃はいかがでしたか？5つ星評価で艦隊を頂点へ導いてください！'),
+  rating_btn_submit: row('RATE 5 STARS (PLAY STORE)', '5 YILDIZ VER (PLAY STORE)', 'DONNER 5 ETOILES (PLAY STORE)', '5 STERNE GEBEN (PLAY STORE)', '给予5星好评 (PLAY STORE)', '給予5星好評 (PLAY STORE)', '5つ星をつける (PLAY STORE)'),
+  rating_btn_submit_feedback: row('SUBMIT FEEDBACK', 'GERİ BİLDİRİMİ GÖNDER', 'ENVOYER LE RETOUR', 'FEEDBACK SENDEN', '发送反馈', '發送反饋', 'フィードバック送信'),
+  rating_btn_later: row('LATER', 'DAHA SONRA', 'PLUS TARD', 'SPAETER', '稍后再说', '稍後再說', 'あとで'),
+  toast_rating_feedback_sent: row('Thank you! Your feedback has been recorded.', 'Geri bildiriminiz iletildi, teşekkürler!', 'Merci ! Votre retour a ete enregistre.', 'Vielen Dank! Dein Feedback wurde gespeichert.', '感谢！您的反馈已记录。', '感謝！您的反饋已記錄。', 'ありがとうございます！フィードバックを記録しました。'),
+
+  // Pilot Referral Viral Loop
+  referral_banner_title: row('CHALLENGE A FRIEND (+150 CR)', 'ARKADAŞINI ÇAĞIR (+150 CR)', 'DEFIEZ UN AMI (+150 CR)', 'FREUND HERAUSFORDERN (+150 CR)', '挑战好友 (+150 CR)', '挑戰好友 (+150 CR)', 'フレンドに挑戦 (+150 CR)'),
+  referral_pilot_code_label: row('Pilot Code:', 'Pilot Kodun:', 'Code pilote :', 'Pilotencode:', '飞行员代码:', '飛行員代碼:', 'パイロットコード:'),
+  referral_btn_share: row('CHALLENGE', 'MEYDAN OKU', 'DEFIER', 'HERAUSFORDERN', '发起挑战', '發起挑戰', '挑戦状を送る'),
+  referral_share_text: row('Can you beat my high score in Neon Space: Galaxy Survivor? Pilot Code: {code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace', 'Neon Space: Galaxy Survivor\'da rekorumu geçebilir misin? Pilot Kodum: {code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace', 'Pouvez-vous battre mon record dans Neon Space: Galaxy Survivor ? Code pilote : {code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace', 'Kannst du meinen Highscore in Neon Space: Galaxy Survivor schlagen? Pilotencode: {code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace', '你能打破我在 Neon Space: Galaxy Survivor 中的最高纪录吗？飞行员代码: {code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace', '你能打破我在 Neon Space: Galaxy Survivor 中的最高紀錄嗎？飛行員代碼: {code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace', 'Neon Space: Galaxy Survivor で私のハイスコアを超えられますか？ パイロットコード: {code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace'),
+  referral_toast_awarded: row('Pilot challenge broadcasted! +150 Crystals credited.', 'Pilot meydan okuma protokolü paylaşıldı! +150 Kristal aktarıldı.', 'Defi pilote diffuse ! +150 Cristaux credites.', 'Piloten-Herausforderung uebertragen! +150 Kristalle gutgeschrieben.', '飞行员挑战已发布！已获得 +150 水晶。', '飛行員挑戰已發布！已獲得 +150 水晶。', '挑戦状を送信しました！ +150 クリスタル獲得。'),
+  referral_toast_already_claimed: row('Challenge shared! (Daily bonus already claimed)', 'Meydan okuma paylaşıldı! (Günün bonusu daha önce alındı)', 'Defi partage ! (Bonus quotidien deja reclame)', 'Herausforderung geteilt! (Tagesbonus bereits beansprucht)', '挑战已分享！（今日奖励已领取）', '挑戰已分享！（今日獎勵已領取）', '挑戦状を共有しました！（本日のボーナスは受取済み）'),
+  toast_offline_claimed: row('Offline drone bounty claimed! +{n} Crystals.', 'Çevrimdışı dron ikmali toplandı! +{n} Kristal.', 'Recolte des drones hors ligne recuperee ! +{n} Cristaux.', 'Offline-Drohnenbelohnung eingesammelt! +{n} Kristalle.', '已领取离线无人机采集奖励！+{n} 水晶。', '已領取離線無人機採集獎勵！+{n} 水晶。', 'オフラインドローン収穫を回収しました！ +{n} クリスタル。'),
+  toast_offline_doubled: row('2X Bounty Doubled! +{n} Crystals credited.', '2X İkmal Katlandı! +{n} Kristal aktarıldı.', 'Prime doublee 2X ! +{n} Cristaux credites.', '2X Belohnung verdoppelt! +{n} Kristalle gutgeschrieben.', '2倍翻倍达成！已获得 +{n} 水晶。', '2倍翻倍達成！已獲得 +{n} 水晶。', '2倍ボーナス適用！ +{n} クリスタル獲得。'),
+  toast_rating_thanks: row('Thank you for your feedback, Commander!', 'Geri bildiriminiz için teşekkürler, Komutan!', 'Merci pour vos retours, Commandant !', 'Vielen Dank fuer dein Feedback, Kommandant!', '感谢您的反馈，指挥官！', '感謝您的反饋，指揮官！', 'フィードバックありがとうございます、司令官！')
 };
 
 export const CATALOG = {};

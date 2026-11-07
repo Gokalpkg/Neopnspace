@@ -12,7 +12,8 @@ import {
   FountainParticlePool,
   LeakParticlePool,
   PILLAR_PALETTES,
-  elasticOut
+  elasticOut,
+  CHEST_TIERS
 } from '../src/chest-vfx-controller.js';
 import { EventBus } from '../src/events.js';
 import { sounds } from '../src/audio.js';
@@ -446,6 +447,71 @@ test('VFX.10: Viewport resize mid-choreography updates chest anchor and particle
   assert.equal(ctrl.height, 360);
   assert.equal(ctrl.chestX, 370, 'Chest X must re-center to 370 on resize');
   assert.equal(ctrl.fountainPool.pool[0].floorY, 360 - 14, 'All pooled fountain particles must update floorY to new bottom edge (346)');
+});
+
+// 11. Multi-Tier Chest Openings: 4 Distinct Tiers (Common, Rare, Epic, Legendary Jackpot)
+test('VFX.11: 4 Chest Tiers (Common, Rare, Epic, Legendary) Choreography & Scaled Progression', () => {
+  const tiers = ['common', 'rare', 'epic', 'legendary'];
+  
+  // Verify tier definitions and scaled progression
+  assert.ok(CHEST_TIERS.common, 'Common tier must be defined');
+  assert.ok(CHEST_TIERS.rare, 'Rare tier must be defined');
+  assert.ok(CHEST_TIERS.epic, 'Epic tier must be defined');
+  assert.ok(CHEST_TIERS.legendary, 'Legendary tier must be defined');
+
+  // Ascending crystal bonuses: 50 -> 120 -> 250 -> 500
+  assert.equal(CHEST_TIERS.common.crystalBonus, 50);
+  assert.equal(CHEST_TIERS.rare.crystalBonus, 120);
+  assert.equal(CHEST_TIERS.epic.crystalBonus, 250);
+  assert.equal(CHEST_TIERS.legendary.crystalBonus, 500);
+
+  // Ascending card rewards: 1 -> 2 -> 3 -> 3
+  assert.equal(CHEST_TIERS.common.rewardCount, 1);
+  assert.equal(CHEST_TIERS.rare.rewardCount, 2);
+  assert.equal(CHEST_TIERS.epic.rewardCount, 3);
+  assert.equal(CHEST_TIERS.legendary.rewardCount, 3);
+
+  // Ascending particle spectacle: 45 -> 85 -> 130 -> 160
+  assert.equal(CHEST_TIERS.common.fountainCount, 45);
+  assert.equal(CHEST_TIERS.rare.fountainCount, 85);
+  assert.equal(CHEST_TIERS.epic.fountainCount, 130);
+  assert.equal(CHEST_TIERS.legendary.fountainCount, 160);
+
+  // Ascending tremor duration: 400ms -> 550ms -> 700ms -> 800ms
+  assert.equal(CHEST_TIERS.common.tremorDurationMs, 400);
+  assert.equal(CHEST_TIERS.rare.tremorDurationMs, 550);
+  assert.equal(CHEST_TIERS.epic.tremorDurationMs, 700);
+  assert.equal(CHEST_TIERS.legendary.tremorDurationMs, 800);
+
+  // Ascending reveal timing: 1400ms -> 2000ms -> 2600ms -> 3000ms
+  assert.equal(CHEST_TIERS.common.revealMs, 1400);
+  assert.equal(CHEST_TIERS.rare.revealMs, 2000);
+  assert.equal(CHEST_TIERS.epic.revealMs, 2600);
+  assert.equal(CHEST_TIERS.legendary.revealMs, 3000);
+
+  // Full choreography run for each tier
+  for (const tier of tiers) {
+    const ctrl = new ChestVfxController();
+    const { ctx } = createPixelArtAuditContext();
+    ctrl.start({ width: 360, height: 740, tier });
+    assert.equal(ctrl.currentTier, tier);
+    assert.equal(ctrl.tierConfig.id, tier);
+
+    // Step 1: Tremor
+    ctrl.update(ctrl.tierConfig.tremorDurationMs * 0.5);
+    assert.equal(ctrl.step, 1);
+    ctrl.render(ctx);
+
+    // Step 2: Impact & Flash
+    ctrl.update(ctrl.tierConfig.tremorDurationMs * 0.5 + 50);
+    assert.equal(ctrl.step, 2);
+    ctrl.render(ctx);
+
+    // Step 5: Reveal
+    ctrl.update(ctrl.tierConfig.revealMs + 200);
+    assert.equal(ctrl.step, 5);
+    ctrl.render(ctx);
+  }
 });
 
 console.log('='.repeat(78));

@@ -9,7 +9,7 @@ import { t, getCurrentLanguage, setLanguage, SUPPORTED_LANGUAGES, applyTranslati
 import { analytics } from './analytics.js';
 import { THEME_PALETTE, SHIP_BALANCE, TECH_WORKSHOP_CONFIG, SPAWN_PACING, ECONOMY_FORMULAS, ART_BIBLE_PROMPT_TEMPLATE, PLAYER_BASE_CONFIG, DROP_RATES, HYPER_MODE_CONFIG, XP_CURVE, DIFFICULTY_CURVE, CARD_RARITY, ENEMY_BASE_HP, BOSS_ROSTER_HP } from './balance.js';
 import { EventBus } from './events.js';
-import { ChestVfxController, LegendaryChestOverlay } from './chest-vfx-controller.js';
+import { ChestVfxController, LegendaryChestOverlay, CHEST_TIERS } from './chest-vfx-controller.js';
 import { notifications } from './notifications.js';
 import { initLeaderboard, submitScoreToFirestore, fetchTopScoresFromFirestore, updatePlayerProfileInFirestore, PGS_CONFIG, getPlayerUid, unlockPlayGamesAchievement, incrementPlayGamesAchievement, showPlayGamesAchievements } from './leaderboard.js';
 
@@ -37,6 +37,8 @@ function noteAdMiss(game, err) {
 }
 
 function trophyGoal(def) {
+  const customDesc = t('trophy_' + def.id + '_desc');
+  if (customDesc && customDesc !== 'trophy_' + def.id + '_desc') return customDesc;
   const key = 'trophy_goal_' + def.stat;
   const v = t(key, { n: Number(def.target).toLocaleString() });
   return v && v !== key ? v : def.desc;
@@ -629,7 +631,7 @@ class Game {
       speed: 12,
       level: 1,
       xp: 0,
-      nextXp: 24,
+      nextXp: XP_CURVE.calcLevelXp(1), // 14 XP
       score: 0,
       magnetRange: 150,
       feverCharge: 0,
@@ -1383,6 +1385,12 @@ class Game {
       if (this.state === 'PLAYING') {
         this.pauseGame();
       }
+      try {
+        localStorage.setItem('neon_last_active_time', Date.now().toString());
+        if (this.unlockedLevel >= 2 || (this.pilotStats && this.pilotStats.totalFlights >= 1)) {
+          notifications.scheduleRetentionNotifications();
+        }
+      } catch (e) {}
     };
 
     document.addEventListener('visibilitychange', () => {
@@ -1392,6 +1400,8 @@ class Game {
         if (this.state === 'PLAYING' || this.state === 'MERCHANT' || this.state === 'LEVEL_UP' || this.state === 'LUCKY_CHEST') {
           if (sounds.resumeAudio) sounds.resumeAudio();
           sounds.startBGM();
+        } else if (this.state === 'MENU') {
+          this.checkOfflineEarnings();
         }
       }
     });
@@ -1402,6 +1412,12 @@ class Game {
 
     window.addEventListener('pagehide', () => {
       this.writeSuspendSnapshot();
+      try {
+        localStorage.setItem('neon_last_active_time', Date.now().toString());
+        if (this.unlockedLevel >= 2 || (this.pilotStats && this.pilotStats.totalFlights >= 1)) {
+          notifications.scheduleRetentionNotifications();
+        }
+      } catch (e) {}
     });
 
     if (window.Capacitor?.Plugins?.App) {
@@ -1413,6 +1429,8 @@ class Game {
             if (this.state === 'PLAYING' || this.state === 'MERCHANT' || this.state === 'LEVEL_UP' || this.state === 'LUCKY_CHEST') {
               if (sounds.resumeAudio) sounds.resumeAudio();
               sounds.startBGM();
+            } else if (this.state === 'MENU') {
+              this.checkOfflineEarnings();
             }
           }
         });
@@ -2481,7 +2499,9 @@ class Game {
     this.setupHangarSwipeNavigation();
     this.initLuckyWheel();
     this.initLeaderboard();
+    this.setupPilotReferralSystem();
     this.applyMenuProgression();
+    this.checkOfflineEarnings();
 
     // FTUE Hoş Geldin Kontrolü & İlk Uçuş Deneyimi
     const isFtueDone = !!localStorage.getItem('neon_ftue_welcomed');
@@ -2618,6 +2638,7 @@ class Game {
     } else if (index === 2) {
       if (startScreen) startScreen.classList.remove('hidden');
       this.updateMenuShipPreview();
+      this.checkOfflineEarnings();
     } else if (index === 3) {
       this.openDailyRewardModal();
     } else if (index === 4) {
@@ -2915,10 +2936,10 @@ class Game {
     if (show) {
       const lvl = (this.runInMemory && this.selectedLevel) ? this.selectedLevel : (snap ? (snap.selectedLevel || snap.level || 1) : 1);
       if (btnContinueText) {
-        btnContinueText.textContent = `DEVAM ET (BÖLÜM ${lvl})`;
+        btnContinueText.textContent = t('btn_continue_level', { n: lvl }) || `DEVAM ET (BÖLÜM ${lvl})`;
       }
       if (btnStartText) {
-        btnStartText.textContent = 'YENİ SEFERE BAŞLA';
+        btnStartText.textContent = t('btn_start_new_run') || 'YENİ SEFERE BAŞLA';
       }
     } else {
       if (btnStartText) {
@@ -2964,7 +2985,7 @@ class Game {
       const q = this.currentMiniQuest;
       const pct = Math.min(100, (q.current / q.target) * 100);
       pauseQuestBarFill.style.width = `${pct}%`;
-      const baseName = q.title.split('(')[0].trim();
+      const baseName = q.titleKey ? t(q.titleKey, { n: q.target }) : q.title.split('(')[0].trim();
       pauseQuestTitle.textContent = `${baseName} (${Math.min(q.target, Math.round(q.current))}/${q.target})`;
       pauseQuestReward.innerHTML = `+${q.reward} ${getPixelIconSvg('crystal', 'sm')}`;
     } else {
@@ -3005,11 +3026,11 @@ class Game {
     if (btnSoundToggle) btnSoundToggle.innerHTML = isMuted ? soundOffSvg : soundOnSvg;
     if (btnSoundMenu) {
       btnSoundMenu.innerHTML = isMuted ? soundOffSvg : soundOnSvg;
-      btnSoundMenu.title = `SES ${soundLevel}/8`;
+      btnSoundMenu.title = `${t('settings_audio') || 'SES'} ${soundLevel}/8`;
     }
     if (btnVibrateMenu) {
       btnVibrateMenu.innerHTML = isVibrate ? vibOnSvg : vibOffSvg;
-      btnVibrateMenu.title = `TİTREŞİM ${vibLevel}/8`;
+      btnVibrateMenu.title = `${t('settings_vibration') || 'TİTREŞİM'} ${vibLevel}/8`;
     }
 
     const btnPauseBgm = document.getElementById('btn-pause-bgm');
@@ -3296,6 +3317,7 @@ class Game {
     if (currentVal < def.target) return; // Henüz hedefe ulaşılmamış
 
     this.trophies[id] = true;
+    this.lastClaimedCategory = def.category;
     localStorage.setItem('neon_trophies', JSON.stringify(this.trophies));
 
     this.totalCrystals += def.reward;
@@ -3373,6 +3395,7 @@ class Game {
       container.insertBefore(summaryBanner, grid);
     }
     summaryBanner.innerHTML = `
+      <div class="trophies-summary-stats">
       <div class="trophies-summary-item">
         <span class="trophies-summary-val">${totalEarned} / 50</span>
         <span class="trophies-summary-lbl">${t('trophy_earned') || 'BADGES EARNED'}</span>
@@ -3385,9 +3408,10 @@ class Game {
         <span class="trophies-summary-val" style="color:#00f0ff;">+${totalClaimedCR.toLocaleString()} CR</span>
         <span class="trophies-summary-lbl">${t('trophy_reward_sum') || 'TOTAL REWARD'}</span>
       </div>
-      <button id="btn-open-pgs-achievements" class="trophy-pgs-btn" style="grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgba(5, 255, 161, 0.12); border: 1px solid #05ffa1; border-radius: 6px; color: #05ffa1; font-family: 'Rajdhani', sans-serif; font-weight: 700; font-size: 0.8rem; letter-spacing: 1px; padding: 7px 12px; margin-top: 6px; cursor: pointer;">
+      </div>
+      <button id="btn-open-pgs-achievements" class="trophy-pgs-btn">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1c1.9-.45 3.39-1.99 3.61-3.96C19.08 11.63 21 9.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>
-        <span>GOOGLE PLAY BAŞARIMLARI</span>
+        <span>${t('pgs_achievements_btn') || 'GOOGLE PLAY ACHIEVEMENTS'}</span>
       </button>
     `;
 
@@ -3400,7 +3424,7 @@ class Game {
         vibrate.light();
         const shown = showPlayGamesAchievements();
         if (!shown) {
-          this.showToast('Google Play Games Servisi bağlanıyor...', '#05ffa1');
+          this.showToast(t('pgs_connecting_toast') || 'Google Play Games Servisi bağlanıyor...', '#05ffa1');
         }
       };
     }
@@ -3426,14 +3450,20 @@ class Game {
       </div>
     `;
 
-    filterBar.querySelector('[data-view="prog"]').onclick = () => {
-      this.trophyCategoryView = 'progressive';
-      this.renderTrophies();
-    };
-    filterBar.querySelector('[data-view="all"]').onclick = () => {
-      this.trophyCategoryView = 'all';
-      this.renderTrophies();
-    };
+    const progBtn = filterBar.querySelector('[data-view="prog"]');
+    if (progBtn) {
+      progBtn.onclick = () => {
+        this.trophyCategoryView = 'progressive';
+        this.renderTrophies();
+      };
+    }
+    const allBtn = filterBar.querySelector('[data-view="all"]');
+    if (allBtn) {
+      allBtn.onclick = () => {
+        this.trophyCategoryView = 'all';
+        this.renderTrophies();
+      };
+    }
 
     grid.innerHTML = '';
 
@@ -3452,17 +3482,37 @@ class Game {
         { id: 'bomb', title: t('trophy_cat_bomb') || 'Patlayıcı Uzmanı', icon: 'bomb' }
       ];
 
-      for (const cat of categories) {
+      const catList = categories.map((cat, origIdx) => {
         const catTiers = this.trophyDefs.filter(t => t.category === cat.id);
         const earnedCount = catTiers.filter(t => this.trophies[t.id]).length;
         const allCompleted = earnedCount === catTiers.length;
         const activeTier = catTiers.find(t => !this.trophies[t.id]) || catTiers[catTiers.length - 1];
+        const currentVal = Math.min(activeTier.target, this.pilotStats[activeTier.stat] || 0);
+        const isReadyToClaim = !allCompleted && !this.trophies[activeTier.id] && currentVal >= activeTier.target;
+        let priority = 1;
+        if (isReadyToClaim) {
+          priority = (cat.id === this.lastClaimedCategory) ? -1 : 0;
+        } else if (allCompleted) {
+          priority = 2;
+        }
+        return { ...cat, origIdx, catTiers, earnedCount, allCompleted, activeTier, currentVal, isReadyToClaim, priority };
+      });
+      catList.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.origIdx - b.origIdx));
+      if (!catList.some(c => c.id === this.lastClaimedCategory && c.isReadyToClaim)) {
+        this.lastClaimedCategory = null;
+      }
+      for (const cat of catList) {
+        const { catTiers, earnedCount, allCompleted, activeTier, currentVal, isReadyToClaim } = cat;
+        // catTiers already computed in sorted catList
+        // earnedCount from cat
+        // allCompleted from cat
+        // activeTier from cat
 
         const tierName = t(`trophy_${activeTier.id}_name`) || activeTier.name;
         const tierDesc = trophyGoal(activeTier);
 
-        const currentVal = Math.min(activeTier.target, this.pilotStats[activeTier.stat] || 0);
-        const isReadyToClaim = !allCompleted && !this.trophies[activeTier.id] && currentVal >= activeTier.target;
+        // currentVal from cat
+        // isReadyToClaim from cat
         const progressPct = allCompleted ? 100 : Math.min(100, Math.floor((currentVal / activeTier.target) * 100));
 
         const card = document.createElement('div');
@@ -3525,7 +3575,23 @@ class Game {
       }
     } else {
       // 50 Başarımı Liste Halinde Render Et
-      for (const def of this.trophyDefs) {
+      const allList = this.trophyDefs.map((def, origIdx) => {
+        const earned = !!this.trophies[def.id];
+        const currentVal = Math.min(def.target, this.pilotStats[def.stat] || 0);
+        const isReadyToClaim = !earned && currentVal >= def.target;
+        let priority = 1;
+        if (isReadyToClaim) {
+          priority = (def.category === this.lastClaimedCategory) ? -1 : 0;
+        } else if (earned) {
+          priority = 2;
+        }
+        return { ...def, origIdx, earned, currentVal, isReadyToClaim, priority };
+      });
+      allList.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.origIdx - b.origIdx));
+      if (!allList.some(d => d.category === this.lastClaimedCategory && d.isReadyToClaim)) {
+        this.lastClaimedCategory = null;
+      }
+      for (const def of allList) {
         const earned = !!this.trophies[def.id];
         const currentVal = Math.min(def.target, this.pilotStats[def.stat] || 0);
         const isReadyToClaim = !earned && currentVal >= def.target;
@@ -3572,7 +3638,7 @@ class Game {
           completedBadge.className = 'trophy-level-badge';
           completedBadge.style.color = '#05ffa1';
           completedBadge.style.borderColor = 'rgba(5, 255, 161, 0.4)';
-          completedBadge.textContent = t('trophy_master_done') || 'CLAIMED';
+          completedBadge.textContent = t('trophy_done') || 'CLAIMED';
           card.appendChild(completedBadge);
         }
 
@@ -4549,7 +4615,7 @@ class Game {
           <button class="showcase-action-btn ${actionBtnClass}">
             ${actionBtnText}
           </button>
-          <button class="showcase-test-btn" title="15 Saniye Ücretsiz Test Sürüşü">
+          <button class="showcase-test-btn" title="${t('test_flight_tooltip') || '15 Saniye Ücretsiz Test Sürüşü'}">
             ${t('btn_test_flight')}
           </button>
         </div>
@@ -4772,7 +4838,7 @@ class Game {
           </div>
           <div class="drone-stars-ladder">
             <span class="px-star-row">${pixelPips(currentLvl, 5)}</span>
-            <span style="font-size: 8.5px; color: #94a3b8; font-weight: 800; margin-left: 4px;">${isUnlocked ? `LVL ${currentLvl}/5` : t('status_locked')}</span>
+            <span style="font-size: 8.5px; color: #94a3b8; font-weight: 800; margin-left: 4px;">${isUnlocked ? (t('drone_lvl_short', { n: currentLvl }) || `LVL ${currentLvl}/5`) : t('status_locked')}</span>
           </div>
           <div class="drone-desc">${droneDesc}</div>
         </div>
@@ -5486,7 +5552,7 @@ class Game {
         actionBtnHtml = `<button class="tech-buy-btn">${t('tech_upgrade_cost', { c: nextCost })}${multSuffix}</button>`;
       } else {
         const missing = nextCost - this.totalCrystals;
-        actionBtnHtml = `<button class="tech-ad-boost-btn pulse" title="Ad +125 CR">${t('tech_missing_ad', { c: missing })}</button>`;
+        actionBtnHtml = `<button class="tech-ad-boost-btn pulse" title="${t('tech_ad_btn_title') || '+125 CR'}">${t('tech_missing_ad', { c: missing })}</button>`;
       }
 
       let notchesHtml = '<div class="tech-led-track">';
@@ -5616,6 +5682,12 @@ class Game {
       updateControlSettingsUI();
           updateSettingsToggles();
           this.updateMenuShipPreview();
+          if (this.initLuckyWheel) this.initLuckyWheel();
+          if (this.refreshContinueButton) this.refreshContinueButton();
+          if (this.updateAudioButtons) this.updateAudioButtons();
+          if (this.renderTrophies) this.renderTrophies();
+          if (this.updatePauseQuestDisplay) this.updatePauseQuestDisplay();
+          if (this.applyMenuProgression) this.applyMenuProgression();
           this.showToast(t('toast_copied'), '#00f0ff');
         });
         languageGrid.appendChild(btn);
@@ -6934,6 +7006,16 @@ class Game {
     // Tek Ekranlı Zafer Özeti (Kristaller + Günlük Görev İlerlemesi + Kupa İlerlemesi + Lig Rakibi)
     this.renderVictoryDebriefSummary(completedLevel, rewardCrystals);
 
+    // Seviye 2 biter bitmez bildirim motorunu ve puanlama penceresini hazırla
+    if (completedLevel >= 2) {
+      try {
+        const flightsCount = (this.pilotStats && this.pilotStats.totalFlights) || 1;
+        notifications.requestPermissionAfterFlight(flightsCount);
+        notifications.scheduleRetentionNotifications();
+        this.checkRatingPrompt(completedLevel);
+      } catch (e) {}
+    }
+
     // Sefer Sonu (Bölüm 38 Tamamlandıysa)
     if (completedLevel >= 38) {
       this.clearSuspendedRun();
@@ -7809,6 +7891,7 @@ class Game {
           localStorage.setItem('neon_wheel_fast', this.wheelFastMode ? '1' : '0');
           fastBtn.classList.toggle('active', this.wheelFastMode);
           fastBtn.setAttribute('aria-pressed', this.wheelFastMode ? 'true' : 'false');
+          this.updateWheelUI();
         });
       }
     }
@@ -7942,6 +8025,7 @@ class Game {
   }
 
   openLuckyWheel() {
+    this.initLuckyWheel();
     try { history.pushState({ modal: 'lucky_wheel' }, ''); } catch(e) {}
     const wheelModal = document.getElementById('lucky-wheel-modal');
     if (wheelModal) {
@@ -8026,27 +8110,33 @@ class Game {
     } else if (state.spinsUsed < 3) {
       const remaining = 3 - state.spinsUsed;
       if (sub) sub.textContent = t('wheel_sub_ad', { n: remaining });
-      if (textEl) textEl.innerHTML = t('wheel_btn_ad', { n: remaining });
+      if (textEl) textEl.innerHTML = t('quantum_ad_spin', { n: remaining }) || t('wheel_btn_ad', { n: remaining });
       if (btn) {
         btn.disabled = this.wheelIsSpinning;
         btn.style.opacity = '1';
       }
     } else {
       if (sub) sub.textContent = t('wheel_sub_done');
-      if (textEl) textEl.textContent = t('wheel_btn_done');
+      if (textEl) textEl.textContent = t('quantum_done_spin') || t('wheel_btn_done');
       if (btn) {
         btn.disabled = true;
         btn.style.opacity = '0.55';
       }
     }
 
+    const fastText = document.getElementById('wheel-fast-toggle-text');
+    if (fastText) {
+      const stateStr = this.wheelFastMode ? (t('settings_on') || 'AÇIK') : (t('settings_off') || 'KAPALI');
+      fastText.textContent = t('wheel_fast_toggle', { s: stateStr }) || `HIZLI ÇEVİR: ${stateStr}`;
+    }
+
     const oddsBar = document.querySelector('.wheel-odds-bar');
     if (oddsBar) {
-      const isTr = typeof getCurrentLanguage === 'function' && getCurrentLanguage().startsWith('tr');
-      const labelLife = isTr ? 'CAN:' : 'REVIVE:';
-      const labelCrystals = isTr ? 'KRİSTAL:' : 'CRYSTAL:';
-      const labelShield = isTr ? 'KALKAN:' : 'SHIELD:';
-      const labelCharge = isTr ? 'ŞARJ:' : 'OVERDRIVE:';
+      // odds labels use translations directly
+      const labelLife = t('odds_revive') || 'CAN:';
+      const labelCrystals = t('odds_crystal') || 'KRİSTAL:';
+      const labelShield = t('odds_shield') || 'KALKAN:';
+      const labelCharge = t('odds_charge') || 'ŞARJ:';
       oddsBar.innerHTML = `
         <span><span style="color:#ffd700;">★ 500 CR:</span> 7%</span>
         <span><span style="color:#ff0055;"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 12 12" style="vertical-align:middle; margin-right:2px;"><path d="M2 1h3v2H2zM7 1h3v2H7zM1 3h10v3H1zM2 6h8v2H2zM3 8h6v2H3zM4 10h4v1H4zM5 11h2v1H5z" fill="#ff0055"/></svg>${labelLife}</span> 10%</span>
@@ -8055,30 +8145,386 @@ class Game {
         <span><span style="color:#c084fc;"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="vertical-align:middle; margin-right:2px;"><path d="M5 0L1 6h4l-1 4 5-6H5l1-4z" fill="#c084fc"/></svg>${labelCharge}</span> 8%</span>
       `;
     }
+
+    // Otonom Dron Madencisi (4 Saatlik Döngü) UI Senkronizasyonu
+    const droneTimerEl = document.getElementById('quantum-drone-timer');
+    const droneClaimBtn = document.getElementById('btn-quantum-drone-claim');
+    const droneClaimText = document.getElementById('quantum-drone-claim-text');
+
+    let cycleStart = parseInt(localStorage.getItem('neon_reactor_cycle_start') || '0', 10);
+    if (!cycleStart) {
+      cycleStart = Date.now();
+      localStorage.setItem('neon_reactor_cycle_start', cycleStart.toString());
+    }
+    const elapsedMs = Math.max(0, Date.now() - cycleStart);
+    const fourHoursMs = 4 * 60 * 60 * 1000;
+    const progress = Math.min(1, elapsedMs / fourHoursMs);
+    const harvestCrystals = Math.min(150, Math.floor(progress * 150));
+    const remainingMs = Math.max(0, fourHoursMs - elapsedMs);
+
+    if (droneTimerEl) {
+      if (remainingMs <= 0) {
+        droneTimerEl.textContent = t('drone_miner_full', { n: 150, max: 150 }) || `TAM DOLUM: 150 / 150 CR`;
+        droneTimerEl.style.color = '#ffd700';
+      } else {
+        const totalSec = Math.floor(remainingMs / 1000);
+        const hh = String(Math.floor(totalSec / 3600)).padStart(2, '0');
+        const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+        const ss = String(totalSec % 60).padStart(2, '0');
+        const timeStr = `${hh}:${mm}:${ss}`;
+        droneTimerEl.textContent = t('drone_miner_charging', { time: timeStr, n: harvestCrystals, max: 150 }) || `Dolum: ${timeStr} • ${harvestCrystals} / 150 CR`;
+        droneTimerEl.style.color = '#f8fafc';
+      }
+    }
+
+    if (droneClaimBtn && droneClaimText) {
+      droneClaimText.textContent = `${t('offline_btn_claim') || 'TOPLA'} (+${harvestCrystals})`;
+      droneClaimBtn.disabled = harvestCrystals <= 0;
+      droneClaimBtn.style.opacity = harvestCrystals > 0 ? '1' : '0.5';
+      if (!droneClaimBtn._boundClaim) {
+        droneClaimBtn._boundClaim = true;
+        droneClaimBtn.addEventListener('click', () => {
+          this.claimReactorDroneMining();
+        });
+      }
+    }
+  }
+
+  claimReactorDroneMining() {
+    let cycleStart = parseInt(localStorage.getItem('neon_reactor_cycle_start') || '0', 10);
+    if (!cycleStart) return;
+    const elapsedMs = Math.max(0, Date.now() - cycleStart);
+    const fourHoursMs = 4 * 60 * 60 * 1000;
+    const progress = Math.min(1, elapsedMs / fourHoursMs);
+    const harvestCrystals = Math.min(150, Math.floor(progress * 150));
+
+    if (harvestCrystals <= 0) return;
+
+    this.totalCrystals += harvestCrystals;
+    if (this.pilotStats) {
+      this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + harvestCrystals;
+      this.savePilotStats();
+    }
+    localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+    localStorage.setItem('neon_reactor_cycle_start', Date.now().toString());
+    this.updateCrystalsDisplay();
+    sounds.playLevelUp();
+    vibrate.medium();
+    this.showToast(t('toast_offline_claimed', { n: harvestCrystals }) || `+${harvestCrystals} Kristal toplandı!`, '#00f0ff');
+    this.updateWheelUI();
+  }
+
+  checkOfflineEarnings() {
+    const modal = document.getElementById('offline-earnings-modal');
+    if (!modal) return;
+    if (!modal.classList.contains('hidden')) return;
+
+    const flights = (this.pilotStats && this.pilotStats.totalFlights) || parseInt(localStorage.getItem('neon_games_played') || '0', 10);
+    const maxStage = this.unlockedLevel || 1;
+    if (flights < 1 && maxStage < 2) return;
+
+    const lastActiveStr = localStorage.getItem('neon_last_active_time');
+    const now = Date.now();
+
+    if (!lastActiveStr) {
+      localStorage.setItem('neon_last_active_time', now.toString());
+      return;
+    }
+
+    const lastActive = parseInt(lastActiveStr, 10);
+    const elapsedMs = Math.max(0, now - lastActive);
+
+    // En az 5 dakika yokluk durumunda karşılama modalı tetiklensin
+    if (elapsedMs < 5 * 60 * 1000) {
+      localStorage.setItem('neon_last_active_time', now.toString());
+      return;
+    }
+
+    const fourHoursMs = 4 * 60 * 60 * 1000;
+    const progress = Math.min(1, elapsedMs / fourHoursMs);
+    const crystals = Math.max(10, Math.min(150, Math.round(progress * 150)));
+
+    const durationEl = document.getElementById('offline-duration-text');
+    const countEl = document.getElementById('offline-crystal-count');
+    const msgEl = document.getElementById('offline-bounty-msg');
+    const doubleAmountEl = document.getElementById('offline-double-amount');
+    const btnClaim = document.getElementById('btn-offline-claim');
+    const btnDouble = document.getElementById('btn-offline-double');
+
+    const totalMinutes = Math.floor(elapsedMs / (60 * 1000));
+    const hours = Math.floor(totalMinutes / 60);
+    const mins = totalMinutes % 60;
+    const curLang = (getCurrentLanguage && getCurrentLanguage()) || localStorage.getItem('neon_language') || 'en-GB';
+    const isTr = curLang.startsWith('tr');
+    const hUnit = isTr ? 'sa' : 'h';
+    const mUnit = isTr ? 'dk' : 'm';
+    const durationText = hours > 0 ? `${hours}${hUnit} ${mins}${mUnit}` : `${mins}${mUnit}`;
+
+    if (durationEl) durationEl.textContent = t('offline_absence_duration', { time: durationText }) || `YOKLUK: ${durationText}`;
+    if (countEl) countEl.textContent = `+${crystals} CR`;
+    if (msgEl) msgEl.textContent = t('offline_earnings_msg', { n: crystals }) || `Komutan, sen yokken dronların ${crystals} kristal topladı!`;
+    if (doubleAmountEl) doubleAmountEl.textContent = `(+${crystals * 2} CR)`;
+    if (btnClaim) btnClaim.textContent = `${t('offline_btn_claim') || 'TOPLA'} (+${crystals} CR)`;
+
+    let isClaimed = false;
+    const claimReward = (mult = 1) => {
+      if (isClaimed) return;
+      isClaimed = true;
+      const awarded = crystals * mult;
+      this.totalCrystals += awarded;
+      if (this.pilotStats) {
+        this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + awarded;
+        this.savePilotStats();
+      }
+      localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+      localStorage.setItem('neon_reactor_cycle_start', Date.now().toString());
+      localStorage.setItem('neon_last_active_time', Date.now().toString());
+      this.updateCrystalsDisplay();
+      modal.classList.add('hidden');
+      sounds.playLevelUp();
+      vibrate.medium();
+      const toastKey = mult > 1 ? 'toast_offline_doubled' : 'toast_offline_claimed';
+      this.showToast(t(toastKey, { n: awarded }) || `+${awarded} Kristal aktarıldı!`, '#00f0ff');
+    };
+
+    if (btnClaim) {
+      btnClaim.onclick = () => {
+        sounds.init();
+        claimReward(1);
+      };
+    }
+
+    if (btnDouble) {
+      btnDouble.onclick = () => {
+        sounds.init();
+        if (window.showRewardedAd) {
+          window.showRewardedAd(
+            () => claimReward(2),
+            () => claimReward(1)
+          );
+        } else {
+          claimReward(2);
+        }
+      };
+    }
+
+    modal.classList.remove('hidden');
+  }
+
+  checkRatingPrompt(completedLevel) {
+    if (localStorage.getItem('neon_rating_prompted') === '1') return;
+    if (completedLevel < 2) return;
+
+    const dismissedLvl = parseInt(localStorage.getItem('neon_rating_dismissed_level') || '0', 10);
+    if (dismissedLvl && completedLevel < dismissedLvl + 3) return;
+
+    const modal = document.getElementById('rating-prompt-modal');
+    if (!modal) return;
+
+    setTimeout(() => {
+      // Guard: do not interrupt combat if player launched into a flight
+      if (this.state === 'PLAYING') return;
+
+      let selectedRating = 5;
+      const starBtns = modal.querySelectorAll('.pixel-star-btn');
+      const btnSubmit = document.getElementById('btn-rating-submit');
+      const btnLater = document.getElementById('btn-rating-later');
+
+      const updateSubmitButtonText = () => {
+        if (!btnSubmit) return;
+        if (selectedRating === 5) {
+          btnSubmit.textContent = t('rating_btn_submit') || '5 YILDIZ VER (PLAY STORE)';
+        } else {
+          btnSubmit.textContent = t('rating_btn_submit_feedback') || 'GERİ BİLDİRİMİ GÖNDER';
+        }
+      };
+
+      starBtns.forEach(btn => {
+        btn.onclick = () => {
+          selectedRating = parseInt(btn.getAttribute('data-star') || '5', 10);
+          starBtns.forEach(b => {
+            const starNum = parseInt(b.getAttribute('data-star') || '0', 10);
+            b.classList.toggle('active', starNum <= selectedRating);
+            b.classList.toggle('inactive', starNum > selectedRating);
+          });
+          updateSubmitButtonText();
+          vibrate.light();
+          sounds.playCardSelect();
+        };
+      });
+
+      updateSubmitButtonText();
+
+      if (btnSubmit) {
+        btnSubmit.onclick = () => {
+          sounds.init();
+          localStorage.setItem('neon_rating_prompted', '1');
+          modal.classList.add('hidden');
+
+          if (selectedRating === 5) {
+            try {
+              if (window.Capacitor?.Plugins?.InAppReview) {
+                window.Capacitor.Plugins.InAppReview.requestReview();
+              } else {
+                window.open('https://play.google.com/store/apps/details?id=com.kaunos.neonspace', '_system');
+              }
+            } catch (e) {
+              window.open('https://play.google.com/store/apps/details?id=com.kaunos.neonspace', '_system');
+            }
+
+            this.totalCrystals += 100;
+            if (this.pilotStats) {
+              this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + 100;
+              this.savePilotStats();
+            }
+            localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+            this.updateCrystalsDisplay();
+            sounds.playLevelUp();
+            vibrate.medium();
+            this.showToast(t('toast_rating_thanks') || 'Geri bildiriminiz için teşekkürler! +100 Kristal aktarıldı.', '#ffd700');
+          } else {
+            vibrate.light();
+            this.showToast(t('toast_rating_feedback_sent') || 'Geri bildiriminiz iletildi, teşekkürler!', '#38bdf8');
+          }
+        };
+      }
+
+      if (btnLater) {
+        btnLater.onclick = () => {
+          localStorage.setItem('neon_rating_dismissed_level', completedLevel.toString());
+          modal.classList.add('hidden');
+        };
+      }
+
+      modal.classList.remove('hidden');
+    }, 1400);
+  }
+
+  getOrCreatePilotCode() {
+    let code = localStorage.getItem('neon_pilot_code');
+    if (!code) {
+      const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+      let rand = '';
+      for (let i = 0; i < 4; i++) {
+        rand += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      code = `#NEON-${rand}`;
+      localStorage.setItem('neon_pilot_code', code);
+    }
+    return code;
+  }
+
+  setupPilotReferralSystem() {
+    const pilotCode = this.getOrCreatePilotCode();
+    const lbTag = document.getElementById('lb-pilot-code-tag');
+    const profileTag = document.getElementById('profile-pilot-code-tag');
+    if (lbTag) lbTag.textContent = pilotCode;
+    if (profileTag) profileTag.textContent = pilotCode;
+
+    const shareHandler = async () => {
+      if (this._isSharingPilotCode) return;
+      this._isSharingPilotCode = true;
+      sounds.init();
+      const code = this.getOrCreatePilotCode();
+      const rawText = t('referral_share_text', { code }) ||
+        `Neon Space: Galaxy Survivor'da rekorumu geçebilir misin? Pilot Kodum: ${code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace`;
+
+      let shared = false;
+      if (navigator.share) {
+        try {
+          await navigator.share({
+            title: 'Neon Space: Galaxy Survivor',
+            text: rawText,
+            url: 'https://play.google.com/store/apps/details?id=com.kaunos.neonspace'
+          });
+          shared = true;
+        } catch (e) {}
+      }
+      if (!shared && navigator.clipboard) {
+        try {
+          await navigator.clipboard.writeText(rawText);
+          shared = true;
+        } catch (e) {}
+      }
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const lastRewardDate = localStorage.getItem('neon_referral_reward_date');
+
+      if (lastRewardDate !== todayStr) {
+        localStorage.setItem('neon_referral_reward_date', todayStr);
+        this.totalCrystals += 150;
+        if (this.pilotStats) {
+          this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + 150;
+          this.savePilotStats();
+        }
+        localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+        this.updateCrystalsDisplay();
+        sounds.playLevelUp();
+        vibrate.medium();
+        this.showToast(t('referral_toast_awarded') || 'Pilot meydan okuma protokolü paylaşıldı! +150 Kristal aktarıldı.', '#05ffa1');
+      } else {
+        vibrate.light();
+        this.showToast(t('referral_toast_already_claimed') || 'Meydan okuma paylaşıldı! (Günün bonusu daha önce alındı)', '#38bdf8');
+      }
+      this._isSharingPilotCode = false;
+    };
+
+    const btnShareChallenge = document.getElementById('btn-share-pilot-challenge');
+    if (btnShareChallenge && !btnShareChallenge._boundShare) {
+      btnShareChallenge._boundShare = true;
+      btnShareChallenge.addEventListener('click', shareHandler);
+    }
+
+    const btnProfileShare = document.getElementById('btn-profile-share-code');
+    if (btnProfileShare && !btnProfileShare._boundShare) {
+      btnProfileShare._boundShare = true;
+      btnProfileShare.addEventListener('click', shareHandler);
+    }
   }
 
   drawLuckyWheel() {
     const wCanvas = document.getElementById('lucky-wheel-canvas');
     if (!wCanvas) return;
     const wCtx = wCanvas.getContext('2d');
-    const width = wCanvas.width;
-    const height = wCanvas.height;
-    const cx = width / 2;
-    const cy = height / 2;
-    const radius = cx - 8;
+    const cssSize = 260;
+    const dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 2));
+    if (wCanvas.width !== Math.round(cssSize * dpr) || wCanvas.height !== Math.round(cssSize * dpr)) {
+      wCanvas.width = Math.round(cssSize * dpr);
+      wCanvas.height = Math.round(cssSize * dpr);
+      wCanvas.style.width = `${cssSize}px`;
+      wCanvas.style.height = `${cssSize}px`;
+    }
+    wCtx.save();
+    wCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const cx = cssSize / 2;
+    const cy = cssSize / 2;
+    const radius = cx - 10;
     const sectors = this.wheelSectors;
-    if (!sectors) return;
+    if (!sectors) {
+      wCtx.restore();
+      return;
+    }
     const numSectors = sectors.length;
     const sliceAngle = (Math.PI * 2) / numSectors;
 
-    wCtx.clearRect(0, 0, width, height);
+    wCtx.clearRect(0, 0, cssSize, cssSize);
 
     // 1. Dış Titanyum Şasi & Neon Enerji Halkası
     wCtx.save();
+    const rimGrad = wCtx.createRadialGradient(cx, cy, radius - 4, cx, cy, radius + 6);
+    rimGrad.addColorStop(0, '#0a1426');
+    rimGrad.addColorStop(0.6, '#060b18');
+    rimGrad.addColorStop(1, '#02040a');
     wCtx.beginPath();
-    wCtx.arc(cx, cy, radius + 2, 0, Math.PI * 2);
-    wCtx.strokeStyle = 'rgba(0, 240, 255, 0.75)';
-    wCtx.lineWidth = 3;
+    wCtx.arc(cx, cy, radius + 5, 0, Math.PI * 2);
+    wCtx.fillStyle = rimGrad;
+    wCtx.fill();
+
+    wCtx.lineWidth = 2.5;
+    wCtx.strokeStyle = 'rgba(0, 240, 255, 0.85)';
+    wCtx.shadowColor = '#00f0ff';
+    wCtx.shadowBlur = 10;
     wCtx.stroke();
     wCtx.restore();
 
@@ -8087,36 +8533,51 @@ class Game {
       const s = sectors[i];
       const startAngle = this.wheelRotation + i * sliceAngle;
       const endAngle = startAngle + sliceAngle;
+      const midAngle = startAngle + sliceAngle / 2;
 
-      // Koyu Obsidyen-Siber Zemin
+      // Derin Siber Plazma Odası Zemini
       wCtx.save();
       wCtx.beginPath();
       wCtx.moveTo(cx, cy);
       wCtx.arc(cx, cy, radius, startAngle, endAngle);
       wCtx.closePath();
-      wCtx.fillStyle = (i % 2 === 0) ? '#080f1e' : '#0b1629';
+
+      const sliceGrad = wCtx.createRadialGradient(cx, cy, 26, cx, cy, radius);
+      if (i % 2 === 0) {
+        sliceGrad.addColorStop(0, '#0b162c');
+        sliceGrad.addColorStop(0.7, '#070f1f');
+        sliceGrad.addColorStop(1, '#030711');
+      } else {
+        sliceGrad.addColorStop(0, '#10203e');
+        sliceGrad.addColorStop(0.7, '#0a1427');
+        sliceGrad.addColorStop(1, '#040814');
+      }
+      wCtx.fillStyle = sliceGrad;
       wCtx.fill();
 
       // Enerji İletim Hatları (Ayrım Çizgisi)
-      wCtx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+      wCtx.strokeStyle = 'rgba(0, 240, 255, 0.4)';
       wCtx.lineWidth = 1.5;
       wCtx.stroke();
       wCtx.restore();
 
-      // Dış Çeper Plazma Arkı
+      // Dış Çeper Plazma Arkı (Ödül Renginde Parlayan Yay)
       wCtx.save();
       wCtx.beginPath();
-      wCtx.arc(cx, cy, radius - 4, startAngle + 0.04, endAngle - 0.04);
+      wCtx.arc(cx, cy, radius - 3, startAngle + 0.03, endAngle - 0.03);
       wCtx.strokeStyle = s.glow || s.color;
-      wCtx.lineWidth = 2.5;
+      wCtx.lineWidth = 3;
+      wCtx.shadowColor = s.glow || s.color;
+      wCtx.shadowBlur = 8;
       wCtx.stroke();
       wCtx.restore();
 
-      // Reaktör Hazne Metni & Göstergesi
+      // Hazne Metni & Göstergesi
       wCtx.save();
       wCtx.translate(cx, cy);
-      wCtx.rotate(startAngle + sliceAngle / 2);
+      wCtx.rotate(midAngle);
       wCtx.textAlign = 'right';
+      wCtx.textBaseline = 'middle';
 
       const isGold = s.type === 'crystals' && s.value >= 500;
       const isRevive = s.type === 'revive';
@@ -8125,44 +8586,69 @@ class Game {
 
       if (isGold) {
         wCtx.fillStyle = '#ffd700';
-        wCtx.font = '700 13px "Rajdhani", sans-serif';
+        wCtx.font = '800 13px "Rajdhani", sans-serif';
+        wCtx.shadowColor = '#ffd700';
+        wCtx.shadowBlur = 6;
       } else if (isRevive) {
         wCtx.fillStyle = '#ff0055';
-        wCtx.font = '700 12px "Rajdhani", sans-serif';
+        wCtx.font = '800 12px "Rajdhani", sans-serif';
+        wCtx.shadowColor = '#ff0055';
+        wCtx.shadowBlur = 6;
       } else if (isOverdrive) {
         wCtx.fillStyle = '#c084fc';
-        wCtx.font = '700 12px "Rajdhani", sans-serif';
+        wCtx.font = '800 12px "Rajdhani", sans-serif';
+        wCtx.shadowColor = '#c084fc';
+        wCtx.shadowBlur = 6;
       } else if (isShield) {
         wCtx.fillStyle = '#38bdf8';
-        wCtx.font = '700 12px "Rajdhani", sans-serif';
+        wCtx.font = '800 12px "Rajdhani", sans-serif';
+        wCtx.shadowColor = '#38bdf8';
+        wCtx.shadowBlur = 6;
       } else {
         wCtx.fillStyle = '#ffffff';
-        wCtx.font = '600 12px "Rajdhani", sans-serif';
+        wCtx.font = '700 12px "Rajdhani", sans-serif';
+        wCtx.shadowColor = 'rgba(0, 240, 255, 0.5)';
+        wCtx.shadowBlur = 4;
       }
 
-      wCtx.fillText(s.label, radius - 14, 4);
+      wCtx.fillText(s.label, radius - 16, 0);
 
-      // Hazne Plazma Pipi
+      // Hazne Plazma Pipi & İkon Göstergesi
       wCtx.beginPath();
-      wCtx.arc(radius - 8, 0, 2.5, 0, Math.PI * 2);
+      wCtx.arc(radius - 7, 0, 3, 0, Math.PI * 2);
       wCtx.fillStyle = s.glow || s.color;
+      wCtx.shadowColor = s.glow || s.color;
+      wCtx.shadowBlur = 8;
+      wCtx.fill();
+
+      // İç Işık Parıltısı
+      wCtx.beginPath();
+      wCtx.arc(radius - 7, 0, 1.2, 0, Math.PI * 2);
+      wCtx.fillStyle = '#ffffff';
       wCtx.fill();
       wCtx.restore();
     }
 
-    // 3. Çevreleyen Mekanik Çentikler
+    // 3. Çevreleyen Mekanik Çentikler & Kalibrasyon Göstergeleri
     wCtx.save();
-    for (let j = 0; j < 24; j++) {
-      const angle = (Math.PI * 2 / 24) * j;
-      const x1 = cx + Math.cos(angle) * (radius - 1);
-      const y1 = cy + Math.sin(angle) * (radius - 1);
-      const x2 = cx + Math.cos(angle) * (radius + 2);
-      const y2 = cy + Math.sin(angle) * (radius + 2);
+    for (let j = 0; j < 32; j++) {
+      const angle = (Math.PI * 2 / 32) * j;
+      const isMajor = j % 4 === 0;
+      const x1 = cx + Math.cos(angle) * (radius - (isMajor ? 4 : 2));
+      const y1 = cy + Math.sin(angle) * (radius - (isMajor ? 4 : 2));
+      const x2 = cx + Math.cos(angle) * (radius + 4);
+      const y2 = cy + Math.sin(angle) * (radius + 4);
       wCtx.beginPath();
       wCtx.moveTo(x1, y1);
       wCtx.lineTo(x2, y2);
-      wCtx.strokeStyle = (j % 3 === 0) ? '#00f0ff' : 'rgba(0, 240, 255, 0.45)';
-      wCtx.lineWidth = (j % 3 === 0) ? 2 : 1;
+      wCtx.strokeStyle = isMajor ? '#00f0ff' : 'rgba(0, 240, 255, 0.4)';
+      wCtx.lineWidth = isMajor ? 2 : 1;
+      if (isMajor) {
+        wCtx.shadowColor = '#00f0ff';
+        wCtx.shadowBlur = 4;
+      } else {
+        wCtx.shadowBlur = 0;
+      }
       wCtx.stroke();
     }
     wCtx.restore();
@@ -8170,27 +8656,54 @@ class Game {
     // 4. Merkezi Dönen Kuantum Tekillik Çekirdeği (Singularity Core)
     wCtx.save();
     wCtx.beginPath();
-    wCtx.arc(cx, cy, 26, 0, Math.PI * 2);
-    wCtx.fillStyle = '#050914';
+    wCtx.arc(cx, cy, 28, 0, Math.PI * 2);
+    wCtx.fillStyle = '#030612';
     wCtx.fill();
-    wCtx.strokeStyle = '#00f0ff';
+    wCtx.strokeStyle = 'rgba(0, 240, 255, 0.6)';
     wCtx.lineWidth = 2;
+    wCtx.shadowColor = '#00f0ff';
+    wCtx.shadowBlur = 8;
     wCtx.stroke();
 
+    // Ters Yönde Dönen Kuantum Halka
+    const rotCounter = -this.wheelRotation * 1.5;
+    wCtx.save();
+    wCtx.translate(cx, cy);
+    wCtx.rotate(rotCounter);
+    for (let k = 0; k < 4; k++) {
+      wCtx.beginPath();
+      wCtx.arc(0, 0, 21, k * Math.PI / 2 + 0.15, (k + 1) * Math.PI / 2 - 0.15);
+      wCtx.strokeStyle = (k % 2 === 0) ? '#c084fc' : '#00f0ff';
+      wCtx.lineWidth = 2;
+      wCtx.shadowColor = (k % 2 === 0) ? '#c084fc' : '#00f0ff';
+      wCtx.shadowBlur = 6;
+      wCtx.stroke();
+    }
+    wCtx.restore();
+
+    // İç Manyetik Boşluk
     wCtx.beginPath();
-    wCtx.arc(cx, cy, 17, 0, Math.PI * 2);
-    wCtx.strokeStyle = '#c084fc';
-    wCtx.lineWidth = 1.8;
+    wCtx.arc(cx, cy, 14, 0, Math.PI * 2);
+    wCtx.fillStyle = '#020308';
+    wCtx.fill();
+    wCtx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+    wCtx.lineWidth = 1;
     wCtx.stroke();
 
-    const coreGrad = wCtx.createRadialGradient(cx, cy, 0, cx, cy, 9);
+    // Korona Plazma Küresi
+    const coreGrad = wCtx.createRadialGradient(cx, cy, 0, cx, cy, 10);
     coreGrad.addColorStop(0, '#ffffff');
-    coreGrad.addColorStop(0.5, '#00f0ff');
+    coreGrad.addColorStop(0.35, '#00f0ff');
+    coreGrad.addColorStop(0.7, '#d946ef');
     coreGrad.addColorStop(1, '#ff0055');
     wCtx.beginPath();
-    wCtx.arc(cx, cy, 9, 0, Math.PI * 2);
+    wCtx.arc(cx, cy, 10, 0, Math.PI * 2);
     wCtx.fillStyle = coreGrad;
+    wCtx.shadowColor = '#00f0ff';
+    wCtx.shadowBlur = 14;
     wCtx.fill();
+
+    wCtx.restore();
     wCtx.restore();
   }
 
@@ -8200,6 +8713,10 @@ class Game {
     if (state.spinsUsed >= 3) {
       this.showToast(t('toast_wheel_empty'), '#ffbe0b');
       return;
+    }
+
+    if (!localStorage.getItem('neon_reactor_cycle_start')) {
+      localStorage.setItem('neon_reactor_cycle_start', Date.now().toString());
     }
 
     if (state.spinsUsed === 0) {
@@ -8808,6 +9325,7 @@ class Game {
     if (lbModal) lbModal.classList.remove('hidden');
     if (this.updateDockActiveTab) this.updateDockActiveTab(4);
     if (this.updateMainMenuProfileBar) this.updateMainMenuProfileBar();
+    this.setupPilotReferralSystem();
 
     const lbMainTabLeague = document.getElementById('lb-main-tab-league');
     const lbMainTabCareer = document.getElementById('lb-main-tab-career');
@@ -9390,10 +9908,10 @@ class Game {
 
   generateMiniQuest() {
     const quests = [
-      { type: 'kill', title: '25 Düşman Yok Et', current: 0, target: 25, reward: 12 },
-      { type: 'crystals', title: '40 Kristal Topla', current: 0, target: 40, reward: 10 },
-      { type: 'combo', title: '12x Kombo Serisi Yap', current: 0, target: 12, reward: 12 },
-      { type: 'dodge', title: '15 Sn Hasarsız Uç', current: 0, target: 15, reward: 15, dodgeTimer: 0 }
+      { type: 'kill', titleKey: 'quest_kill_title', title: '25 Düşman Yok Et', current: 0, target: 25, reward: 12 },
+      { type: 'crystals', titleKey: 'quest_crystals_title', title: '40 Kristal Topla', current: 0, target: 40, reward: 10 },
+      { type: 'combo', titleKey: 'quest_combo_title', title: '12x Kombo Serisi Yap', current: 0, target: 12, reward: 12 },
+      { type: 'dodge', titleKey: 'quest_dodge_title', title: '15 Sn Hasarsız Uç', current: 0, target: 15, reward: 15, dodgeTimer: 0 }
     ];
     const quest = quests[Math.floor(Math.random() * quests.length)];
     this.currentMiniQuest = quest;
@@ -9420,7 +9938,7 @@ class Game {
       if (this.pilotStats) this.pilotStats.lifetimeCrystals += q.reward;
       localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
       this.updateCrystalsDisplay();
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, `GÖREV TAMAMLANDI! +${q.reward} CR`, '#00f0ff', 16);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, t('quest_completed_float', { r: q.reward }) || `GÖREV TAMAMLANDI! +${q.reward} CR`, '#00f0ff', 16);
       this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 180);
       this.currentMiniQuest = null;
       this.nextMiniQuestTimer = 18;
@@ -10015,7 +10533,8 @@ class Game {
     this.player.shield = (this.currentSkinId === 'phantom') ? (this.player.maxShield || 20) : 0;
     this.player.level = 1;
     this.player.xp = 0;
-    this.player.nextXp = this.getNextLevelXp(1); // 8 XP (XP_CURVE ile ilk 6-8 saniyede akıcı ilk seçim)
+    this.player.nextXp = this.getNextLevelXp(1); // 14 XP (XP_CURVE ile ilk 30-40 saniyede akıcı muharebe)
+    this.levelUpGraceTimer = 0;
     this.player.score = 0;
     this.player.magnetRange = Math.round((150 + (tech.magnet || 0) * TECH_WORKSHOP_CONFIG.magnet.perLevelFlat) * (skinCfg.magnetMult || 1.0));
     const masteryCrystalBonus = (this.masteryTree && this.masteryTree.crystalBonus) ? this.masteryTree.crystalBonus * 0.10 : 0;
@@ -11245,9 +11764,28 @@ class Game {
     return (this.activeMutator && this.activeMutator.xpMult) ? baseMult * this.activeMutator.xpMult : baseMult;
   }
 
-  // Merkezi Seviye Atlama Kontrolü
+  getStackedLevelCount() {
+    if (!this.player) return 0;
+    let tempXp = this.player.xp;
+    let tempLvl = this.player.level;
+    let count = 0;
+    let nextCost = this.player.nextXp;
+    while (tempXp >= nextCost && nextCost > 0) {
+      count++;
+      tempXp -= nextCost;
+      tempLvl++;
+      nextCost = this.getNextLevelXp(tempLvl);
+    }
+    return count;
+  }
+
+  // Merkezi Seviye Atlama Kontrolü (Grace timer ve yığılmış seviye koruması)
   checkLevelUp() {
     if (this.state !== 'PLAYING' || this.modalTransition || this.isMerchantActive || this._pendingVictory || this.isTestFlight) return;
+    if (this.levelUpGraceTimer > 0) {
+      this.levelUpGraceTimer--;
+      return;
+    }
     if (this.player.xp >= this.player.nextXp) {
       this.player.xp -= this.player.nextXp;
       this.player.level++;
@@ -11264,17 +11802,24 @@ class Game {
     }
   }
 
-  // Seviye Seçim Modalını Kapatıp Oyunu Devam Ettir (Birikmiş XP varsa ekranı gecikmesiz sonraki seçime odaklar)
+  // Seviye Seçim Modalını Kapatıp Oyunu Devam Ettir (Birikmiş XP varsa akıcı oto-çözüm veya muharebe molası verir)
   closeLevelModalAndResume() {
-    if (this.player.xp >= this.player.nextXp) {
-      // Birikmiş XP varsa tehlikeli ara açılma olmadan direkt sonraki seçime geç
-      this.player.xp -= this.player.nextXp;
-      this.player.level++;
-      this.player.nextXp = this.getNextLevelXp(this.player.level);
+    if (this.autoSynergyEnabled && this.player.xp >= this.player.nextXp) {
+      // Oto-sinerji aktifse birikmiş seviyeleri modal döngüsüne sokmadan akıcı biçimde uygular
+      while (this.player.xp >= this.player.nextXp) {
+        this.player.xp -= this.player.nextXp;
+        this.player.level++;
+        this.player.nextXp = this.getNextLevelXp(this.player.level);
+        const nextBest = this.getBestAvailableUpgrade();
+        if (nextBest) {
+          this.applyUpgradeEffect(nextBest.id);
+        }
+      }
       sounds.playLevelUp();
       this.updateHUD();
-      this.triggerLevelUp(true);
-      return;
+    } else if (this.player.xp >= this.player.nextXp) {
+      // Birikmiş XP varsa oyuncuyu peş peşe 2-3 modalda kilitlemek yerine 2.5 sn (150 kare) kesintisiz muharebe penceresi ver
+      this.levelUpGraceTimer = 150;
     }
     levelModal.classList.add('hidden');
     if (sounds.setPauseFilter) sounds.setPauseFilter(false);
@@ -12038,6 +12583,28 @@ class Game {
       cardsContainer.appendChild(card);
     });
 
+    this.currentLevelChoices = choices;
+
+    const queuedBadge = document.getElementById('level-queued-badge');
+    const stackedCount = this.getStackedLevelCount();
+    if (queuedBadge) {
+      if (stackedCount > 0) {
+        queuedBadge.textContent = `+${stackedCount} ${t('level_queued_suffix') || 'SIRADA'}`;
+        queuedBadge.classList.remove('hidden');
+      } else {
+        queuedBadge.classList.add('hidden');
+      }
+    }
+
+    const btnQuickSynergy = document.getElementById('btn-quick-synergy-pick');
+    if (btnQuickSynergy && !btnQuickSynergy._boundQuickSynergy) {
+      btnQuickSynergy._boundQuickSynergy = true;
+      btnQuickSynergy.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.quickSynergyPick();
+      });
+    }
+
     this.updateModalVitals();
     levelModal.classList.remove('hidden');
 
@@ -12398,7 +12965,7 @@ class Game {
     `;
   }
 
-  applyUpgrade(id) {
+  applyUpgradeEffect(id) {
     unlockPlayGamesAchievement('first_upgrade');
     if (id.startsWith('evo_')) {
       this.screenShake = 8;
@@ -12414,19 +12981,16 @@ class Game {
     if (id === 'evo_vortex') {
       this.player.evolutions.vortexLaser = true;
       this.triggerEvolutionSurge('vortex', '#d946ef');
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'evo_cluster') {
       this.player.evolutions.clusterMissiles = true;
       this.triggerEvolutionSurge('cluster', '#ffbe0b');
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'evo_ion_storm') {
       this.player.evolutions.ionStorm = true;
       this.triggerEvolutionSurge('ion', '#38bdf8');
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'evo_nano_bastion') {
@@ -12434,44 +12998,37 @@ class Game {
       this.player.maxShield += 30;
       this.player.shield = this.player.maxShield;
       this.triggerEvolutionSurge('bastion', '#05ffa1');
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'evo_cryo') {
       this.player.evolutions.cryoBlaster = true;
       this.triggerEvolutionSurge('cryo', '#00f0ff');
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'evo_saws') {
       this.player.evolutions.orbitalSaws = true;
       this.triggerEvolutionSurge('saws', '#ff5500');
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'evo_supernova') {
       this.player.evolutions.supernova = true;
       this.triggerEvolutionSurge('supernova', '#ff3d00');
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'evo_matrix') {
       this.player.evolutions.doomsdayMatrix = true;
       this.triggerEvolutionSurge('doomsday', '#bf5af2');
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'evo_hyper_plasma' || id === 'evo_hyper_saber') {
       this.player.evolutions.hyperPlasma = true;
       this.player.evolutions.hyperSaber = true;
       this.triggerEvolutionSurge('saber', '#05ffa1');
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'evo_void_drones') {
       this.player.evolutions.voidDrones = true;
       this.triggerEvolutionSurge('void', '#ffd700');
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'overload_reactor') {
@@ -12479,7 +13036,6 @@ class Game {
       sounds.playEvolution();
       vibrate.success();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#bf5af2', 240);
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'apex_overdrive' || id === 'apex_wiper') {
@@ -12488,7 +13044,6 @@ class Game {
       sounds.playEvolution();
       vibrate.success();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ff0055', 260);
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'crystal_shrapnel') {
@@ -12496,7 +13051,6 @@ class Game {
       sounds.playEvolution();
       vibrate.success();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#05ffa1', 240);
-      this.closeLevelModalAndResume();
       return;
     }
 
@@ -12506,7 +13060,6 @@ class Game {
       vibrate.light();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#10b981', 160);
       this.particles.spawnFloatingText(this.player.x, this.player.y - 25, '+45 HP ONARIM!', '#10b981', 15);
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'bonus_crystals') {
@@ -12522,7 +13075,6 @@ class Game {
       this.particles.spawnFloatingText(this.player.x, this.player.y - 25, `+${gain} KRİSTAL!`, '#ffbe0b', 16);
       this.updateCrystalsDisplay();
       this.updateHUD();
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'bonus_overdrive') {
@@ -12531,7 +13083,6 @@ class Game {
       vibrate.heavy();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#bf5af2', 200);
       this.particles.spawnFloatingText(this.player.x, this.player.y - 25, '+%6 HASAR!', '#bf5af2', 15);
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'corrupted_overdrive') {
@@ -12542,7 +13093,6 @@ class Game {
       vibrate.heavy();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ff0055', 220);
       this.particles.spawnFloatingText(this.player.x, this.player.y - 25, 'KANLI REAKTÖR +%35 HASAR!', '#ff0055', 15);
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'corrupted_glass_cannon') {
@@ -12553,7 +13103,6 @@ class Game {
       vibrate.heavy();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ff0055', 220);
       this.particles.spawnFloatingText(this.player.x, this.player.y - 25, 'CAM TOPU +%30 GÜÇ!', '#ff0055', 15);
-      this.closeLevelModalAndResume();
       return;
     }
     if (id === 'corrupted_hyper_magnet') {
@@ -12564,7 +13113,6 @@ class Game {
       vibrate.heavy();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ffbe0b', 220);
       this.particles.spawnFloatingText(this.player.x, this.player.y - 25, '+%50 KRİSTAL ÇEKİMİ!', '#ffbe0b', 15);
-      this.closeLevelModalAndResume();
       return;
     }
 
@@ -12601,19 +13149,193 @@ class Game {
       vibrate.success();
       this.syncWingmen();
     }
+  }
 
+  applyUpgrade(id) {
+    this.applyUpgradeEffect(id);
     this.closeLevelModalAndResume();
   }
 
-  triggerLuckyChest(immediate = false) {
+  getBestSynergyChoice(choices) {
+    if (!Array.isArray(choices) || choices.length === 0) return null;
+    const evo = choices.find(c => c.isEvolution);
+    if (evo) return evo;
+
+    const upg = (this.player && this.player.upgrades) || {};
+    const recipes = (typeof this.getEvolutionRecipes === 'function') ? this.getEvolutionRecipes() : [];
+    let bestChoice = choices[0];
+    let bestScore = -999;
+
+    for (const c of choices) {
+      let score = 0;
+      if (c.isCorrupted) score -= 60;
+      if (c.rarity === 'epic') score += 60;
+      else if (c.rarity === 'rare') score += 30;
+
+      // Dinamik evrim sinerjisi hesaplaması (Tüm 10 evrim formülü için)
+      for (const r of recipes) {
+        const lvl1 = upg[r.item1] || 0;
+        const lvl2 = upg[r.item2] || 0;
+        if (c.id === r.item2 && lvl1 >= (r.item1Lvl - 1)) {
+          score += 220; // Silah 1 neredeyse hazır, tamamlayıcı modülü seç
+        } else if (c.id === r.item1 && lvl2 >= (r.item2Lvl - 1)) {
+          score += 180;
+        } else if (c.id === r.item2 && lvl1 >= 1) {
+          score += 130;
+        } else if (c.id === r.item1 && lvl2 >= 1) {
+          score += 120;
+        }
+      }
+
+      if ((upg[c.id] || 0) > 0) score += 40;
+      else score += 10;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestChoice = c;
+      }
+    }
+    return bestChoice;
+  }
+
+  getBestAvailableUpgrade() {
+    if (!this.player) return null;
+    const u = this.player.upgrades || {};
+    const ev = this.player.evolutions || {};
+
+    if (u.laser >= 5 && u.magnet >= 1 && !ev.vortexLaser) return { id: 'evo_vortex', name: t('evo_vortex_name') };
+    if (u.missiles >= 4 && u.emp >= 1 && !ev.clusterMissiles) return { id: 'evo_cluster', name: t('evo_cluster_name') };
+    if ((u.tesla || 0) >= 4 && u.fireRate >= 4 && !ev.ionStorm) return { id: 'evo_ion_storm', name: t('evo_ion_storm_name') };
+    if (u.shield >= 4 && (u.drones || 0) >= 3 && !ev.nanoBastion) return { id: 'evo_nano_bastion', name: t('evo_nano_bastion_name') };
+    if (u.laser >= 4 && u.shield >= 2 && !ev.cryoBlaster) return { id: 'evo_cryo', name: t('evo_cryo_name') };
+    if ((u.drones || 0) >= 2 && u.fireRate >= 3 && !ev.orbitalSaws) return { id: 'evo_saws', name: t('evo_saws_name') };
+    if ((u.tesla || 0) >= 4 && u.emp >= 3 && !ev.doomsdayMatrix) return { id: 'evo_matrix', name: t('evo_matrix_name') };
+    if (u.missiles >= 4 && (u.tesla || 0) >= 3 && !ev.supernova) return { id: 'evo_supernova', name: t('evo_supernova_name') };
+    if ((u.hull || 0) >= 3 && u.fireRate >= 4 && !ev.hyperPlasma && !ev.hyperSaber) return { id: 'evo_hyper_plasma', name: t('evo_hyper_plasma_name') };
+    if ((u.drones || 0) >= 3 && u.magnet >= 3 && !ev.voidDrones) return { id: 'evo_void_drones', name: t('evo_void_drones_name') };
+
+    if ((u.laser || 0) >= 4 && (u.magnet || 0) < 4) return { id: 'magnet', name: t('upg_magnet_name') };
+    if ((u.missiles || 0) >= 4 && (u.emp || 0) < 3) return { id: 'emp', name: t('upg_emp_name') };
+    if ((u.tesla || 0) >= 4 && (u.fireRate || 0) < 5) return { id: 'fireRate', name: t('upg_fireRate_name') };
+    if ((u.drones || 0) >= 3 && (u.shield || 0) < 4) return { id: 'shield', name: t('upg_shield_name') };
+
+    const standardUpgrades = [
+      { id: 'laser', max: 5 },
+      { id: 'fireRate', max: 5 },
+      { id: 'missiles', max: 4 },
+      { id: 'tesla', max: 4 },
+      { id: 'drones', max: 3 },
+      { id: 'shield', max: 4 },
+      { id: 'power_core', max: 3 },
+      { id: 'cooldown_cooler', max: 3 },
+      { id: 'emp', max: 3 },
+      { id: 'magnet', max: 4 },
+      { id: 'hull', max: 4 },
+      { id: 'wingman', max: 3 }
+    ];
+
+    for (const item of standardUpgrades) {
+      const currentLvl = u[item.id] || 0;
+      if (currentLvl > 0 && currentLvl < item.max) {
+        return { id: item.id, name: t('upg_' + item.id + '_name') };
+      }
+    }
+    for (const item of standardUpgrades) {
+      const currentLvl = u[item.id] || 0;
+      if (currentLvl < item.max) {
+        return { id: item.id, name: t('upg_' + item.id + '_name') };
+      }
+    }
+    return { id: 'bonus_crystals', name: t('bonus_crystals_name') };
+  }
+
+  quickSynergyPick() {
+    if (this.state !== 'LEVEL_UP') return;
+    if (performance.now() < (this.modalInputLockUntil || 0)) return;
+    this.modalInputLockUntil = performance.now() + 120;
+    sounds.init();
+    sounds.playCardSelect();
+    vibrate.medium();
+
+    const bestChoice = (this.currentLevelChoices && this.currentLevelChoices.length > 0)
+      ? this.getBestSynergyChoice(this.currentLevelChoices)
+      : this.getBestAvailableUpgrade();
+
+    if (!bestChoice) return;
+
+    // Epik kart ise ek kademe bonusunu uygula
+    if (bestChoice.isEpic && bestChoice.maxLevel && (this.player.upgrades[bestChoice.id] || 0) + 1 < bestChoice.maxLevel) {
+      this.player.upgrades[bestChoice.id] = (this.player.upgrades[bestChoice.id] || 0) + 1;
+    }
+
+    const stackedCount = this.getStackedLevelCount();
+    if (stackedCount > 0) {
+      this.applyUpgradeEffect(bestChoice.id);
+      let count = 1;
+
+      while (this.player.xp >= this.player.nextXp) {
+        this.player.xp -= this.player.nextXp;
+        this.player.level++;
+        this.player.nextXp = this.getNextLevelXp(this.player.level);
+        const nextBest = this.getBestAvailableUpgrade();
+        if (nextBest) {
+          this.applyUpgradeEffect(nextBest.id);
+          count++;
+        }
+      }
+
+      this.levelUpGraceTimer = 0;
+      sounds.playLevelUp();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#05ffa1', 280);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 45, `+${count} ${t('quick_synergy_float') || 'HIZLI SİNERJİ!'}`, '#05ffa1', 17);
+      this.closeLevelModalAndResume();
+    } else {
+      this.applyUpgradeEffect(bestChoice.id);
+      sounds.playLevelUp();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#05ffa1', 240);
+      const choiceLabel = bestChoice.name || t('btn_quick_synergy') || 'HIZLI SİNERJİ';
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 45, `${t('quick_synergy_float') || 'HIZLI SİNERJİ!'} (${choiceLabel})`, '#05ffa1', 16);
+      this.closeLevelModalAndResume();
+    }
+  }
+
+  hasEvolutionReady() {
+    if (!this.player || !this.player.upgrades || !this.player.evolutions) return false;
+    const u = this.player.upgrades;
+    const ev = this.player.evolutions;
+    if (u.laser >= 5 && u.magnet >= 1 && !ev.vortexLaser) return true;
+    if (u.missiles >= 4 && u.emp >= 1 && !ev.clusterMissiles) return true;
+    if ((u.tesla || 0) >= 4 && u.fireRate >= 4 && !ev.ionStorm) return true;
+    if (u.shield >= 4 && (u.drones || 0) >= 3 && !ev.nanoBastion) return true;
+    if (u.laser >= 4 && u.shield >= 2 && !ev.cryoBlaster) return true;
+    if ((u.drones || 0) >= 2 && u.fireRate >= 3 && !ev.orbitalSaws) return true;
+    if ((u.tesla || 0) >= 4 && u.emp >= 3 && !ev.doomsdayMatrix) return true;
+    if ((u.hull || 0) >= 3 && u.fireRate >= 4 && !ev.hyperPlasma && !ev.hyperSaber) return true;
+    if ((u.drones || 0) >= 3 && u.magnet >= 3 && !ev.voidDrones) return true;
+    if (u.missiles >= 4 && (u.tesla || 0) >= 3 && !ev.supernova) return true;
+    return false;
+  }
+
+  triggerLuckyChest(immediate = false, requestedTier = null) {
     if (this._pendingVictory || this.deathPop > 0) return;
     if (!immediate && this.state === 'PLAYING') {
-      sounds.playJackpot();
+      this._pendingChestTier = requestedTier;
+      const tierKey = requestedTier || 'common';
+      const tierCfg = CHEST_TIERS[tierKey] || CHEST_TIERS.common;
+      if (tierKey === 'legendary') {
+        sounds.playJackpot();
+      } else if (tierKey === 'epic') {
+        sounds.playEvolution();
+      } else {
+        sounds.playPowerup();
+      }
       vibrate.success();
-      this.screenShake = 12;
-      this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 300);
-      this.particles.spawnExplosion(this.player.x, this.player.y, '#ffbe0b', 28, 4.5);
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 32, t('float_chest'), '#ffd700', 16);
+      this.screenShake = tierCfg.screenShake || 6;
+      const shockwaveRadius = tierKey === 'legendary' ? 300 : (tierKey === 'epic' ? 240 : (tierKey === 'rare' ? 180 : 130));
+      this.particles.spawnShockwave(this.player.x, this.player.y, tierCfg.primaryColor || '#00f0ff', shockwaveRadius);
+      this.particles.spawnExplosion(this.player.x, this.player.y, tierCfg.secondaryColor || '#00f0ff', 24, 3.5);
+      const chestFloatingLabel = t(tierCfg.nameKey) || tierCfg.defaultName || t('float_chest');
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 32, chestFloatingLabel, tierCfg.primaryColor || '#00f0ff', 16);
       this.startModalTransition('LUCKY_CHEST', 28);
       return;
     }
@@ -12742,22 +13464,54 @@ class Game {
       { id: 'wingman', name: t('upg_wingman_name'), stat: t('stat_wing0'), color: '#00f0ff', level: this.player.upgrades.wingman || 0, maxLevel: 3, desc: t('upg_wingman_desc') }
     ].filter(u => u.level < u.maxLevel);
 
-    const pool = [...evolutions, ...availableUpgrades.sort(() => 0.5 - Math.random())];
-    
-    // KULLANICI İSTEĞİ: Sandık açıldığında 3 ganimet tek seferde ilk açışta hazır gelsin!
-    const rewardCount = Math.min(pool.length, 3);
+    // Kademeyi belirle (1: Common, 2: Rare, 3: Epic, 4: Legendary)
+    let tier = requestedTier || this._pendingChestTier;
+    this._pendingChestTier = null;
+    if (!tier || !CHEST_TIERS[tier]) {
+      if (evolutions.length > 0) {
+        tier = 'legendary';
+      } else {
+        tier = 'rare';
+      }
+    }
+    this.activeChestTier = tier;
+    const tierConfig = CHEST_TIERS[tier] || CHEST_TIERS.legendary;
+
+    let pool = [];
+    let rewardCount = 1;
+    if (tier === 'legendary') {
+      pool = [...evolutions, ...availableUpgrades.sort(() => 0.5 - Math.random())];
+      rewardCount = Math.min(pool.length, 3);
+    } else if (tier === 'epic') {
+      pool = [...evolutions.slice(0, 1), ...availableUpgrades.sort(() => 0.5 - Math.random())];
+      rewardCount = Math.min(pool.length, 3);
+    } else if (tier === 'rare') {
+      pool = [...availableUpgrades.sort(() => 0.5 - Math.random())];
+      rewardCount = Math.min(pool.length, 2);
+    } else {
+      // common
+      pool = [...availableUpgrades.sort(() => 0.5 - Math.random())];
+      rewardCount = Math.min(pool.length, 1);
+    }
+
+    if (pool.length === 0) {
+      pool = [{ id: 'crystals_bonus', name: t('stat_crystals') || 'CRYSTALS', stat: `+${tierConfig.crystalBonus} CR`, color: tierConfig.primaryColor, desc: t('chest_crystal_bonus', { n: tierConfig.crystalBonus }) || `+${tierConfig.crystalBonus} Crystals` }];
+    }
+
     this.pendingChestRewards = pool.slice(0, Math.max(1, rewardCount));
     this.pendingChestBonusReward = null;
-    this.pendingChestIsJackpot = this.pendingChestRewards.some(r => r.isEvolution) || rewardCount >= 3;
+    this.pendingChestIsJackpot = tier === 'legendary';
 
     if (jackpotBadge) {
       jackpotBadge.classList.remove('hidden');
-      jackpotBadge.textContent = this.pendingChestIsJackpot ? txt('chest_jackpot_badge', '[BÜYÜK İKRAMİYE: 3X]') : txt('chest_lucky_badge', '[ŞANSLI SANDIK]');
+      jackpotBadge.textContent = t(tierConfig.badgeKey) || tierConfig.defaultBadge;
+      jackpotBadge.style.color = tierConfig.primaryColor;
+      jackpotBadge.style.borderColor = tierConfig.primaryColor;
     }
 
     if (luckyChestTitle) {
-      luckyChestTitle.textContent = this.pendingChestIsJackpot ? txt('chest_jackpot_title', '[BÜYÜK İKRAMİYE SANDIĞI]') : t('chest_title');
-      luckyChestTitle.style.color = '#ffbe0b';
+      luckyChestTitle.textContent = t(tierConfig.nameKey) || tierConfig.defaultName;
+      luckyChestTitle.style.color = tierConfig.primaryColor;
     }
 
     if (luckyChestSubtitle) {
@@ -12772,7 +13526,7 @@ class Game {
     const btnAdChestAllText = document.getElementById('btn-ad-chest-all-text');
 
     if (btnClaimChest) {
-      btnClaimChest.textContent = t('chest_claim_single');
+      btnClaimChest.textContent = t('chest_claim_' + tier) || t('chest_claim_single');
       btnClaimChest.style.pointerEvents = 'none';
       btnClaimChest.style.opacity = '0.5';
     }
@@ -12802,11 +13556,12 @@ class Game {
     try { history.pushState({ modal: 'lucky_chest' }, ''); } catch(e) {}
     this.updateModalVitals();
 
-    // Vampire Survivors Tarzı 5 Adımlı Jackpot Sandık Açılış Koreografisini Başlat
+    // Çok Kademeli Sandık Açılış Koreografisini Başlat
     if (this.chestVfx) {
       this.chestVfx.start({
         width: this.width,
         height: this.height,
+        tier: tier,
         rewards: this.pendingChestRewards,
         primaryReward: this.pendingChestRewards[0],
         isJackpot: this.pendingChestIsJackpot,
@@ -13039,9 +13794,11 @@ class Game {
       this.savePilotStats();
     }
 
-    const isJackpot = this.pendingChestIsJackpot;
+    const activeTier = this.activeChestTier || (this.pendingChestIsJackpot ? 'legendary' : 'rare');
+    const tierConfig = CHEST_TIERS[activeTier] || CHEST_TIERS.legendary;
     const crystalMult = 1 + (this.masteryTree?.crystalBonus || 0) * 0.10;
-    const bonusCrystals = Math.round((isJackpot ? (claimAll ? 60 : 30) : (claimAll ? 40 : 20)) * crystalMult);
+    const baseBonus = tierConfig.crystalBonus || (activeTier === 'legendary' ? 500 : (activeTier === 'epic' ? 250 : (activeTier === 'rare' ? 120 : 50)));
+    const bonusCrystals = Math.round((claimAll ? baseBonus * 1.5 : baseBonus) * crystalMult);
     this.totalCrystals += bonusCrystals;
     this.crystalsEarnedThisRun = (this.crystalsEarnedThisRun || 0) + bonusCrystals;
     localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
@@ -13049,7 +13806,7 @@ class Game {
 
     // Kalkanı full tamir et ve ekstra can ver
     this.player.shield = this.player.maxShield;
-    this.player.hp = Math.min(this.player.maxHp, this.player.hp + (isJackpot ? 40 : 20));
+    this.player.hp = Math.min(this.player.maxHp, this.player.hp + (activeTier === 'legendary' ? 50 : (activeTier === 'epic' ? 35 : 20)));
 
     const rewardsToApply = claimAll
       ? (this.pendingChestRewards || [])
@@ -13108,10 +13865,11 @@ class Game {
     }
     if (luckyChestModal) luckyChestModal.classList.add('hidden');
     if (sounds.setPauseFilter) sounds.setPauseFilter(false);
-    this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 320);
-    this.particles.spawnExplosion(this.player.x, this.player.y, '#ffbe0b', 32, 5);
-    this.screenShake = 8;
-    this.particles.spawnFloatingText(this.player.x, this.player.y - 30, `+${bonusCrystals} CR!`, '#ffd700', 16);
+    const shockwaveColor = tierConfig.primaryColor || '#ffd700';
+    this.particles.spawnShockwave(this.player.x, this.player.y, shockwaveColor, activeTier === 'legendary' ? 320 : (activeTier === 'epic' ? 260 : 180));
+    this.particles.spawnExplosion(this.player.x, this.player.y, tierConfig.secondaryColor || '#ffbe0b', 32, 5);
+    this.screenShake = tierConfig.screenShake || 8;
+    this.particles.spawnFloatingText(this.player.x, this.player.y - 30, `+${bonusCrystals} CR!`, shockwaveColor, 16);
     if (this.isMerchantActive || (merchantModal && !merchantModal.classList.contains('hidden'))) {
       this.state = 'MERCHANT';
       this.updateHUD();
@@ -13164,6 +13922,12 @@ class Game {
     const btnDaily = document.getElementById('btn-daily-reward');
     if (btnDaily) {
       btnDaily.style.display = (maxStage >= 2) ? '' : 'none';
+    }
+
+    // Kuantum Reaktörü / Dron Madencisi: Uçuş 1 veya Sefer Bölüm 1 tamamlandığında (maxStage >= 2) açılır
+    const btnLuckyWheel = document.getElementById('btn-lucky-wheel');
+    if (btnLuckyWheel) {
+      btnLuckyWheel.style.display = (flights >= 1 || maxStage >= 2) ? '' : 'none';
     }
 
     // 3. Sefer Bölüm 3 tamamlandı (maxStage >= 4): Fırtına Modu & Lider Tablosu açılır
@@ -14401,8 +15165,9 @@ class Game {
       const dist = Math.hypot(chest.x - this.player.x, chest.y - this.player.y);
       if (dist < chest.radius + this.player.radius) {
         if (this.modalTransition || this.isMerchantActive) continue;
+        const chestTier = chest.tier || 'common';
         this.luckyChests.splice(i, 1);
-        this.triggerLuckyChest();
+        this.triggerLuckyChest(false, chestTier);
         break;
       } else if (chest.toRemove) {
         this.luckyChests.splice(i, 1);
@@ -17659,7 +18424,7 @@ class Game {
       this.particles.spawnShockwave(enemy.x, enemy.y, enemy.color || '#ffbe0b', 320);
       // Altın Uzay Sandığı Ganimeti (Fırtına modunda sandık düşer, Sefer modunda doğrudan Rota Seçimi açılır)
       if (this.currentMode !== 'classic') {
-        this.luckyChests.push(new LuckyChest(enemy.x, enemy.y));
+        this.luckyChests.push(new LuckyChest(enemy.x, enemy.y, 'legendary'));
       }
       // Can yenile
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + (isIntro ? 35 : 45));
@@ -17748,7 +18513,7 @@ class Game {
       vibrate.success();
       this.screenShake = 8;
       this.particles.spawnShockwave(enemy.x, enemy.y, '#ffbe0b', 160);
-      this.luckyChests.push(new LuckyChest(enemy.x, enemy.y));
+      this.luckyChests.push(new LuckyChest(enemy.x, enemy.y, Math.random() < 0.35 ? 'epic' : 'rare'));
       const pTypes = ['overcharge', 'shield', 'magnet'];
       const pType = pTypes[Math.floor(Math.random() * pTypes.length)];
       this.powerups.push(new PowerUp(enemy.x, enemy.y, pType));
@@ -17758,7 +18523,7 @@ class Game {
       this.screenShake = 7;
       this.particles.spawnShockwave(enemy.x, enemy.y, '#bf5af2', 150);
       if (Math.random() < 0.5) {
-        this.luckyChests.push(new LuckyChest(enemy.x, enemy.y));
+        this.luckyChests.push(new LuckyChest(enemy.x, enemy.y, Math.random() < 0.30 ? 'rare' : 'common'));
       } else {
         const pTypes = ['overcharge', 'shield', 'magnet'];
         const pType = pTypes[Math.floor(Math.random() * pTypes.length)];
@@ -20721,6 +21486,18 @@ class Game {
     this.updatePilotRankDisplay();
     this.updateLevelDisplay();
     this.updateAudioButtons();
+    if (this.refreshContinueButton) this.refreshContinueButton();
+    if (this.updatePauseQuestDisplay) this.updatePauseQuestDisplay();
+    if (this.renderTrophies) this.renderTrophies();
+    if (this.renderTechUpgrades) this.renderTechUpgrades();
+    if (this.renderMasteryTree) this.renderMasteryTree();
+    if (this.renderCodex) this.renderCodex();
+    const archetypeDesc = document.getElementById('archetype-desc');
+    if (archetypeDesc && this.pilots) {
+      const p = this.pilots[this.activeArchetype] || this.pilots.interceptor;
+      const key = `pilot_${p.id}_desc`;
+      archetypeDesc.textContent = (t(key) && t(key) !== key) ? t(key) : p.desc;
+    }
     const hangarModal = document.getElementById('hangar-modal');
     if (hangarModal && !hangarModal.classList.contains('hidden')) {
       if (this.renderHangarSkins) this.renderHangarSkins();
