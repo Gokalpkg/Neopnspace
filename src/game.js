@@ -3090,17 +3090,48 @@ class Game {
 
   getEvolutionRecipes() {
     return [
-      { id: 'vortex', evoKey: 'vortexLaser', item1: 'laser', item1Lvl: 5, item2: 'magnet', item2Lvl: 1, color: '#d946ef' },
-      { id: 'cluster', evoKey: 'clusterMissiles', item1: 'missiles', item1Lvl: 4, item2: 'emp', item2Lvl: 1, color: '#ffbe0b' },
-      { id: 'ion_storm', evoKey: 'ionStorm', item1: 'tesla', item1Lvl: 4, item2: 'fireRate', item2Lvl: 4, color: '#38bdf8' },
-      { id: 'bastion', evoKey: 'nanoBastion', item1: 'shield', item1Lvl: 4, item2: 'drones', item2Lvl: 3, color: '#05ffa1' },
-      { id: 'cryo', evoKey: 'cryoBlaster', item1: 'laser', item1Lvl: 4, item2: 'shield', item2Lvl: 2, color: '#00f0ff' },
-      { id: 'saws', evoKey: 'orbitalSaws', item1: 'drones', item1Lvl: 2, item2: 'fireRate', item2Lvl: 3, color: '#ff5500' },
-      { id: 'supernova', evoKey: 'supernova', item1: 'missiles', item1Lvl: 4, item2: 'tesla', item2Lvl: 3, color: '#ff3d00' },
-      { id: 'matrix', evoKey: 'doomsdayMatrix', item1: 'tesla', item1Lvl: 4, item2: 'emp', item2Lvl: 3, color: '#bf5af2' },
-      { id: 'hyper_plasma', evoKey: 'hyperPlasma', item1: 'hull', item1Lvl: 3, item2: 'fireRate', item2Lvl: 4, color: '#05ffa1' },
-      { id: 'void_drones', evoKey: 'voidDrones', item1: 'drones', item1Lvl: 3, item2: 'magnet', item2Lvl: 3, color: '#ffd700' }
+      { id: 'vortex', evoKey: 'vortexLaser', choiceId: 'evo_vortex', item1: 'laser', item1Lvl: 5, item2: 'magnet', item2Lvl: 1, color: '#d946ef' },
+      { id: 'cluster', evoKey: 'clusterMissiles', choiceId: 'evo_cluster', item1: 'missiles', item1Lvl: 4, item2: 'emp', item2Lvl: 1, color: '#ffbe0b' },
+      { id: 'ion_storm', evoKey: 'ionStorm', choiceId: 'evo_ion_storm', item1: 'tesla', item1Lvl: 4, item2: 'fireRate', item2Lvl: 4, color: '#38bdf8' },
+      { id: 'bastion', evoKey: 'nanoBastion', choiceId: 'evo_nano_bastion', item1: 'shield', item1Lvl: 4, item2: 'drones', item2Lvl: 3, color: '#05ffa1' },
+      { id: 'cryo', evoKey: 'cryoBlaster', choiceId: 'evo_cryo', item1: 'laser', item1Lvl: 4, item2: 'shield', item2Lvl: 2, color: '#00f0ff' },
+      { id: 'saws', evoKey: 'orbitalSaws', choiceId: 'evo_saws', item1: 'drones', item1Lvl: 2, item2: 'fireRate', item2Lvl: 3, color: '#ff5500' },
+      { id: 'supernova', evoKey: 'supernova', choiceId: 'evo_supernova', item1: 'missiles', item1Lvl: 4, item2: 'tesla', item2Lvl: 3, color: '#ff3d00' },
+      { id: 'matrix', evoKey: 'doomsdayMatrix', choiceId: 'evo_matrix', item1: 'tesla', item1Lvl: 4, item2: 'emp', item2Lvl: 3, color: '#bf5af2' },
+      { id: 'hyper_plasma', evoKey: 'hyperPlasma', choiceId: 'evo_hyper_plasma', item1: 'hull', item1Lvl: 3, item2: 'fireRate', item2Lvl: 4, color: '#05ffa1' },
+      { id: 'void_drones', evoKey: 'voidDrones', choiceId: 'evo_void_drones', item1: 'drones', item1Lvl: 3, item2: 'magnet', item2Lvl: 3, color: '#ffd700' }
     ];
+  }
+
+  isRecipeReady(r) {
+    if (!this.player || !this.player.upgrades || !this.player.evolutions) return false;
+    const isEvolved = this.player.evolutions[r.evoKey] || (r.id === 'hyper_plasma' && this.player.evolutions.hyperSaber);
+    if (isEvolved) return false;
+    const hasCatalyst = !!(this.masteryTree && (this.masteryTree.keystone_catalyst || 0) >= 1);
+    const req1 = hasCatalyst ? Math.max(1, r.item1Lvl - 1) : r.item1Lvl;
+    const req2 = hasCatalyst ? Math.max(1, r.item2Lvl - 1) : r.item2Lvl;
+    const lvl1 = (this.player.upgrades[r.item1] || 0);
+    const lvl2 = (this.player.upgrades[r.item2] || 0);
+    return lvl1 >= req1 && lvl2 >= req2;
+  }
+
+  getAvailableEvolutions() {
+    if (!this.player || !this.player.upgrades || !this.player.evolutions) return [];
+    const evolutions = [];
+    for (const r of this.getEvolutionRecipes()) {
+      if (this.isRecipeReady(r)) {
+        const choiceKey = r.choiceId || ('evo_' + r.id);
+        evolutions.push({
+          id: choiceKey,
+          isEvolution: true,
+          name: t(choiceKey + '_name') || t('evo_' + r.id + '_name') || r.id.toUpperCase(),
+          stat: t(choiceKey + '_stat') || t('evo_' + r.id + '_stat') || '+EVOLUTION',
+          color: r.color,
+          desc: t(choiceKey + '_desc') || t('evo_' + r.id + '_desc') || ''
+        });
+      }
+    }
+    return evolutions;
   }
 
   renderPauseCodex() {
@@ -3228,27 +3259,128 @@ class Game {
     });
   }
 
-  renderMasteryTree() {
+  getMasteryTreeConfig() {
+    return [
+      // === SALDIRI PROTOKOLLERİ (OFFENSE) ===
+      { id: 'offense_dmg', branch: 'offense', tier: 1, icon: 'energy', max: 5, baseCost: 250, costStep: 150, reqPoints: 0 },
+      { id: 'offense_firerate', branch: 'offense', tier: 2, icon: 'speed', max: 5, baseCost: 300, costStep: 180, reqPoints: 2 },
+      { id: 'offense_crit', branch: 'offense', tier: 3, icon: 'target', max: 5, baseCost: 400, costStep: 220, reqPoints: 4 },
+      { id: 'offense_ultimate', branch: 'offense', tier: 4, icon: 'fire', max: 3, baseCost: 600, costStep: 350, reqPoints: 6 },
+      { id: 'keystone_dual_core', branch: 'offense', tier: 5, icon: 'crown', max: 1, isKeystone: true, baseCost: 2500, costStep: 0, reqPoints: 8 },
+
+      // === SAVUNMA MATRİSİ (DEFENSE) ===
+      { id: 'defense_hull', branch: 'defense', tier: 1, icon: 'hull', max: 5, baseCost: 250, costStep: 150, reqPoints: 0 },
+      { id: 'defense_shield', branch: 'defense', tier: 2, icon: 'shield', max: 5, baseCost: 300, costStep: 180, reqPoints: 2 },
+      { id: 'defense_graze', branch: 'defense', tier: 3, icon: 'speed', max: 4, baseCost: 450, costStep: 240, reqPoints: 4 },
+      { id: 'defense_barrier', branch: 'defense', tier: 4, icon: 'shield', max: 3, baseCost: 650, costStep: 350, reqPoints: 6 },
+      { id: 'keystone_phoenix', branch: 'defense', tier: 5, icon: 'crown', max: 1, isKeystone: true, baseCost: 2500, costStep: 0, reqPoints: 8 },
+
+      // === EVRİM VE TAKTİK DALI (TACTICS) ===
+      { id: 'tactics_magnet', branch: 'tactics', tier: 1, icon: 'magnet', max: 5, baseCost: 220, costStep: 140, reqPoints: 0 },
+      { id: 'tactics_crystals', branch: 'tactics', tier: 2, icon: 'crystal', max: 5, baseCost: 300, costStep: 180, reqPoints: 2 },
+      { id: 'tactics_reroll', branch: 'tactics', tier: 3, icon: 'dice', max: 4, baseCost: 450, costStep: 250, reqPoints: 4 },
+      { id: 'tactics_synergy', branch: 'tactics', tier: 4, icon: 'target', max: 3, baseCost: 600, costStep: 320, reqPoints: 6 },
+      { id: 'keystone_catalyst', branch: 'tactics', tier: 5, icon: 'crown', max: 1, isKeystone: true, baseCost: 2500, costStep: 0, reqPoints: 8 }
+    ];
+  }
+
+  getBranchPoints(branch) {
+    if (!this.masteryTree) return 0;
+    const cfg = this.getMasteryTreeConfig().filter(n => n.branch === branch);
+    let pts = 0;
+    for (const n of cfg) {
+      pts += (this.masteryTree[n.id] || 0);
+    }
+    return pts;
+  }
+
+  resetMasteryTree() {
+    if (!this.masteryTree) return;
+    const cfg = this.getMasteryTreeConfig();
+    let totalRefund = 0;
+    for (const node of cfg) {
+      const lvl = this.masteryTree[node.id] || 0;
+      for (let i = 1; i <= lvl; i++) {
+        if (!this.isAdRank(i, node.max)) {
+          totalRefund += node.baseCost + (i - 1) * (node.costStep || 0);
+        }
+      }
+      this.masteryTree[node.id] = 0;
+    }
+    const legacy = [
+      { id: 'magnet', cost: 200, max: 5 },
+      { id: 'critDmg', cost: 250, max: 5 },
+      { id: 'startShield', cost: 300, max: 3 },
+      { id: 'xpBonus', cost: 180, max: 5 },
+      { id: 'crystalBonus', cost: 240, max: 4 },
+      { id: 'rerollStart', cost: 500, max: 2 }
+    ];
+    for (const leg of legacy) {
+      const lvl = this.masteryTree[leg.id] || 0;
+      for (let i = 1; i <= lvl; i++) {
+        totalRefund += leg.cost * i;
+      }
+      this.masteryTree[leg.id] = 0;
+    }
+
+    if (totalRefund > 0) {
+      this.totalCrystals += totalRefund;
+      localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+      this.updateCrystalsDisplay();
+    }
+    localStorage.setItem('neon_mastery', JSON.stringify(this.masteryTree));
+    sounds.playJackpotWin();
+    vibrate.success();
+    this.renderMasteryTree();
+  }
+
+  renderMasteryTree(branchFilter = null) {
     const grid = document.getElementById('mastery-grid');
     if (!grid) return;
-    const nodes = [
-      { id: 'magnet', icon: 'magnet', max: 5, cost: 200 },
-      { id: 'critDmg', icon: 'fire', max: 5, cost: 250 },
-      { id: 'startShield', icon: 'shield', max: 3, cost: 300 },
-      { id: 'xpBonus', icon: 'energy', max: 5, cost: 180 },
-      { id: 'crystalBonus', icon: 'crystal', max: 4, cost: 240 },
-      { id: 'rerollStart', icon: 'dice', max: 2, cost: 500 }
-    ];
+    if (branchFilter) this.activeMasteryBranch = branchFilter;
+    const currentBranch = this.activeMasteryBranch || 'all';
+
+    const branchTabs = document.querySelectorAll('.mastery-branch-tab');
+    branchTabs.forEach(btn => {
+      const b = btn.getAttribute('data-branch');
+      if (b === currentBranch) {
+        btn.classList.add('active');
+      } else {
+        btn.classList.remove('active');
+      }
+      if (!btn._hasListener) {
+        btn._hasListener = true;
+        btn.addEventListener('click', () => {
+          sounds.playCardSelect();
+          this.renderMasteryTree(b);
+        });
+      }
+    });
+
+    const resetBtn = document.getElementById('btn-reset-mastery');
+    if (resetBtn && !resetBtn._hasListener) {
+      resetBtn._hasListener = true;
+      resetBtn.addEventListener('click', () => {
+        this.resetMasteryTree();
+      });
+    }
+
+    const allNodes = this.getMasteryTreeConfig();
+    const nodes = currentBranch === 'all' ? allNodes : allNodes.filter(n => n.branch === currentBranch);
     grid.innerHTML = '';
+
     for (const node of nodes) {
       const lv = this.masteryTree[node.id] || 0;
       const isMaxed = lv >= node.max;
       const nextLv = lv + 1;
-      const adRank = !isMaxed && this.isAdRank(nextLv, node.max);
-      const cost = node.cost * nextLv;
-      const canBuy = !isMaxed && (adRank || this.totalCrystals >= cost);
+      const branchPts = this.getBranchPoints(node.branch);
+      const isLocked = branchPts < (node.reqPoints || 0);
+      const adRank = !isMaxed && !isLocked && this.isAdRank(nextLv, node.max);
+      const cost = node.baseCost + lv * (node.costStep || 0);
+      const canBuy = !isMaxed && !isLocked && (adRank || this.totalCrystals >= cost);
+
       const div = document.createElement('div');
-      div.className = `mastery-node ${lv > 0 ? 'unlocked' : ''} ${isMaxed ? 'maxed' : ''}`;
+      div.className = `mastery-node branch-${node.branch} ${node.isKeystone ? 'is-keystone' : ''} ${lv > 0 ? 'unlocked' : ''} ${isMaxed ? 'maxed' : ''} ${isLocked ? 'locked' : ''}`;
 
       let pipsHtml = '<div class="mastery-node-level-bar">';
       for (let i = 1; i <= node.max; i++) {
@@ -3258,15 +3390,29 @@ class Game {
       pipsHtml += '</div>';
 
       const iconSvg = getPixelIconSvg(node.icon, 'md') || node.icon;
-      const nodeName = t('mastery_' + node.id + '_name');
-      const nodeDesc = t('mastery_' + node.id + '_desc');
+      const nodeName = t('mastery_' + node.id + '_name') || node.id.toUpperCase();
+      let nodeDesc = t('mastery_' + node.id + '_desc') || '';
+      if (isLocked) {
+        nodeDesc = t('mastery_req_tier', { n: node.reqPoints }) || `Gereksinim: ${node.reqPoints} puan`;
+      }
+
+      let costHtml = '';
+      if (isMaxed) {
+        costHtml = t('mastery_maxed') || 'MAKSİMUM';
+      } else if (isLocked) {
+        costHtml = `${node.reqPoints} PUAN`;
+      } else if (adRank) {
+        costHtml = t('ad_rank_btn') || 'REKLAM';
+      } else {
+        costHtml = `${cost.toLocaleString()} CR`;
+      }
 
       div.innerHTML = `
         <div class="mastery-node-icon">${iconSvg}</div>
         <div class="mastery-node-name">${nodeName}</div>
         ${pipsHtml}
         <div class="mastery-node-desc">${nodeDesc}</div>
-        <div class="mastery-node-cost">${isMaxed ? t('mastery_maxed') : (adRank ? t('ad_rank_btn') : `${cost.toLocaleString()} CR`)}</div>
+        <div class="mastery-node-cost">${costHtml}</div>
       `;
 
       if (canBuy) {
@@ -10623,8 +10769,36 @@ class Game {
 
     // Mastery Tree Bonuslarını Uygula
     if (this.masteryTree) {
-      this.player.magnetRange += (this.masteryTree.magnet || 0) * 10;
-      this.player.maxShield += (this.masteryTree.startShield || 0) * 8;
+      // Offense Dalı
+      const mOffDmg = (this.masteryTree.offense_dmg || 0) * 0.05;
+      if (mOffDmg > 0) this.player.damageMultiplier *= (1 + mOffDmg);
+
+      const mOffRate = (this.masteryTree.offense_firerate || 0) * 0.04;
+      if (mOffRate > 0) this.player.fireRateBonus = (this.player.fireRateBonus || 1.0) * (1 + mOffRate);
+
+      const mOffCrit = (this.masteryTree.offense_crit || 0) * 0.03;
+      if (mOffCrit > 0) this.player.critChance = (this.player.critChance || 0.05) + mOffCrit;
+
+      if ((this.masteryTree.offense_ultimate || 0) > 0) {
+        this.player.reactorChargeMult = (this.player.reactorChargeMult || 1.0) * (1 + this.masteryTree.offense_ultimate * 0.10);
+        this.player.feverCharge = Math.min(100, (this.player.feverCharge || 0) + this.masteryTree.offense_ultimate * 15);
+      }
+
+      // Defense Dalı
+      const mDefHp = (this.masteryTree.defense_hull || 0) * 20;
+      if (mDefHp > 0) {
+        this.player.maxHp += mDefHp;
+        this.player.hp = this.player.maxHp;
+      }
+      const mDefShield = (this.masteryTree.defense_shield || 0) * 15 + (this.masteryTree.startShield || 0) * 8;
+      if (mDefShield > 0) {
+        this.player.maxShield += mDefShield;
+      }
+
+      // Tactics Dalı
+      this.player.magnetRange += (this.masteryTree.tactics_magnet || 0) * 25 + (this.masteryTree.magnet || 0) * 10;
+      const mCryBonus = (this.masteryTree.tactics_crystals || 0) * 0.12 + (this.masteryTree.crystalBonus || 0) * 0.10;
+      if (mCryBonus > 0) this.player.crystalMultiplier = (this.player.crystalMultiplier || 1.0) * (1 + mCryBonus);
     }
 
     if (arch === 'interceptor') {
@@ -10641,8 +10815,8 @@ class Game {
 
     // Kalıcı Atölye (Tech Tree) & Mastery Reroll Bonusları
     this.player.damageMultiplier = (1 + (tech.damageBoost || 0) * TECH_WORKSHOP_CONFIG.damageBoost.perLevelMult) * (skinCfg.dmgMult || 1.0);
-    this.player.reactorChargeMult = 1 + (tech.reactorCharge || 0) * TECH_WORKSHOP_CONFIG.reactorCharge.perLevelMult;
-    this.player.rerollCount = 1 + (tech.rerollCount || 0) + (this.masteryTree ? (this.masteryTree.rerollStart || 0) : 0);
+    this.player.reactorChargeMult = (this.player.reactorChargeMult || 1.0) * (1 + (tech.reactorCharge || 0) * TECH_WORKSHOP_CONFIG.reactorCharge.perLevelMult);
+    this.player.rerollCount = 1 + (tech.rerollCount || 0) + (this.masteryTree ? ((this.masteryTree.tactics_reroll || 0) + (this.masteryTree.rerollStart || 0)) : 0);
 
     // Gemi Yıldız Yükseltmesi (★1 to ★5 Ascension Bonusları)
     const shipStars = this.getShipStars(this.currentSkinId);
@@ -12057,107 +12231,7 @@ class Game {
     }
 
     // Evrim seçeneklerini kontrol et
-    const evolutions = [];
-    if (this.player.upgrades.laser >= 5 && this.player.upgrades.magnet >= 1 && !this.player.evolutions.vortexLaser) {
-      evolutions.push({
-        id: 'evo_vortex',
-        isEvolution: true,
-        name: t('evo_vortex_name'),
-        stat: t('evo_vortex_stat'),
-        color: '#d946ef',
-        desc: t('evo_vortex_desc')
-      });
-    }
-    if (this.player.upgrades.missiles >= 4 && this.player.upgrades.emp >= 1 && !this.player.evolutions.clusterMissiles) {
-      evolutions.push({
-        id: 'evo_cluster',
-        isEvolution: true,
-        name: t('evo_cluster_name'),
-        stat: t('evo_cluster_stat'),
-        color: '#ffbe0b',
-        desc: t('evo_cluster_desc')
-      });
-    }
-    if ((this.player.upgrades.tesla || 0) >= 4 && this.player.upgrades.fireRate >= 4 && !this.player.evolutions.ionStorm) {
-      evolutions.push({
-        id: 'evo_ion_storm',
-        isEvolution: true,
-        name: t('evo_ion_storm_name'),
-        stat: t('evo_ion_storm_stat'),
-        color: '#38bdf8',
-        desc: t('evo_ion_storm_desc')
-      });
-    }
-    if (this.player.upgrades.shield >= 4 && (this.player.upgrades.drones || 0) >= 3 && !this.player.evolutions.nanoBastion) {
-      evolutions.push({
-        id: 'evo_nano_bastion',
-        isEvolution: true,
-        name: t('evo_nano_bastion_name'),
-        stat: t('evo_nano_bastion_stat'),
-        color: '#05ffa1',
-        desc: t('evo_nano_bastion_desc')
-      });
-    }
-    if (this.player.upgrades.laser >= 4 && this.player.upgrades.shield >= 2 && !this.player.evolutions.cryoBlaster) {
-      evolutions.push({
-        id: 'evo_cryo',
-        isEvolution: true,
-        name: t('evo_cryo_name'),
-        stat: t('evo_cryo_stat'),
-        color: '#00f0ff',
-        desc: t('evo_cryo_desc')
-      });
-    }
-    if ((this.player.upgrades.drones || 0) >= 2 && this.player.upgrades.fireRate >= 3 && !this.player.evolutions.orbitalSaws) {
-      evolutions.push({
-        id: 'evo_saws',
-        isEvolution: true,
-        name: t('evo_saws_name'),
-        stat: t('evo_saws_stat'),
-        color: '#ff5500',
-        desc: t('evo_saws_desc')
-      });
-    }
-    if ((this.player.upgrades.tesla || 0) >= 4 && this.player.upgrades.emp >= 3 && !this.player.evolutions.doomsdayMatrix) {
-      evolutions.push({
-        id: 'evo_matrix',
-        isEvolution: true,
-        name: t('evo_matrix_name'),
-        stat: t('evo_matrix_stat'),
-        color: '#bf5af2',
-        desc: t('evo_matrix_desc')
-      });
-    }
-    if ((this.player.upgrades.hull || 0) >= 3 && this.player.upgrades.fireRate >= 4 && !this.player.evolutions.hyperPlasma && !this.player.evolutions.hyperSaber) {
-      evolutions.push({
-        id: 'evo_hyper_plasma',
-        isEvolution: true,
-        name: t('evo_hyper_plasma_name'),
-        stat: t('evo_hyper_plasma_stat'),
-        color: '#05ffa1',
-        desc: t('evo_hyper_plasma_desc')
-      });
-    }
-    if ((this.player.upgrades.drones || 0) >= 3 && this.player.upgrades.magnet >= 3 && !this.player.evolutions.voidDrones) {
-      evolutions.push({
-        id: 'evo_void_drones',
-        isEvolution: true,
-        name: t('evo_void_drones_name'),
-        stat: t('evo_void_drones_stat'),
-        color: '#ffd700',
-        desc: t('evo_void_drones_desc')
-      });
-    }
-    if (this.player.upgrades.missiles >= 4 && (this.player.upgrades.tesla || 0) >= 3 && !this.player.evolutions.supernova) {
-      evolutions.push({
-        id: 'evo_supernova',
-        isEvolution: true,
-        name: t('evo_supernova_name'),
-        stat: t('evo_supernova_stat'),
-        color: '#ff3d00',
-        desc: t('evo_supernova_desc')
-      });
-    }
+    const evolutions = this.getAvailableEvolutions();
 
     const availableUpgrades = [
       {
@@ -12536,6 +12610,23 @@ class Game {
         }
       }
 
+      let evoHintHtml = '';
+      if (!upgrade.isEvolution && !upgrade.isBonus) {
+        const evoRecipes = this.getEvolutionRecipes();
+        const matchingRecipe = evoRecipes.find(r => r.item1 === upgrade.id || r.item2 === upgrade.id);
+        if (matchingRecipe) {
+          const isReady = this.isRecipeReady(matchingRecipe);
+          const partnerId = matchingRecipe.item1 === upgrade.id ? matchingRecipe.item2 : matchingRecipe.item1;
+          const partnerName = t('upg_' + partnerId + '_name') || partnerId.toUpperCase();
+          const evoName = t((matchingRecipe.choiceId || ('evo_' + matchingRecipe.id)) + '_name') || matchingRecipe.id.toUpperCase();
+          if (isReady) {
+            evoHintHtml = `<div class="evo-hint-badge ready">${getPixelIconSvg('crown', 'xs')} ${t('card_evo_ready', { name: evoName })}</div>`;
+          } else {
+            evoHintHtml = `<div class="evo-hint-badge">${getPixelIconSvg('target', 'xs')} ${t('card_evo_partner', { partner: partnerName })}</div>`;
+          }
+        }
+      }
+
       card.innerHTML = `
         <div class="card-art-box">
           ${this.getUpgradeSvg(upgrade.id)}
@@ -12573,6 +12664,7 @@ class Game {
             return pts.length ? `<div class="card-preview-line">${getPixelIconSvg('energy', 'xs')} ${pts[0]}${pts[1] ? ` · ${pts[1]}` : ''}</div>` : '';
           })() : ''}
           ${synergyHtml}
+          ${evoHintHtml}
         </div>
       `;
 
@@ -12991,6 +13083,17 @@ class Game {
       vibrate.medium();
       const rawEvo = id.replace(/^evo_/, '');
       this.recordDiscoveredEvolution(rawEvo);
+
+      // Keystone: Evrim Katalizörü (Keystone Catalyst: Anında +150 Kristal & 6s Aşırı Yükleme)
+      if (this.masteryTree && (this.masteryTree.keystone_catalyst || 0) >= 1) {
+        this.runCrystals = (this.runCrystals || 0) + 150;
+        this.totalCrystals = (this.totalCrystals || 0) + 150;
+        localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+        this.updateCrystalsDisplay();
+        this.player.overchargeTimer = Math.max(this.player.overchargeTimer || 0, 360);
+        this.particles.spawnFloatingText(this.player.x, this.player.y - 45, '+150 CR · EVOLUTION CATALYST!', '#ffd700', 16);
+        sounds.playJackpotWin();
+      }
     }
 
     if (id === 'evo_vortex') {
@@ -13216,18 +13319,9 @@ class Game {
   getBestAvailableUpgrade() {
     if (!this.player) return null;
     const u = this.player.upgrades || {};
-    const ev = this.player.evolutions || {};
 
-    if (u.laser >= 5 && u.magnet >= 1 && !ev.vortexLaser) return { id: 'evo_vortex', name: t('evo_vortex_name') };
-    if (u.missiles >= 4 && u.emp >= 1 && !ev.clusterMissiles) return { id: 'evo_cluster', name: t('evo_cluster_name') };
-    if ((u.tesla || 0) >= 4 && u.fireRate >= 4 && !ev.ionStorm) return { id: 'evo_ion_storm', name: t('evo_ion_storm_name') };
-    if (u.shield >= 4 && (u.drones || 0) >= 3 && !ev.nanoBastion) return { id: 'evo_nano_bastion', name: t('evo_nano_bastion_name') };
-    if (u.laser >= 4 && u.shield >= 2 && !ev.cryoBlaster) return { id: 'evo_cryo', name: t('evo_cryo_name') };
-    if ((u.drones || 0) >= 2 && u.fireRate >= 3 && !ev.orbitalSaws) return { id: 'evo_saws', name: t('evo_saws_name') };
-    if ((u.tesla || 0) >= 4 && u.emp >= 3 && !ev.doomsdayMatrix) return { id: 'evo_matrix', name: t('evo_matrix_name') };
-    if (u.missiles >= 4 && (u.tesla || 0) >= 3 && !ev.supernova) return { id: 'evo_supernova', name: t('evo_supernova_name') };
-    if ((u.hull || 0) >= 3 && u.fireRate >= 4 && !ev.hyperPlasma && !ev.hyperSaber) return { id: 'evo_hyper_plasma', name: t('evo_hyper_plasma_name') };
-    if ((u.drones || 0) >= 3 && u.magnet >= 3 && !ev.voidDrones) return { id: 'evo_void_drones', name: t('evo_void_drones_name') };
+    const evos = this.getAvailableEvolutions();
+    if (evos.length > 0) return { id: evos[0].id, name: evos[0].name };
 
     if ((u.laser || 0) >= 4 && (u.magnet || 0) < 4) return { id: 'magnet', name: t('upg_magnet_name') };
     if ((u.missiles || 0) >= 4 && (u.emp || 0) < 3) return { id: 'emp', name: t('upg_emp_name') };
@@ -13315,20 +13409,7 @@ class Game {
   }
 
   hasEvolutionReady() {
-    if (!this.player || !this.player.upgrades || !this.player.evolutions) return false;
-    const u = this.player.upgrades;
-    const ev = this.player.evolutions;
-    if (u.laser >= 5 && u.magnet >= 1 && !ev.vortexLaser) return true;
-    if (u.missiles >= 4 && u.emp >= 1 && !ev.clusterMissiles) return true;
-    if ((u.tesla || 0) >= 4 && u.fireRate >= 4 && !ev.ionStorm) return true;
-    if (u.shield >= 4 && (u.drones || 0) >= 3 && !ev.nanoBastion) return true;
-    if (u.laser >= 4 && u.shield >= 2 && !ev.cryoBlaster) return true;
-    if ((u.drones || 0) >= 2 && u.fireRate >= 3 && !ev.orbitalSaws) return true;
-    if ((u.tesla || 0) >= 4 && u.emp >= 3 && !ev.doomsdayMatrix) return true;
-    if ((u.hull || 0) >= 3 && u.fireRate >= 4 && !ev.hyperPlasma && !ev.hyperSaber) return true;
-    if ((u.drones || 0) >= 3 && u.magnet >= 3 && !ev.voidDrones) return true;
-    if (u.missiles >= 4 && (u.tesla || 0) >= 3 && !ev.supernova) return true;
-    return false;
+    return this.getAvailableEvolutions().length > 0;
   }
 
   triggerLuckyChest(immediate = false, requestedTier = null) {
@@ -13364,107 +13445,7 @@ class Game {
     }
     if (sounds.setPauseFilter) sounds.setPauseFilter(true);
 
-    const evolutions = [];
-    if (this.player.upgrades.laser >= 5 && this.player.upgrades.magnet >= 1 && !this.player.evolutions.vortexLaser) {
-      evolutions.push({
-        id: 'evo_vortex',
-        isEvolution: true,
-        name: t('evo_vortex_name'),
-        stat: t('evo_vortex_stat'),
-        color: '#d946ef',
-        desc: t('evo_vortex_desc')
-      });
-    }
-    if (this.player.upgrades.missiles >= 4 && this.player.upgrades.emp >= 1 && !this.player.evolutions.clusterMissiles) {
-      evolutions.push({
-        id: 'evo_cluster',
-        isEvolution: true,
-        name: t('evo_cluster_name'),
-        stat: t('evo_cluster_stat'),
-        color: '#ffbe0b',
-        desc: t('evo_cluster_desc')
-      });
-    }
-    if ((this.player.upgrades.tesla || 0) >= 4 && this.player.upgrades.fireRate >= 4 && !this.player.evolutions.ionStorm) {
-      evolutions.push({
-        id: 'evo_ion_storm',
-        isEvolution: true,
-        name: t('evo_ion_storm_name'),
-        stat: t('evo_ion_storm_stat'),
-        color: '#38bdf8',
-        desc: t('evo_ion_storm_desc')
-      });
-    }
-    if (this.player.upgrades.shield >= 4 && (this.player.upgrades.drones || 0) >= 3 && !this.player.evolutions.nanoBastion) {
-      evolutions.push({
-        id: 'evo_nano_bastion',
-        isEvolution: true,
-        name: t('evo_nano_bastion_name'),
-        stat: t('evo_nano_bastion_stat'),
-        color: '#05ffa1',
-        desc: t('evo_nano_bastion_desc')
-      });
-    }
-    if (this.player.upgrades.laser >= 4 && this.player.upgrades.shield >= 2 && !this.player.evolutions.cryoBlaster) {
-      evolutions.push({
-        id: 'evo_cryo',
-        isEvolution: true,
-        name: t('evo_cryo_name'),
-        stat: t('evo_cryo_stat'),
-        color: '#00f0ff',
-        desc: t('evo_cryo_desc')
-      });
-    }
-    if ((this.player.upgrades.drones || 0) >= 2 && this.player.upgrades.fireRate >= 3 && !this.player.evolutions.orbitalSaws) {
-      evolutions.push({
-        id: 'evo_saws',
-        isEvolution: true,
-        name: t('evo_saws_name'),
-        stat: t('evo_saws_stat'),
-        color: '#ff5500',
-        desc: t('evo_saws_desc')
-      });
-    }
-    if ((this.player.upgrades.tesla || 0) >= 4 && this.player.upgrades.emp >= 3 && !this.player.evolutions.doomsdayMatrix) {
-      evolutions.push({
-        id: 'evo_matrix',
-        isEvolution: true,
-        name: t('evo_matrix_name'),
-        stat: t('evo_matrix_stat'),
-        color: '#bf5af2',
-        desc: t('evo_matrix_desc')
-      });
-    }
-    if ((this.player.upgrades.hull || 0) >= 3 && this.player.upgrades.fireRate >= 4 && !this.player.evolutions.hyperPlasma && !this.player.evolutions.hyperSaber) {
-      evolutions.push({
-        id: 'evo_hyper_plasma',
-        isEvolution: true,
-        name: t('evo_hyper_plasma_name'),
-        stat: t('evo_hyper_plasma_stat'),
-        color: '#05ffa1',
-        desc: t('evo_hyper_plasma_desc')
-      });
-    }
-    if ((this.player.upgrades.drones || 0) >= 3 && this.player.upgrades.magnet >= 3 && !this.player.evolutions.voidDrones) {
-      evolutions.push({
-        id: 'evo_void_drones',
-        isEvolution: true,
-        name: t('evo_void_drones_name'),
-        stat: t('evo_void_drones_stat'),
-        color: '#ffd700',
-        desc: t('evo_void_drones_desc')
-      });
-    }
-    if (this.player.upgrades.missiles >= 4 && (this.player.upgrades.tesla || 0) >= 3 && !this.player.evolutions.supernova) {
-      evolutions.push({
-        id: 'evo_supernova',
-        isEvolution: true,
-        name: t('evo_supernova_name'),
-        stat: t('evo_supernova_stat'),
-        color: '#ff3d00',
-        desc: t('evo_supernova_desc')
-      });
-    }
+    const evolutions = this.getAvailableEvolutions();
 
     const availableUpgrades = [
       { id: 'laser', name: t('upg_laser_name'), stat: t('prev_dmg', { n: 25 }), color: '#00f0ff', level: this.player.upgrades.laser, maxLevel: 5, desc: t('upg_laser_desc') },
@@ -15518,7 +15499,7 @@ class Game {
           const lvl = this.player.upgrades.laser;
           const isCrit = Math.random() < ((this.player.critChance || 0.08) + 0.12);
           const isOvercharge = this.player.overchargeTimer > 0;
-          const masteryCritBonus = (this.masteryTree && this.masteryTree.critDmg) ? this.masteryTree.critDmg * 0.15 : 0;
+          const masteryCritBonus = (this.masteryTree) ? (((this.masteryTree.offense_crit || 0) * 0.12) + ((this.masteryTree.critDmg || 0) * 0.15)) : 0;
           const critMult = isCrit ? (2.0 + masteryCritBonus) : 1.0;
           const dmgBonus = (this.player.isFever ? 3.0 : 0) + (isOvercharge ? 2.5 : 0);
           const isVortex = !!(this.player.evolutions && this.player.evolutions.vortexLaser);
@@ -17501,9 +17482,23 @@ class Game {
           const critChance = 0.12 + (this.currentAnomaly?.type === 'quantum_surge' ? 0.30 : 0);
           const isCrit = bullet.isCrit || Math.random() < critChance;
           if (isCrit) {
-            const masteryCritBonus = (this.masteryTree && this.masteryTree.critDmg) ? this.masteryTree.critDmg * 0.15 : 0;
+            const masteryCritBonus = (this.masteryTree) ? (((this.masteryTree.offense_crit || 0) * 0.12) + ((this.masteryTree.critDmg || 0) * 0.15)) : 0;
             const critMult = (this.currentAnomaly?.type === 'void_rift' ? 2.5 : 2.0) + masteryCritBonus;
             hitDamage *= critMult;
+          }
+
+          if (bullet && (bullet.isEvo || bullet.isVortex || bullet.isCluster || bullet.isSupernova || bullet.isIonStorm) && (this.masteryTree && (this.masteryTree.keystone_dual_core || 0) >= 1)) {
+            hitDamage *= 1.35;
+          }
+
+          if (this.masteryTree && (this.masteryTree.tactics_synergy || 0) > 0 && this.player && this.player.evolutions) {
+            let activeEvos = 0;
+            for (const ek in this.player.evolutions) {
+              if (this.player.evolutions[ek]) activeEvos++;
+            }
+            if (activeEvos > 0) {
+              hitDamage *= (1 + activeEvos * (this.masteryTree.tactics_synergy * 0.08));
+            }
           }
 
           const appliedDmg = this.applyCappedEnemyDamage(enemy, hitDamage, { x: bullet.x, y: bullet.y, color: bullet.color || '#00f0ff' });
@@ -17780,7 +17775,7 @@ class Game {
         } else if (!wasInvulnerable) {
           this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, 30);
         }
-      } else if (!enemy.grazed && playerDist < enemy.radius + this.player.radius + 20) {
+      } else if (!enemy.grazed && playerDist < enemy.radius + this.player.radius + 20 + ((this.masteryTree && this.masteryTree.defense_graze) ? this.masteryTree.defense_graze * 4 : 0)) {
         // 5. YAKIN TEĞET (GRAZE): Düşman veya Asteroit sıyırma
         enemy.grazed = true;
         this.triggerGraze(enemy.x, enemy.y);
@@ -17890,7 +17885,7 @@ class Game {
         this.takeDamage(pDmg, p.x, p.y, p.sourceType || 'projectile');
         this.particles.spawnExplosion(p.x, p.y, '#ff0055', 6, 2);
         p.toRemove = true;
-      } else if (!p.grazed && dist < p.radius + this.player.radius + 18) {
+      } else if (!p.grazed && dist < p.radius + this.player.radius + 18 + ((this.masteryTree && this.masteryTree.defense_graze) ? this.masteryTree.defense_graze * 4 : 0)) {
         // 5. YAKIN TEĞET (GRAZE): Mermi sıyırma
         p.grazed = true;
         this.triggerGraze(p.x, p.y);
@@ -17907,6 +17902,17 @@ class Game {
     // Kozmik Eser: Sıyırma Mayınları (Graze Mines)
     if (this.player.activeRelics && this.player.activeRelics.graze_mines) {
       this.spawnGrazeMines(this.player.x, this.player.y);
+    }
+
+    // Savunma Dalgası: Sıyırma Kalkanı (defense_graze)
+    if (this.masteryTree && (this.masteryTree.defense_graze || 0) > 0) {
+      const shieldRegen = this.masteryTree.defense_graze * 3;
+      if (this.player.shield < this.player.maxShield) {
+        this.player.shield = Math.min(this.player.maxShield, this.player.shield + shieldRegen);
+        if (this.particles) {
+          this.particles.spawnFloatingText(this.player.x, this.player.y - 25, `+${shieldRegen} SHIELD`, '#00f0ff', 12);
+        }
+      }
     }
     vibrate.light();
 
@@ -18981,6 +18987,20 @@ class Game {
         const hitLabel = this.getDamageSourceLabel(this.lastDamageSource);
         this.particles.spawnFloatingText(this.player.x, this.player.y - 34, `-${amount} HP [${hitLabel}]`, '#ff3b30', 13);
       }
+
+      // Savunma Protokolü: Acil Durum Bariyeri (defense_barrier)
+      if (this.masteryTree && (this.masteryTree.defense_barrier || 0) > 0 && !this.player.defenseBarrierUsed) {
+        if (this.player.hp > 0 && this.player.hp <= this.player.maxHp * 0.25) {
+          this.player.defenseBarrierUsed = true;
+          const barrierDuration = 60 + this.masteryTree.defense_barrier * 40;
+          this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, barrierDuration);
+          this.screenShake = Math.max(this.screenShake || 0, 8);
+          this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 240);
+          this.particles.spawnFloatingText(this.player.x, this.player.y - 48, '[EMERGENCY BARRIER ACTIVE]', '#00f0ff', 16);
+          sounds.playShieldBreak();
+          vibrate.medium();
+        }
+      }
     }
 
     // Post-Hit Invulnerability (I-Frames): Aynı karede çoklu mermi/düşman tek atmasını engeller
@@ -19048,6 +19068,35 @@ class Game {
           if (enemy.hp <= 0 || enemy.toRemove) continue;
           const isBossTarget = enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'));
           const applied = this.applyCappedEnemyDamage(enemy, isBossTarget ? 18 : 30);
+          this.recordWeaponDamage('special', applied);
+          if (enemy.hp <= 0) {
+            this.handleEnemyDeath(enemy);
+          }
+        }
+        this.updateHUD();
+        return;
+      }
+
+      // Keystone: Anka Reaktörü (Keystone Phoenix: %60 Can + Tam Kalkan ile Diriliş & Süpernova)
+      if (this.masteryTree && (this.masteryTree.keystone_phoenix || 0) >= 1 && !this.player.masteryPhoenixUsed) {
+        this.player.masteryPhoenixUsed = true;
+        this.player.hp = Math.round(this.player.maxHp * 0.60);
+        this.player.shield = this.player.maxShield;
+        this.player.invulnerableTimer = 150;
+        this.player.lastStandUsed = false;
+        sounds.playNuke();
+        sounds.playLevelUp();
+        vibrate.heavy();
+        this.screenShake = 18;
+        this.whiteFlash = 1.0;
+        this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 360);
+        this.particles.spawnShockwave(this.player.x, this.player.y, '#ff0055', 280);
+        this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '[ANNO DOMINI · PHOENIX PROTOCOL]', '#ffd700', 18);
+        this.enemyProjectiles = [];
+        for (let enemy of this.enemies) {
+          if (enemy.hp <= 0 || enemy.toRemove) continue;
+          const isBossTarget = enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'));
+          const applied = this.applyCappedEnemyDamage(enemy, isBossTarget ? 25 : 45);
           this.recordWeaponDamage('special', applied);
           if (enemy.hp <= 0) {
             this.handleEnemyDeath(enemy);

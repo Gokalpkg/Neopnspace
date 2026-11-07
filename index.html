@@ -1250,11 +1250,36 @@
 
           <!-- Kalıcı Pilot Ustalık Ağacı (Mastery Tree) -->
           <div id="mastery-tree-section" class="mastery-tree-section">
-            <div class="mastery-title">
-              <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M6 0l2 4h4l-3 3 1 5-4-2-4 2 1-5-3-3h4z" fill="#ffbe0b"/></svg>
-              <span data-i18n="mastery_title">PİLOT SİBER-MATRİS USTALIK AĞACI</span>
-              <span class="role-hint" data-i18n="mastery_role">Uçuş başında küçük bir pay. İkinci atölye değil.</span>
+            <div class="mastery-header-row">
+              <div class="mastery-title">
+                <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M6 0l2 4h4l-3 3 1 5-4-2-4 2 1-5-3-3h4z" fill="#ffbe0b"/></svg>
+                <span data-i18n="mastery_title">PİLOT SİBER-MATRİS USTALIK AĞACI</span>
+              </div>
+              <button id="btn-reset-mastery" class="mastery-reset-btn" type="button" title="Harcanan tüm kristalleri eksiksiz iade eder" data-i18n-title="reset_mastery_title">
+                <svg class="pixel-icon pixel-icon-xs" viewBox="0 0 12 12" style="margin-right:4px;"><path d="M6 1a5 5 0 1 0 4.5 2.8L9.2 4.5A3.5 3.5 0 1 1 6 2.5V4l3-2.5L6 0v1z" fill="#ffd700"/></svg>
+                <span data-i18n="mastery_reset_btn">AĞACI SIFIRLA (%100 İADE)</span>
+              </button>
             </div>
+
+            <!-- Dal Seçim Çubuğu (Branch Filter Pills) -->
+            <div class="mastery-branch-tabs" id="mastery-branch-tabs" role="tablist">
+              <button type="button" class="mastery-branch-tab active" data-branch="all">
+                <span data-i18n="mastery_branch_all">TÜM PROTOKOLLER</span>
+              </button>
+              <button type="button" class="mastery-branch-tab branch-offense" data-branch="offense">
+                <span class="branch-dot offense"></span>
+                <span data-i18n="mastery_branch_offense">SALDIRI</span>
+              </button>
+              <button type="button" class="mastery-branch-tab branch-defense" data-branch="defense">
+                <span class="branch-dot defense"></span>
+                <span data-i18n="mastery_branch_defense">SAVUNMA</span>
+              </button>
+              <button type="button" class="mastery-branch-tab branch-tactics" data-branch="tactics">
+                <span class="branch-dot tactics"></span>
+                <span data-i18n="mastery_branch_tactics">EVRİM VE TAKTİK</span>
+              </button>
+            </div>
+
             <div id="mastery-grid" class="mastery-grid">
               <!-- Dinamik olarak game.js'den doldurulacak -->
             </div>

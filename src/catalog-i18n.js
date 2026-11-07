@@ -376,6 +376,56 @@ const RAW = {
 
   // Mastery Tree
   mastery_title: row('CYBER MATRIX MASTERY TREE', 'PİLOT SİBER-MATRİS USTALIK AĞACI', 'ARBRE DE MAÎTRISE CYBER-MATRICE', 'CYBER-MATRIX-MEISTERSCHAFTSBAUM', '赛博矩阵精通树', '賽博矩陣精通樹', 'サイバーマトリクス・マスタリー'),
+  mastery_branch_all: row('ALL PROTOCOLS', 'TÜM PROTOKOLLER', 'TOUS LES PROTOCOLES', 'ALLE PROTOKOLLE', '全部协议', '全部協議', '全プロトコル'),
+  mastery_branch_offense: row('OFFENSE (FIREPOWER)', 'SALDIRI (ATEŞ GÜCÜ)', 'ATTAQUE (PUISSANCE)', 'ANGRIFF (FEUERKRAFT)', '进攻（火力）', '進攻（火力）', '攻撃（火力）'),
+  mastery_branch_defense: row('DEFENSE (SURVIVAL)', 'SAVUNMA (HAYATTA KALMA)', 'DÉFENSE (SURVIE)', 'VERTEIDIGUNG (ÜBERLEBEN)', '防御（生存）', '防禦（生存）', '防御（生存）'),
+  mastery_branch_tactics: row('TACTICS & EVOLUTION', 'TAKTİK VE EVRİM', 'TACTIQUE ET ÉVOLUTION', 'TAKTIK & EVOLUTION', '战术与进化', '戰術與進化', '戦術と進化'),
+  mastery_reset_btn: row('RESET TALENTS (100% REFUND)', 'AĞACI SIFIRLA (%100 İADE)', 'RÉINITIALISER LES TALENTS (100% REMBOURSÉ)', 'TALENTE ZURÜCKSETZEN (100% RÜCKERSTATTUNG)', '重置天赋（100% 返还）', '重置天賦（100% 返還）', 'タレント初期化（100%返還）'),
+  mastery_reset_confirm: row('Reset all talents? All spent crystals will be 100% refunded.', 'Tüm yetenekler sıfırlansın mı? Harcanan tüm kristaller %100 iade edilecek.', 'Réinitialiser tous les talents ? Tous les cristaux dépensés seront remboursés à 100 %.', 'Alle Talente zurücksetzen? Alle ausgegebenen Kristalle werden zu 100 % erstattet.', '重置所有天赋？已消耗的所有水晶将 100% 全额退还。', '重置所有天賦？已消耗的所有水晶將 100% 全額退還。', 'すべてのタレントをリセットしますか？消費したクリスタルは100%返還されます。'),
+  mastery_req_tier: row('Requires {n} points in this branch', 'Bu dalda {n} puan gerektirir', 'Nécessite {n} points dans cette branche', 'Erfordert {n} Punkte in diesem Zweig', '需在该分支投入 {n} 点', '需在該分支投入 {n} 點', 'この分岐で{n}ポイント必要'),
+  mastery_keystone_badge: row('KEYSTONE PASSIVE', 'ZİRVE PASİFİ', 'TALENT MAJEUR', 'SCHLÜSSEL-TALENT', '核心终极被动', '核心終極被動', 'キーストーン・パッシブ'),
+
+  // Offense Branch Nodes
+  mastery_offense_dmg_name: row('PLASMA CALIBRATION', 'PLAZMA KALİBRASYONU', 'CALIBRAGE PLASMA', 'PLASMA-KALIBRIERUNG', '等离子校准', '等離子校準', 'プラズマ調整'),
+  mastery_offense_dmg_desc: row('+5% All Weapon Damage/Lv', '+%5 Tüm Silah Hasarı/Lv', '+5% Dégâts de toutes armes/Nv', '+5% Gesamter Waffenschaden/St.', '+5% 全武器伤害/级', '+5% 全武器傷害/級', '+5% 全武器ダメージ/Lv'),
+  mastery_offense_firerate_name: row('RESONANCE FIRING', 'REZONANS ATIŞI', 'TIR DE RÉSONANCE', 'RESONANZ-FEUER', '共鸣连射', '共鳴連射', 'レゾナンス速射'),
+  mastery_offense_firerate_desc: row('+4% Attack Speed/Lv', '+%4 Atış Hızı/Lv', '+4% Vitesse d\'attaque/Nv', '+4% Angriffsgeschwindigkeit/St.', '+4% 攻速/级', '+4% 攻速/級', '+4% 攻撃速度/Lv'),
+  mastery_offense_crit_name: row('CRITICAL CORE', 'KRİTİK ÇEKİRDEK', 'NOYAU CRITIQUE', 'KRITISCHER KERN', '暴击核心', '暴擊核心', 'クリティカルコア'),
+  mastery_offense_crit_desc: row('+3% Crit & +12% Crit Damage/Lv', '+%3 Kritik & +%12 Kritik Hasarı/Lv', '+3% Critique et +12% Dégâts crit/Nv', '+3% Krit & +12% Krit-Schaden/St.', '+3% 暴击率与 +12% 暴击伤害/级', '+3% 暴擊率與 +12% 暴擊傷害/級', '+3% 会心率 & +12% 会心ダメージ/Lv'),
+  mastery_offense_ultimate_name: row('REACTOR OVERDRIVE', 'REAKTÖR AŞIRI YÜKLEME', 'SURCHARGE DU RÉACTEUR', 'REAKTOR-ÜBERLADUNG', '反应堆过载', '反應堆過載', 'リアクターオーバードライブ'),
+  mastery_offense_ultimate_desc: row('+10% Ult Charge Speed, +15% Start Charge/Lv', '+%10 Ult Dolum Hızı, +%15 Başlangıç Şarjı/Lv', '+10% Charge Ultime, +15% Départ/Nv', '+10% Ult-Aufladung, +15% Startladung/St.', '+10% 终极技充能速度，+15% 初始充能/级', '+10% 終極技充能速度，+15% 初始充能/級', '+10% Ult充電速度、+15% 開始時充電/Lv'),
+  mastery_keystone_dual_core_name: row('DUAL CORE FUSION', 'ÇİFT ÇEKİRDEK FÜZYONU', 'FUSION DOUBLE CŒUR', 'DUAL-KERN-FUSION', '双核聚变', '雙核聚變', 'デュアルコア・フュージョン'),
+  mastery_keystone_dual_core_desc: row('Evolved Weapons deal +35% Damage with +25% AoE blast radius', 'Evrimleşmiş Silahlar +%35 Hasar ve +%25 daha geniş patlama alanı vurur', 'Les armes évoluées infligent +35% Dégâts avec zone +25%', 'Evolwierte Waffen: +35% Schaden und +25% Wirkungsbereich', '进化武器伤害提升 35%，爆炸与范围扩大 25%', '進化武器傷害提升 35%，爆炸與範圍擴大 25%', '進化武器のダメージ+35%、効果範囲+25%'),
+
+  // Defense Branch Nodes
+  mastery_defense_hull_name: row('NANITE BULKHEAD', 'NANO GÖVDE ZIRHI', 'BLINDAGE NANITE', 'NANITEN-PANZERUNG', '纳米装甲舱壁', '奈米裝甲艙壁', 'ナノ装甲バルクヘッド'),
+  mastery_defense_hull_desc: row('+20 Max HP/Lv', '+20 Maksimum Can/Lv', '+20 PV Max/Nv', '+20 Max. Gesundheit/St.', '+20 最大生命值/级', '+20 最大生命值/級', '+20 最大HP/Lv'),
+  mastery_defense_shield_name: row('AEGIS BATTERY', 'KİNETİK KALKAN BATARYASI', 'BATTERIE ÉGIDE', 'AEGIS-BATTERIE', '庇护神护盾电池', '庇護神護盾電池', 'イージスシールド電池'),
+  mastery_defense_shield_desc: row('+15 Max Shield & -1.2s Recharge Delay/Lv', '+15 Kalkan & -1.2s Yenilenme Gecikmesi/Lv', '+15 Bouclier Max et -1,2s Recharge/Nv', '+15 Schild & -1,2s Aufladeverzögerung/St.', '+15 护盾上限且充能延迟减少 1.2 秒/级', '+15 護盾上限且充能延遲減少 1.2 秒/級', '+15 シールド上限 & リチャージ遅延-1.2秒/Lv'),
+  mastery_defense_graze_name: row('PHASE SIPHON', 'FAZ SIYRILMASI VE EMİŞ', 'SIPHON DE PHASE', 'PHASEN-ABSORPTION', '相位擦弹吸收', '相位擦彈吸收', 'フェーズ・サイフォン'),
+  mastery_defense_graze_desc: row('+12px Graze Radius; Grazing restores +4 Shield/Lv', '+12px Graze Alanı; Her sıyrılma +4 Kalkan yeniler/Lv', '+12px Rayon d\'esquive ; l\'esquive rend +4 Bouclier/Nv', '+12px Streifradius; Streifschüsse regenerieren +4 Schild/St.', '+12px 擦弹判定半径；每次擦弹回复 +4 护盾/级', '+12px 擦彈判定半徑；每次擦彈回復 +4 護盾/級', '+12px グレイズ範囲; かすり時にシールド+4回復/Lv'),
+  mastery_defense_barrier_name: row('EMERGENCY CORE', 'ACİL DURUM BARİYERİ', 'CŒUR D\'URGENCE', 'NOTFALL-BARRIERE', '紧急防护核心', '緊急防護核心', '緊急バリアコア'),
+  mastery_defense_barrier_desc: row('Sub-25% HP triggers 2.5s invulnerability shockwave/Lv', 'Can <%25 olunca 2.5 sn hasar geçirmez şok dalgası/Lv', 'Sous 25% PV : onde de choc d\'invulnérabilité 2,5s/Nv', 'Unter 25% LP: 2,5s Unverwundbarkeits-Schockwelle/St.', '生命值低于 25% 时触发 2.5 秒无敌冲击波/级', '生命值低於 25% 時觸發 2.5 秒無敵衝擊波/級', 'HP25%以下で2.5秒間の無敵衝撃波が発動/Lv'),
+  mastery_keystone_phoenix_name: row('PHOENIX PROTOCOL', 'ANKA PROTOKOLÜ', 'PROTOCOLE PHÉNIX', 'PHÖNIX-PROTOKOLL', '凤凰终极协议', '鳳凰終極協議', 'フェニックス・プロトコル'),
+  mastery_keystone_phoenix_desc: row('+1 Free Revive per flight with a screen-clearing supernova blast', 'Her uçuşta ekranı temizleyen süpernova ile +1 Ücretsiz Canlanma', '+1 Réapparition gratuite par vol avec supernova qui nettoie l\'écran', '+1 Kostenlose Wiederbelebung pro Flug mit bildschirmleerendem Supernova-Stoß', '每次出击获 +1 次免费全屏超新星清屏复活', '每次出擊獲 +1 次免費全屏超新星清屏復活', '毎フライト画面全滅スーパーノヴァを放つ無料復活+1回'),
+
+  // Tactics Branch Nodes
+  mastery_tactics_magnet_name: row('GRAVITON FLUX', 'GRAVİTON MANYETİĞİ', 'FLUX GRAVITIQUE', 'GRAVITONEN-FLUSS', '重力通量磁吸', '重力通量磁吸', 'グラビトン・フラックス'),
+  mastery_tactics_magnet_desc: row('+25px Crystal & XP Vacuum Radius/Lv', '+25px Kristal ve XP Çekim Menzili/Lv', '+25px Rayon d\'aspiration Cristaux & XP/Nv', '+25px Kristall- & EP-Vakuumradius/St.', '+25px 水晶与经验吸取半径/级', '+25px 水晶與經驗吸取半徑/級', '+25px クリスタル・XP吸引範囲/Lv'),
+  mastery_tactics_crystals_name: row('QUANTUM HARVESTER', 'KUANTUM MADENCİSİ', 'RÉCOLTEUR QUANTIQUE', 'QUANTEN-ERNTER', '量子矿工收割机', '量子礦工收割機', 'クォンタム・ハーベスター'),
+  mastery_tactics_crystals_desc: row('+12% Crystal Earnings from all sources/Lv', '+%12 Tüm Kaynaklardan Kristal Kazancı/Lv', '+12% Gains de cristaux de toutes sources/Nv', '+12% Kristallgewinn aus allen Quellen/St.', '+12% 所有来源水晶收益/级', '+12% 所有來源水晶收益/級', '+12% 全入手クリスタルボーナス/Lv'),
+  mastery_tactics_reroll_name: row('FATE WEAVER', 'KADER ZARI VE RELANCE', 'TISSEUR DU DESTIN', 'SCHICKSALSWEBER', '命运重骰之线', '命運重骰之線', 'フェイト・ウィーバー'),
+  mastery_tactics_reroll_desc: row('+1 Permanent Card Reroll & +8% Battle XP/Lv', '+1 Kalıcı Kart Yenileme (Zar) & +%8 XP/Lv', '+1 Relance de carte permanente et +8% XP/Nv', '+1 Dauerhafter Karten-Neuwurf & +8% Kampf-EP/St.', '+1 次永久卡牌重抽与 +8% 战斗经验/级', '+1 次永久卡牌重抽與 +8% 戰鬥經驗/級', '+1回 常設カードリロール & +8% 戦闘XP/Lv'),
+  mastery_tactics_synergy_name: row('SYNERGY RADAR', 'SİNERJİ RADARI', 'RADAR DE SYNERGIE', 'SYNERGIE-RADAR', '武器进化共鸣雷达', '武器進化共鳴雷達', 'シナジーレーダー'),
+  mastery_tactics_synergy_desc: row('+40% Chance to find missing evolution partners in card drafts/Lv', 'Seviye seçiminde eksik evrim ortaklarının çıkma şansı +%40/Lv', '+40% de chances de trouver les partenaires d\'évolution manquants/Nv', '+40% Chance, fehlende Evolutionspartner in Kartenauswahl zu finden/St.', '升级选牌时缺少进化组件的出现概率提升 40%/级', '升級選牌時缺少進化組件的出現概率提升 40%/級', 'レベルアップ時に未所持の進化ペア武器出現率+40%/Lv'),
+  mastery_keystone_catalyst_name: row('EVOLUTION CATALYST', 'EVRİM KATALİZÖRÜ', 'CATALYSEUR D\'ÉVOLUTION', 'EVOLUTIONS-KATALYSATOR', '全能进化催化剂', '全能進化催化劑', 'エボリューション・カタリスト'),
+  mastery_keystone_catalyst_desc: row('All 10 Evolutions require 1 less upgrade level; Evolving grants +150 CR and 6s Overdrive', 'Tüm 10 evrimin seviye şartı 1 düşer; Her evrimleşme +150 CR ve 6 sn Overdrive verir', 'Les 10 évolutions demandent 1 niveau de moins ; évoluer donne +150 CR et 6s Overdrive', 'Alle 10 Evolutionen benötigen 1 Stufe weniger; Evolvieren gewährt +150 CR & 6s Überladung', '全部 10 种武器进化等级门槛降低 1 级；每次进化立即赠予 +150 水晶并获 6 秒超载', '全部 10 種武器進化等級門檻降低 1 級；每次進化立即贈予 +150 水晶並獲 6 秒超載', '全10種の進化必要レベル-1; 進化時に+150クリスタル&6秒オーバードライブ付与'),
+
+  // Evolution In-Run Hints
+  card_evo_partner: row('EVO PARTNER: {partner} -> {evo}', 'EVRİM ORTAĞI: {partner} -> {evo}', 'PARTENAIRE ÉVO : {partner} -> {evo}', 'EVO-PARTNER: {partner} -> {evo}', '进化搭档：{partner} -> {evo}', '進化搭檔：{partner} -> {evo}', '進化ペア: {partner} -> {evo}'),
+  card_evo_ready: row('EVO READY! Combine with {partner} -> {evo}', 'EVRİM HAZIR! {partner} ile birleştir -> {evo}', 'ÉVO PRÊTE ! Combiner avec {partner} -> {evo}', 'EVO BEREIT! Kombiniere mit {partner} -> {evo}', '进化就绪！与 {partner} 融合 -> {evo}', '進化就緒！與 {partner} 融合 -> {evo}', '進化可能! {partner}と合体 -> {evo}'),
+
+  // Legacy Mastery Fallbacks
   mastery_magnet_name: row('MAGNET', 'MIKNATIS', 'AIMANT', 'MAGNET', '磁吸', '磁吸', 'マグネット'),
   mastery_magnet_desc: row('+10% Range/Lv', '+%10 Menzil/Lv', '+10% Portée/Nv', '+10% Reichweite/St.', '+10% 范围/级', '+10% 範圍/級', '+10% 範囲/Lv'),
   mastery_critDmg_name: row('CRITICAL', 'KRİTİK', 'CRITIQUE', 'KRITISCH', '暴击', '暴擊', 'クリティカル'),

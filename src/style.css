@@ -5733,6 +5733,15 @@ html, body {
   border-top: 1.5px dashed rgba(255, 190, 11, 0.3);
 }
 
+.mastery-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
 .mastery-title {
   display: flex;
   align-items: center;
@@ -5742,13 +5751,99 @@ html, body {
   font-weight: 900;
   color: #ffbe0b;
   letter-spacing: 0.8px;
-  margin-bottom: 10px;
+  margin: 0;
   text-transform: uppercase;
 }
 
+.mastery-reset-btn {
+  background: rgba(255, 190, 11, 0.12);
+  border: 1.5px solid #ffbe0b;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 900;
+  color: #ffd700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+.mastery-reset-btn:hover {
+  background: rgba(255, 190, 11, 0.25);
+  box-shadow: 0 0 10px rgba(255, 190, 11, 0.4);
+}
+.mastery-reset-btn:active {
+  transform: scale(0.96);
+}
+
+.mastery-branch-tabs {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mastery-branch-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.mastery-branch-tab {
+  flex: 1;
+  min-width: fit-content;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1.5px solid rgba(255, 255, 255, 0.15);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 900;
+  color: #94a3b8;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+}
+.mastery-branch-tab.active {
+  color: #ffffff;
+  border-color: #ffd700;
+  background: rgba(255, 215, 0, 0.15);
+  box-shadow: 0 0 8px rgba(255, 215, 0, 0.3);
+}
+.mastery-branch-tab.branch-offense.active {
+  border-color: #ff0055;
+  background: rgba(255, 0, 85, 0.18);
+  box-shadow: 0 0 10px rgba(255, 0, 85, 0.4);
+}
+.mastery-branch-tab.branch-defense.active {
+  border-color: #00f0ff;
+  background: rgba(0, 240, 255, 0.18);
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.4);
+}
+.mastery-branch-tab.branch-tactics.active {
+  border-color: #bf5af2;
+  background: rgba(191, 90, 242, 0.18);
+  box-shadow: 0 0 10px rgba(191, 90, 242, 0.4);
+}
+
+.branch-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.branch-dot.offense { background: #ff0055; }
+.branch-dot.defense { background: #00f0ff; }
+.branch-dot.tactics { background: #bf5af2; }
+
 .mastery-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
   gap: 8px;
 }
 
@@ -5769,11 +5864,63 @@ html, body {
 .mastery-node:active {
   transform: scale(0.96);
 }
-.mastery-node.unlocked {
-  border-color: #ffbe0b;
-  background: rgba(255, 190, 11, 0.1);
-  box-shadow: 0 0 10px rgba(255, 190, 11, 0.2);
+
+.mastery-node.branch-offense {
+  border-color: rgba(255, 0, 85, 0.3);
 }
+.mastery-node.branch-offense.unlocked {
+  border-color: #ff0055;
+  background: rgba(255, 0, 85, 0.12);
+  box-shadow: 0 0 10px rgba(255, 0, 85, 0.25);
+}
+.mastery-node.branch-offense .mastery-level-pip.active {
+  background: #ff0055;
+  box-shadow: 0 0 4px rgba(255, 0, 85, 0.6);
+}
+
+.mastery-node.branch-defense {
+  border-color: rgba(0, 240, 255, 0.3);
+}
+.mastery-node.branch-defense.unlocked {
+  border-color: #00f0ff;
+  background: rgba(0, 240, 255, 0.12);
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.25);
+}
+.mastery-node.branch-defense .mastery-level-pip.active {
+  background: #00f0ff;
+  box-shadow: 0 0 4px rgba(0, 240, 255, 0.6);
+}
+
+.mastery-node.branch-tactics {
+  border-color: rgba(191, 90, 242, 0.3);
+}
+.mastery-node.branch-tactics.unlocked {
+  border-color: #bf5af2;
+  background: rgba(191, 90, 242, 0.12);
+  box-shadow: 0 0 10px rgba(191, 90, 242, 0.25);
+}
+.mastery-node.branch-tactics .mastery-level-pip.active {
+  background: #bf5af2;
+  box-shadow: 0 0 4px rgba(191, 90, 242, 0.6);
+}
+
+.mastery-node.is-keystone {
+  grid-column: span 1;
+  border: 2px solid #ffd700;
+  background: radial-gradient(circle at center, rgba(255, 215, 0, 0.2) 0%, rgba(15, 23, 42, 0.95) 75%);
+  box-shadow: 0 0 14px rgba(255, 215, 0, 0.35);
+}
+.mastery-node.is-keystone.unlocked {
+  border-color: #ffd700;
+  box-shadow: 0 0 20px rgba(255, 215, 0, 0.6);
+}
+
+.mastery-node.locked {
+  opacity: 0.48;
+  filter: grayscale(0.5);
+  cursor: not-allowed;
+}
+
 .mastery-node.maxed {
   border-color: #05ffa1;
   background: rgba(5, 255, 161, 0.1);
@@ -5797,6 +5944,7 @@ html, body {
   font-size: 8px;
   color: #94a3b8;
   margin: 1px 0 3px;
+  line-height: 1.25;
 }
 
 .mastery-node-level-bar {
@@ -5839,6 +5987,40 @@ html, body {
   color: #05ffa1;
   background: rgba(5, 255, 161, 0.15);
   border-color: rgba(5, 255, 161, 0.4);
+}
+
+/* === EVOLUTION IN-RUN HINTS ON LEVEL CARDS === */
+.evo-hint-badge {
+  margin-top: 5px;
+  padding: 3px 8px;
+  background: rgba(191, 90, 242, 0.12);
+  border: 1px dashed rgba(191, 90, 242, 0.45);
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #e0aaff;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  letter-spacing: 0.3px;
+  width: fit-content;
+}
+.evo-hint-badge.ready {
+  background: rgba(255, 215, 0, 0.18);
+  border: 1px solid #ffd700;
+  color: #ffe66d;
+  box-shadow: 0 0 10px rgba(255, 215, 0, 0.3);
+}
+.evo-hint-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #bf5af2;
+  display: inline-block;
+}
+.evo-hint-dot.ready {
+  background: #ffd700;
+  box-shadow: 0 0 6px #ffd700;
 }
 
 /* === BAŞARIM ROZETLERİ (ROZETLER VIEW) === */
