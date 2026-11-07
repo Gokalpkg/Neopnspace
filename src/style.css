@@ -8052,27 +8052,42 @@ html, body {
 }
 .vol-steps {
   display: flex;
-  gap: 4px;
+  gap: 3px;
   width: 100%;
 }
 .vol-step {
   flex: 1;
+  min-width: 0;
   height: 28px;
   border: 2px solid #155e75;
   background: #071018;
   color: #94a3b8;
   font-family: var(--font-display);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 900;
   border-radius: 1px;
   padding: 0;
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.12s ease;
 }
 .vol-step.on {
   background: #00f0ff;
   color: #030816;
   border-color: #e0faff;
   box-shadow: 0 2px 0 #0369a1;
+}
+.vol-step.vol-step-zero {
+  border-color: #334155;
+  color: #64748b;
+}
+.vol-step.vol-step-zero.on {
+  background: #ff0055;
+  color: #ffffff;
+  border-color: #fda4af;
+  box-shadow: 0 2px 0 #9f1239;
 }
 
 .control-preset-row {

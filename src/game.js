@@ -2095,10 +2095,10 @@ class Game {
 
     const handleVibrateToggle = (e) => {
       e.stopPropagation();
-      vibrate.stepLevel(-1);
+      const nextLvl = vibrate.stepLevel(-1);
       this.updateAudioButtons();
       if (this.updateSettingsToggles) this.updateSettingsToggles();
-      vibrate.light();
+      if (nextLvl > 0) vibrate.light();
     };
     if (btnVibrateMenu) btnVibrateMenu.addEventListener('click', handleVibrateToggle);
 
@@ -2163,9 +2163,9 @@ class Game {
     const btnPauseVibrate = document.getElementById('btn-pause-vibrate');
     if (btnPauseVibrate) {
       btnPauseVibrate.addEventListener('click', () => {
-        vibrate.stepLevel(-1);
+        const next = vibrate.stepLevel(-1);
         this.updatePauseAudioButtons();
-        vibrate.light();
+        if (next > 0) vibrate.light();
       });
     }
 
@@ -2999,15 +2999,28 @@ class Game {
     const host = document.getElementById(hostId);
     if (!host) return;
     host.innerHTML = '';
+
+    const zeroBtn = document.createElement('button');
+    zeroBtn.type = 'button';
+    zeroBtn.className = 'vol-step vol-step-zero' + (level === 0 ? ' on' : '');
+    zeroBtn.textContent = '0';
+    zeroBtn.title = t('settings_off') || '0';
+    zeroBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onPick(0);
+    });
+    host.appendChild(zeroBtn);
+
     for (let i = 1; i <= 8; i++) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'vol-step' + (i <= level ? ' on' : '');
+      b.className = 'vol-step' + (level >= i && level > 0 ? ' on' : '');
       b.textContent = String(i);
       b.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        onPick(i);
+        onPick(level === i ? 0 : i);
       });
       host.appendChild(b);
     }
@@ -3015,9 +3028,9 @@ class Game {
 
   updateAudioButtons() {
     const soundLevel = (sounds.audioLevel !== undefined) ? sounds.audioLevel : 8;
-    const vibLevel = vibrate.level || 8;
+    const vibLevel = (vibrate.level !== undefined) ? vibrate.level : 8;
     const isMuted = sounds.isMuted || soundLevel <= 0;
-    const isVibrate = vibLevel > 1;
+    const isVibrate = vibrate.enabled && vibLevel > 0;
     const soundOnSvg = `<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M1 4h2v4H1zM3 3h2v6H3zM5 2h2v8H5zM8 3h1v1H8zM9 4h1v4H9zM8 8h1v1H8zM11 2h1v8h-1z" fill="#00f0ff"/></svg>`;
     const soundOffSvg = `<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M1 4h2v4H1zM3 3h2v6H3zM5 2h2v8H5zM8 4h1v1H8zM9 5h1v2H9zM8 7h1v1H8zM10 3h1v1h-1zm1 1h1v1h-1zm-2 2h1v1H9zm-1 1h1v1H8z" fill="#64748b"/><line x1="8" y1="3" x2="12" y2="9" stroke="#ff0055" stroke-width="1.5"/></svg>`;
     const vibOnSvg = `<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><rect x="3" y="1" width="6" height="10" rx="1" fill="#00f0ff"/><line x1="1" y1="4" x2="1" y2="8" stroke="#00f0ff" stroke-width="1.2"/><line x1="11" y1="4" x2="11" y2="8" stroke="#00f0ff" stroke-width="1.2"/></svg>`;
@@ -3042,30 +3055,32 @@ class Game {
     const pauseSoundRead = document.getElementById('pause-sound-readout');
     const vibRead = document.getElementById('vibrate-level-readout');
     const pauseVibRead = document.getElementById('pause-vibrate-readout');
-    if (soundRead) soundRead.textContent = `${soundLevel}/8`;
-    if (pauseSoundRead) pauseSoundRead.textContent = `${soundLevel}/8`;
-    if (vibRead) vibRead.textContent = `${vibLevel}/8`;
-    if (pauseVibRead) pauseVibRead.textContent = `${vibLevel}/8`;
+    const offText = t('settings_off') || 'KAPALI';
+    if (soundRead) soundRead.textContent = soundLevel === 0 ? `0/8 (${offText})` : `${soundLevel}/8`;
+    if (pauseSoundRead) pauseSoundRead.textContent = soundLevel === 0 ? `0/8 (${offText})` : `${soundLevel}/8`;
+    if (vibRead) vibRead.textContent = vibLevel === 0 ? `0/8 (${offText})` : `${vibLevel}/8`;
+    if (pauseVibRead) pauseVibRead.textContent = vibLevel === 0 ? `0/8 (${offText})` : `${vibLevel}/8`;
     this.paintVolumeSteps('sound-steps', soundLevel, (n) => {
       sounds.init();
       sounds.setLevel(n);
       this.updateAudioButtons();
-      if (n > 1) sounds.playCardSelect();
+      if (n > 0) sounds.playCardSelect();
     });
     this.paintVolumeSteps('pause-sound-steps', soundLevel, (n) => {
       sounds.init();
       sounds.setLevel(n);
       this.updateAudioButtons();
+      if (n > 0) sounds.playCardSelect();
     });
     this.paintVolumeSteps('vibrate-steps', vibLevel, (n) => {
       vibrate.setLevel(n);
       this.updateAudioButtons();
-      vibrate.light();
+      if (n > 0) vibrate.light();
     });
     this.paintVolumeSteps('pause-vibrate-steps', vibLevel, (n) => {
       vibrate.setLevel(n);
       this.updateAudioButtons();
-      vibrate.light();
+      if (n > 0) vibrate.light();
     });
   }
 

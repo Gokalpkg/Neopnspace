@@ -14,8 +14,11 @@ try {
 
 function readVibrateLevel() {
   const saved = localStorage.getItem('neon_vibrate_level');
-  if (saved !== null && saved !== '') return Math.max(1, Math.min(8, parseInt(saved, 10) || 8));
-  return localStorage.getItem('neon_vibration_enabled') === 'false' ? 1 : 8;
+  if (saved !== null && saved !== '') {
+    const val = parseInt(saved, 10);
+    return isNaN(val) ? 8 : Math.max(0, Math.min(8, val));
+  }
+  return localStorage.getItem('neon_vibration_enabled') === 'false' ? 0 : 8;
 }
 
 const startVibrateLevel = readVibrateLevel();
@@ -31,25 +34,32 @@ function _getHaptics() {
 export const vibrate = {
   level: startVibrateLevel,
   enabled: startVibrateLevel > 0,
+  _prevLevel: startVibrateLevel > 0 ? startVibrateLevel : 8,
 
   setLevel(level) {
-    this.level = Math.max(1, Math.min(8, level | 0));
-    this.enabled = true;
+    this.level = Math.max(0, Math.min(8, level | 0));
+    this.enabled = this.level > 0;
+    if (this.level > 0) this._prevLevel = this.level;
     localStorage.setItem('neon_vibrate_level', String(this.level));
-    localStorage.setItem('neon_vibration_enabled', 'true');
+    localStorage.setItem('neon_vibration_enabled', String(this.enabled));
     return this.level;
   },
 
   stepLevel(dir) {
     let next = this.level + dir;
-    if (next < 1) next = 8;
-    if (next > 8) next = 1;
+    if (next < 0) next = 8;
+    if (next > 8) next = 0;
     return this.setLevel(next);
   },
 
   toggle() {
-    this.stepLevel(-1);
-    return this.enabled;
+    if (this.level > 0) {
+      this._prevLevel = this.level;
+      return this.setLevel(0);
+    } else {
+      const restore = (this._prevLevel && this._prevLevel > 0) ? this._prevLevel : 8;
+      return this.setLevel(restore);
+    }
   },
 
   _ms(base) {
@@ -62,7 +72,7 @@ export const vibrate = {
 
   // Mermi düşman/meteor vuruş onayı (Çok hafif, tatmin edici ve boğmayan mikro titreşim)
   hit() {
-    if (!this.enabled || this.level <= 1) return;
+    if (!this.enabled || this.level <= 0) return;
     const now = Date.now();
     if (now - this._lastHitTime < 85) return;
     this._lastHitTime = now;
@@ -78,7 +88,7 @@ export const vibrate = {
 
   // Hafif dokunma / buton / arayüz titreşimi (Rafine, asla aşırı sarsmayan dokunuş)
   light() {
-    if (!this.enabled || this.level <= 1) return;
+    if (!this.enabled || this.level <= 0) return;
     const now = Date.now();
     if (now - this._lastLightTime < 70) return;
     this._lastLightTime = now;
@@ -94,7 +104,7 @@ export const vibrate = {
 
   // Düşman vurulma / orta patlama titreşimi
   medium() {
-    if (!this.enabled || this.level <= 1) return;
+    if (!this.enabled || this.level <= 0) return;
     const now = Date.now();
     if (now - this._lastMediumTime < 90) return;
     this._lastMediumTime = now;
@@ -110,7 +120,7 @@ export const vibrate = {
 
   // Ağır darbe / oyuncu hasarı / boss ölümü (Keskin tok haptik, kaba motor vızıltısı yok)
   heavy() {
-    if (!this.enabled || this.level <= 1) return;
+    if (!this.enabled || this.level <= 0) return;
     try {
       const h = _getHaptics();
       if (h && h.impact) {
@@ -125,6 +135,7 @@ export const vibrate = {
 
   // Seviye atlama kutlama titreşimi
   success() {
+    if (!this.enabled || this.level <= 0) return;
     try {
       const h = _getHaptics();
       if (h && h.notification) {
