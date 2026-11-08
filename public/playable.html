@@ -910,6 +910,55 @@
           osc.stop(now + 0.26);
         }
       }
+
+      playBeamCharge() {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(860, now + 1.1);
+        g.gain.setValueAtTime(0.01, now);
+        g.gain.linearRampToValueAtTime(0.12, now + 0.95);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 1.15);
+      }
+
+      playBeamFire() {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(110, now);
+        osc.frequency.linearRampToValueAtTime(55, now + 0.85);
+        g.gain.setValueAtTime(0.25, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.88);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.88);
+      }
+
+      playLightning() {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(1400, now);
+        osc.frequency.exponentialRampToValueAtTime(160, now + 0.16);
+        g.gain.setValueAtTime(0.16, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.16);
+      }
     }
 
     /* ============================================================================
@@ -1091,6 +1140,7 @@
         this.time = 0;
         this.shakeMag = 0;
         this.shakeTime = 0;
+        this.isBossTransition = false;
 
         this.player = {
           x: this.width * 0.5,
@@ -1115,14 +1165,20 @@
         this.particles = [];
         this.shockwaves = [];
         this.floatingTexts = [];
+        this.lightningArcs = [];
+        this.dominoQueue = [];
         this.sawAngle = 0;
 
-        // Initial wave
-        this.spawnEnemy('asteroid_l', this.width * 0.28, this.height * 0.16);
-        this.spawnEnemy('asteroid_gold', this.width * 0.72, this.height * 0.12);
-        this.spawnEnemy('scout', this.width * 0.45, this.height * 0.08);
+        // Initial wave — Mor Meteor (Kozmik Domino Bombası) sahnede tam merkezde!
+        this.spawnEnemy('asteroid_purple', this.width * 0.5, this.height * 0.16);
+        this.spawnEnemy('asteroid_l', this.width * 0.18, this.height * 0.20);
+        this.spawnEnemy('asteroid_gold', this.width * 0.82, this.height * 0.18);
+        this.spawnEnemy('scout', this.width * 0.32, this.height * 0.08);
+        this.spawnEnemy('cruiser', this.width * 0.68, this.height * 0.08);
 
         // UI Reset
+        const tutOverlay = document.getElementById('tutorial-overlay');
+        if (tutOverlay) tutOverlay.classList.remove('hidden');
         document.getElementById('level-modal').classList.add('hidden');
         document.getElementById('victory-modal').classList.add('hidden');
         document.getElementById('boss-bar-container').classList.add('hidden');
@@ -1132,7 +1188,8 @@
       bindEvents() {
         const onMove = (cx, cy) => {
           this.sound.init();
-          document.getElementById('tutorial-overlay').classList.add('hidden');
+          const tutOverlay = document.getElementById('tutorial-overlay');
+          if (tutOverlay) tutOverlay.classList.add('hidden');
           this.player.targetX = Math.max(28, Math.min(this.width - 28, cx));
           // Parmak görüşünü kapatmaması için parmağın hafif yukarısında konumlandır
           this.player.targetY = Math.max(80, Math.min(this.height - 35, cy - 35));
@@ -1165,7 +1222,8 @@
         const isAsteroid = type.startsWith('asteroid');
         let radius = 20, hp = 35, speed = 50, color = '#64748b';
 
-        if (type === 'asteroid_l') { radius = 28; hp = 45; speed = 40; color = '#94a3b8'; }
+        if (type === 'asteroid_purple') { radius = 26; hp = 75; speed = 36; color = '#bf5af2'; }
+        else if (type === 'asteroid_l') { radius = 28; hp = 45; speed = 40; color = '#94a3b8'; }
         else if (type === 'asteroid_gold') { radius = 24; hp = 38; speed = 48; color = '#ffbe0b'; }
         else if (type === 'scout') { radius = 18; hp = 30; speed = 75; color = '#00f0ff'; }
         else if (type === 'cruiser') { radius = 26; hp = 65; speed = 50; color = '#ff0055'; }
@@ -1175,7 +1233,7 @@
         const points = [];
         const craters = [];
         if (isAsteroid) {
-          const vCount = 8;
+          const vCount = type === 'asteroid_purple' ? 7 : 8;
           for (let i = 0; i < vCount; i++) {
             const ang = (i / vCount) * Math.PI * 2;
             const r = radius * (0.8 + ((i * 31) % 9) * 0.035);
@@ -1201,7 +1259,9 @@
           angle: Math.random() * Math.PI * 2,
           rotSpeed: (Math.random() - 0.5) * 1.5,
           hitFlash: 0,
-          shootTimer: 1.2 + Math.random() * 1.6
+          shootTimer: 1.2 + Math.random() * 1.6,
+          aliveTime: 0,
+          isPrimedForDomino: false
         });
       }
 
@@ -1209,26 +1269,115 @@
         if (this.boss) return;
         this.sound.bossMode = true;
         this.sound.playBossAlarm();
-        this.triggerShake(12, 0.5);
+        this.triggerShake(14, 0.6);
 
         this.boss = {
           x: this.width * 0.5,
           y: -70,
-          targetY: 125,
+          targetY: 120,
           vx: 75,
-          radius: 52,
-          hp: 1100,
-          maxHp: 1100,
+          radius: 54,
+          hp: 5200,
+          maxHp: 5200,
           hitFlash: 0,
           enraged: false,
           shootTimer: 0.9,
-          laserState: 'IDLE', // IDLE, TELEGRAPH, FIRING
-          laserTimer: 3.5,
-          laserAngle: Math.PI / 2
+          spiralAngle: 0,
+          burstCount: 0,
+          // Death Laser Yeteneği (Telegraphed Beam)
+          laserState: 'IDLE', // 'IDLE', 'TELEGRAPH', 'FIRING'
+          laserTimer: 1.1,
+          laserTargetX: this.width * 0.5,
+          laserLockX: this.width * 0.5,
+          laserLocked: false,
+          laserWidth: 50,
+          beamGrazed: false
         };
 
         document.getElementById('boss-bar-container').classList.remove('hidden');
-        this.addFloatingText(this.width * 0.5, this.height * 0.34, '⚠️ TEHLİKE: DEMİR TİTAN GELİYOR!', '#ff0055', 18);
+        this.addFloatingText(this.width * 0.5, this.height * 0.34, '⚠️ TEHLİKE: DEMİR TİTAN GELİYOR!', '#ff0055', 20);
+      }
+
+      addLightningArc(x1, y1, x2, y2, color = '#f0abfc') {
+        const points = [{ x: x1, y: y1 }];
+        const steps = 7;
+        const dx = (x2 - x1) / steps;
+        const dy = (y2 - y1) / steps;
+        const dist = Math.hypot(x2 - x1, y2 - y1);
+        const perpX = -(y2 - y1) / (dist || 1);
+        const perpY = (x2 - x1) / (dist || 1);
+
+        for (let s = 1; s < steps; s++) {
+          const jitter = (Math.random() - 0.5) * 32;
+          points.push({
+            x: x1 + dx * s + perpX * jitter,
+            y: y1 + dy * s + perpY * jitter
+          });
+        }
+        points.push({ x: x2, y: y2 });
+        this.lightningArcs.push({ points, color, alpha: 1.0, life: 0.25 });
+      }
+
+      triggerPurpleDominoCascade(sourceX, sourceY) {
+        this.sound.playLightning();
+        this.sound.playExplosion(true);
+        this.triggerShake(24, 0.9);
+
+        // Mor Kozmik Şok Dalgaları
+        this.addShockwave(sourceX, sourceY, '#bf5af2', 190);
+        this.addShockwave(sourceX, sourceY, '#f0abfc', 130);
+        this.addShockwave(sourceX, sourceY, '#00f0ff', 260);
+
+        this.addFloatingText(sourceX, sourceY - 20, '💥 KOZMİK MOR METEOR İNFİLAKI! 💥', '#f0abfc', 19);
+        this.addFloatingText(this.width * 0.5, this.height * 0.44, '⚡ CHAIN REACTION x5! ⚡', '#00f0ff', 16);
+
+        // Merkez infilak parçacık tufanı
+        for (let i = 0; i < 35; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 120 + Math.random() * 260;
+          this.particles.push({
+            x: sourceX, y: sourceY,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            color: ['#bf5af2', '#f0abfc', '#ffffff', '#00f0ff'][i % 4],
+            radius: 2.5 + Math.random() * 3,
+            alpha: 1,
+            decay: 1.0 + Math.random() * 1.0
+          });
+        }
+
+        // Ekrandaki diğer tüm düşmanları zincirleme infilak listesine al
+        const targets = this.enemies.filter(e => e.hp > 0 && e.type !== 'asteroid_purple');
+        targets.sort((a, b) => Math.hypot(a.x - sourceX, a.y - sourceY) - Math.hypot(b.x - sourceX, b.y - sourceY));
+
+        let prevX = sourceX;
+        let prevY = sourceY;
+
+        targets.forEach((tgt, idx) => {
+          tgt.isPrimedForDomino = true;
+          const delay = (idx + 1) * 0.08;
+          this.dominoQueue.push({
+            target: tgt,
+            fromX: prevX,
+            fromY: prevY,
+            delayTimer: delay,
+            x: tgt.x,
+            y: tgt.y
+          });
+          prevX = tgt.x;
+          prevY = tgt.y;
+        });
+
+        // Mor meteordan 4 adet zengin mor kristal fışkırsın
+        for (let g = 0; g < 4; g++) {
+          const gAng = (g / 4) * Math.PI * 2;
+          this.gems.push({
+            x: sourceX + Math.cos(gAng) * 22,
+            y: sourceY + Math.sin(gAng) * 22,
+            val: 35,
+            color: '#bf5af2'
+          });
+        }
       }
 
       triggerLevelUp() {
@@ -1291,6 +1440,7 @@
       selectEvolution(evoId, evoTitle) {
         document.getElementById('level-modal').classList.add('hidden');
         this.state = 'PLAYING';
+        this.isBossTransition = true;
         this.player.evoType = evoId;
         this.sound.playLaser(true);
         this.triggerShake(14, 0.45);
@@ -1301,7 +1451,10 @@
           this.addExplosion(e.x, e.y, e.color, 10);
         });
         this.enemies = [];
-        setTimeout(() => this.spawnBoss(), 700);
+        setTimeout(() => {
+          this.spawnBoss();
+          this.isBossTransition = false;
+        }, 700);
       }
 
       triggerShake(mag, dur) {
@@ -1405,7 +1558,7 @@
         p.fireTimer -= dt;
         if (p.fireTimer <= 0) {
           const isSuper = !!p.evoType;
-          p.fireTimer = isSuper ? 0.12 : 0.16;
+          p.fireTimer = isSuper ? 0.16 : 0.16;
           this.sound.playLaser(isSuper);
 
           if (!p.evoType) {
@@ -1413,19 +1566,19 @@
             this.bullets.push({ x: p.x - 12, y: p.y - 18, vx: 0, vy: -680, dmg: 22, color: '#00f0ff', kind: 'laser' });
             this.bullets.push({ x: p.x + 12, y: p.y - 18, vx: 0, vy: -680, dmg: 22, color: '#00f0ff', kind: 'laser' });
           } else if (p.evoType === 'supernova') {
-            // Süpernova dev nükleer plazma orbları
-            this.bullets.push({ x: p.x, y: p.y - 20, vx: 0, vy: -600, dmg: 75, color: '#ff5500', kind: 'supernova', r: 16 });
-            this.bullets.push({ x: p.x - 18, y: p.y - 10, vx: -140, vy: -550, dmg: 40, color: '#ffbe0b', kind: 'laser' });
-            this.bullets.push({ x: p.x + 18, y: p.y - 10, vx: 140, vy: -550, dmg: 40, color: '#ffbe0b', kind: 'laser' });
+            // Süpernova dev nükleer plazma orbu + füzeler (~500 DPS)
+            this.bullets.push({ x: p.x, y: p.y - 20, vx: 0, vy: -600, dmg: 40, color: '#ff5500', kind: 'supernova', r: 16 });
+            this.bullets.push({ x: p.x - 18, y: p.y - 10, vx: -140, vy: -550, dmg: 20, color: '#ffbe0b', kind: 'laser' });
+            this.bullets.push({ x: p.x + 18, y: p.y - 10, vx: 140, vy: -550, dmg: 20, color: '#ffbe0b', kind: 'laser' });
           } else if (p.evoType === 'vortex') {
-            // Karadelik yerçekimi küresi
-            this.bullets.push({ x: p.x, y: p.y - 20, vx: 0, vy: -580, dmg: 65, color: '#bf5af2', kind: 'vortex', r: 15 });
-            this.bullets.push({ x: p.x - 16, y: p.y - 12, vx: -90, vy: -620, dmg: 35, color: '#00f0ff', kind: 'laser' });
-            this.bullets.push({ x: p.x + 16, y: p.y - 12, vx: 90, vy: -620, dmg: 35, color: '#00f0ff', kind: 'laser' });
+            // Karadelik yerçekimi küresi (~470 DPS)
+            this.bullets.push({ x: p.x, y: p.y - 20, vx: 0, vy: -580, dmg: 35, color: '#bf5af2', kind: 'vortex', r: 15 });
+            this.bullets.push({ x: p.x - 16, y: p.y - 12, vx: -90, vy: -620, dmg: 20, color: '#00f0ff', kind: 'laser' });
+            this.bullets.push({ x: p.x + 16, y: p.y - 12, vx: 90, vy: -620, dmg: 20, color: '#00f0ff', kind: 'laser' });
           } else if (p.evoType === 'hyper_plasma') {
-            // 5 kollu plazma sağanağı
+            // 5 kollu zümrüt plazma sağanağı (~500 DPS)
             for (let a = -2; a <= 2; a++) {
-              this.bullets.push({ x: p.x + a * 6, y: p.y - 18, vx: a * 85, vy: -680, dmg: 32, color: '#05ffa1', kind: 'laser' });
+              this.bullets.push({ x: p.x + a * 6, y: p.y - 18, vx: a * 85, vy: -680, dmg: 16, color: '#05ffa1', kind: 'laser' });
             }
           }
         }
@@ -1440,9 +1593,45 @@
           }
         }
 
-        // Spawn periodic regular enemies if no boss
-        if (!this.boss && this.enemies.length < 5) {
-          const pool = ['scout', 'asteroid_l', 'cruiser', 'asteroid_gold', 'elite_scout'];
+        // Domino zincirleme infilak sırası
+        for (let i = this.dominoQueue.length - 1; i >= 0; i--) {
+          const item = this.dominoQueue[i];
+          item.delayTimer -= dt;
+          if (item.delayTimer <= 0) {
+            this.dominoQueue.splice(i, 1);
+            const tgt = item.target;
+            const tx = (tgt && this.enemies.includes(tgt)) ? tgt.x : item.x;
+            const ty = (tgt && this.enemies.includes(tgt)) ? tgt.y : item.y;
+
+            // Önceki merkezden hedefe mor plazma yıldırımı
+            this.addLightningArc(item.fromX, item.fromY, tx, ty, '#f0abfc');
+            this.sound.playLightning();
+            this.triggerShake(7, 0.22);
+
+            // Hedefte mor şok dalgası ve patlama
+            this.addShockwave(tx, ty, '#bf5af2', 95);
+            this.addExplosion(tx, ty, '#f0abfc', 15);
+            this.addFloatingText(tx, ty - 12, 'DOMİNO! +250', '#ffbe0b', 13);
+
+            this.score += 250;
+            this.combo++;
+            this.comboTimer = 2.4;
+
+            // XP Kristali düşür
+            this.gems.push({ x: tx, y: ty, val: 35, color: '#ffbe0b' });
+
+            if (tgt && this.enemies.includes(tgt)) {
+              const eIdx = this.enemies.indexOf(tgt);
+              if (eIdx !== -1) {
+                this.enemies.splice(eIdx, 1);
+              }
+            }
+          }
+        }
+
+        // Spawn periodic regular enemies only before boss & after domino cascade
+        if (!this.boss && !this.isBossTransition && this.dominoQueue.length === 0 && !this.player.evoType && this.enemies.length < 5) {
+          const pool = ['scout', 'asteroid_purple', 'asteroid_l', 'cruiser', 'asteroid_gold', 'elite_scout'];
           this.spawnEnemy(pool[Math.floor(Math.random() * pool.length)]);
         }
 
@@ -1452,6 +1641,7 @@
           e.x += e.vx * dt;
           e.y += e.vy * dt;
           e.angle += e.rotSpeed * dt;
+          e.aliveTime = (e.aliveTime || 0) + dt;
           if (e.hitFlash > 0) e.hitFlash -= dt * 6;
 
           // Ekran kenarından sekme
@@ -1487,14 +1677,31 @@
               this.addFloatingText(e.x, e.y - 10, `${b.dmg}`, '#ffbe0b', 13);
               this.bullets.splice(bi, 1);
 
-              if (e.hp <= 0) {
-                this.addExplosion(e.x, e.y, e.color, e.isAsteroid ? 10 : 12);
-                this.score += e.isAsteroid ? 100 : 250;
-                this.combo++;
-                this.comboTimer = 2.4;
+              if (e.type === 'asteroid_purple') {
+                for (let k = 0; k < 3; k++) {
+                  this.particles.push({
+                    x: b.x,
+                    y: b.y,
+                    vx: (Math.random() - 0.5) * 120,
+                    vy: (Math.random() - 0.5) * 120,
+                    color: '#f0abfc',
+                    radius: 2.2,
+                    alpha: 1,
+                    decay: 2.2
+                  });
+                }
+              }
 
-                // XP Kristali düşür
-                this.gems.push({ x: e.x, y: e.y, val: 35, color: '#ffbe0b' });
+              if (e.hp <= 0) {
+                if (e.type === 'asteroid_purple') {
+                  this.triggerPurpleDominoCascade(e.x, e.y);
+                } else {
+                  this.addExplosion(e.x, e.y, e.color, e.isAsteroid ? 10 : 12);
+                  this.score += e.isAsteroid ? 100 : 250;
+                  this.combo++;
+                  this.comboTimer = 2.4;
+                  this.gems.push({ x: e.x, y: e.y, val: 35, color: '#ffbe0b' });
+                }
 
                 this.enemies.splice(i, 1);
                 break;
@@ -1535,6 +1742,8 @@
         // Boss Update
         if (this.boss) {
           const b = this.boss;
+          const cannonY = b.y + b.radius * 0.6;
+
           if (b.y < b.targetY) b.y += 85 * dt;
 
           b.x += b.vx * dt;
@@ -1544,24 +1753,166 @@
           // %50 Can Altında ÖFKE MODU (ENRAGED)
           if (b.hp <= b.maxHp * 0.5 && !b.enraged) {
             b.enraged = true;
-            this.triggerShake(16, 0.6);
-            this.addFloatingText(b.x, b.y, '🔥 ÖFKE MODU (ENRAGED)!', '#ff0055', 18);
-            this.addShockwave(b.x, b.y, '#ff0055', 140);
-          }
-
-          // Boss ateşleme mantığı
-          b.shootTimer -= dt;
-          if (b.shootTimer <= 0) {
-            b.shootTimer = b.enraged ? 0.55 : 0.85;
-            const count = b.enraged ? 5 : 3;
-            for (let s = 0; s < count; s++) {
-              const spread = (s - (count - 1) / 2) * 0.22;
-              const ang = Math.PI / 2 + spread;
-              this.bossBullets.push({ x: b.x, y: b.y + b.radius * 0.6, vx: Math.cos(ang) * 220, vy: Math.sin(ang) * 220, angle: ang });
+            b.vx = (b.vx > 0 ? 1 : -1) * 110;
+            this.triggerShake(20, 0.8);
+            this.sound.playExplosion(true);
+            this.addFloatingText(b.x, b.y - 15, '🔥 DEMİR TİTAN: ÖFKE MODU!', '#ff0055', 20);
+            this.addShockwave(b.x, b.y, '#ff0055', 180);
+            this.addShockwave(b.x, b.y, '#ffbe0b', 120);
+            for (let k = 0; k < 20; k++) {
+              const ang = Math.random() * Math.PI * 2;
+              const spd = 100 + Math.random() * 200;
+              this.particles.push({
+                x: b.x, y: b.y,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd,
+                color: k % 2 === 0 ? '#ff0055' : '#ffbe0b',
+                radius: 3,
+                alpha: 1,
+                decay: 1.8
+              });
             }
           }
 
-          // Boss Mermi Çarpışmaları
+          // --- 1. TEHLİKELİ ÖLÜMCÜL IŞIN (DEATH LASER) MEKANİĞİ ---
+          b.laserTimer -= dt;
+          if (b.laserState === 'IDLE') {
+            if (b.laserTimer <= 0) {
+              b.laserState = 'TELEGRAPH';
+              b.laserTimer = b.enraged ? 0.9 : 1.2;
+              b.laserTargetX = p.x;
+              b.laserLockX = p.x;
+              b.laserLocked = false;
+              b.beamGrazed = false;
+              this.sound.playBeamCharge();
+              this.addFloatingText(b.x, b.y + 40, '⚠️ [DİKKAT] ÖLÜMCÜL IŞIN!', '#ff0055', 15);
+            }
+          } else if (b.laserState === 'TELEGRAPH') {
+            if (b.laserTimer > 0.35) {
+              // İlk aşamada nişan hattı oyuncuyu yumuşakça takip eder
+              b.laserTargetX += (p.x - b.laserTargetX) * (b.enraged ? 5.5 : 3.8) * dt;
+              b.laserLockX = b.laserTargetX;
+              b.laserLocked = false;
+            } else {
+              // Son 0.35 saniye KİLİTLENİR! Oyuncu kaçış fırsatı yakalar
+              if (!b.laserLocked) {
+                b.laserLocked = true;
+                this.triggerShake(5, 0.2);
+              }
+            }
+
+            // Namlu ucunda şarj kıvılcımları
+            if (Math.random() < 0.5) {
+              this.particles.push({
+                x: b.x + (Math.random() - 0.5) * 16,
+                y: cannonY,
+                vx: (Math.random() - 0.5) * 70,
+                vy: (Math.random() - 0.5) * 70,
+                color: b.laserLocked ? '#ffbe0b' : '#ff0055',
+                radius: 2,
+                alpha: 1,
+                decay: 2.4
+              });
+            }
+
+            if (b.laserTimer <= 0) {
+              b.laserState = 'FIRING';
+              b.laserTimer = 0.85;
+              b.savedVx = b.vx;
+              b.vx = 0; // Lazer patlaması esnasında Demir Titan sabitlenir
+              this.sound.playBeamFire();
+              this.triggerShake(16, 0.8);
+              this.addShockwave(b.laserLockX, cannonY, '#ff0055', 85);
+            }
+          } else if (b.laserState === 'FIRING') {
+            this.triggerShake(6, 0.1);
+
+            // Oyuncu Işın Çarpışma & Graze Kontrolü (sadece namlunun aşağısında)
+            if (p.y >= cannonY) {
+              const beamDist = Math.abs(p.x - b.laserLockX);
+              const beamHalf = b.laserWidth * 0.5;
+
+              // Hasar Kontrolü
+              if (beamDist < beamHalf + 10 && p.invulnerableTimer <= 0) {
+                p.invulnerableTimer = 0.35;
+                this.triggerShake(14, 0.3);
+                if (p.shield > 0) {
+                  p.shield = Math.max(0, p.shield - 35);
+                } else {
+                  p.hp = Math.max(15, p.hp - 25);
+                }
+                this.addShockwave(p.x, p.y, '#ff0055', 45);
+                this.addFloatingText(p.x, p.y - 25, 'LAZER HASARI!', '#ff0055', 14);
+              }
+
+              // Graze Kontrolü (Işının hemen sınırında kıl payı sıyırma)
+              if (beamDist >= beamHalf + 10 && beamDist < beamHalf + 35 && !b.beamGrazed) {
+                b.beamGrazed = true;
+                this.score += 250;
+                this.sound.playGraze();
+                this.addFloatingText(p.x, p.y - 25, '⚡ BEAM GRAZE! +250', '#00f0ff', 13);
+                this.addShockwave(p.x, p.y, '#00f0ff', 50);
+              }
+            }
+
+            // Işın boyu akkor plazma parçacıkları
+            if (Math.random() < 0.6) {
+              this.particles.push({
+                x: b.laserLockX + (Math.random() - 0.5) * b.laserWidth,
+                y: cannonY + Math.random() * (this.height - cannonY),
+                vx: (Math.random() - 0.5) * 80,
+                vy: (Math.random() - 0.5) * 80,
+                color: Math.random() < 0.5 ? '#ffffff' : '#ff0055',
+                radius: 2.2,
+                alpha: 1,
+                decay: 2.0
+              });
+            }
+
+            if (b.laserTimer <= 0) {
+              b.laserState = 'IDLE';
+              b.laserTimer = b.enraged ? 1.5 : 2.8;
+              b.vx = b.savedVx || (b.enraged ? 110 : 75);
+            }
+          }
+
+          // --- 2. MERMİ BURST & SPİRAL DALGA MEKANİĞİ ---
+          b.shootTimer -= dt;
+          if (b.shootTimer <= 0 && b.laserState !== 'FIRING') {
+            if (b.enraged) {
+              b.shootTimer = 0.44;
+              // Öfkeli modda 8 kollu dönen spiral dalga
+              b.spiralAngle += 0.42;
+              for (let s = 0; s < 8; s++) {
+                const ang = b.spiralAngle + (s * Math.PI / 4);
+                this.bossBullets.push({
+                  x: b.x,
+                  y: cannonY,
+                  vx: Math.cos(ang) * 230,
+                  vy: Math.sin(ang) * 230,
+                  angle: ang
+                });
+              }
+            } else {
+              b.shootTimer = 0.82;
+              // Normal modda 4 kollu hedefli yayılım
+              const count = 4;
+              const baseAngle = Math.atan2(p.y - cannonY, p.x - b.x);
+              for (let s = 0; s < count; s++) {
+                const spread = (s - (count - 1) / 2) * 0.24;
+                const ang = baseAngle + spread;
+                this.bossBullets.push({
+                  x: b.x,
+                  y: cannonY,
+                  vx: Math.cos(ang) * 210,
+                  vy: Math.sin(ang) * 210,
+                  angle: ang
+                });
+              }
+            }
+          }
+
+          // Boss Mermi Çarpışmaları (oyuncu mermileri -> boss)
           for (let bi = this.bullets.length - 1; bi >= 0; bi--) {
             const bProj = this.bullets[bi];
             if (Math.hypot(bProj.x - b.x, bProj.y - b.y) < b.radius + 12) {
@@ -1640,11 +1991,28 @@
 
       bossDefeated() {
         const b = this.boss;
-        this.addExplosion(b.x, b.y, '#ff0055', 28);
-        this.addShockwave(b.x, b.y, '#ffd700', 220);
-        this.triggerShake(22, 1.2);
+        this.sound.playExplosion(true);
+        this.sound.playLevelUp();
+        this.triggerShake(24, 1.4);
+
+        // Kademeli çoklu patlamalar
+        for (let s = 0; s < 5; s++) {
+          setTimeout(() => {
+            if (b) {
+              const offX = (Math.random() - 0.5) * b.radius * 1.4;
+              const offY = (Math.random() - 0.5) * b.radius * 1.4;
+              this.addExplosion(b.x + offX, b.y + offY, s % 2 === 0 ? '#ff0055' : '#ffd700', 16);
+              this.addShockwave(b.x + offX, b.y + offY, '#ffd700', 140);
+              this.sound.playExplosion(true);
+            }
+          }, s * 120);
+        }
+
+        this.addShockwave(b.x, b.y, '#ffd700', 260);
+        this.addFloatingText(b.x, b.y - 20, '🏆 DEMİR TİTAN YOK EDİLDİ!', '#ffd700', 22);
         this.score += 5000;
         this.boss = null;
+        this.bossBullets = [];
         document.getElementById('boss-bar-container').classList.add('hidden');
 
         // Victory End Card Trigger
@@ -1653,7 +2021,7 @@
           document.getElementById('final-score').textContent = this.score.toLocaleString();
           document.getElementById('final-evo').textContent = (this.player.evoType || 'SÜPERNOVA').toUpperCase();
           document.getElementById('victory-modal').classList.remove('hidden');
-        }, 800);
+        }, 1000);
       }
 
       /* ==========================================================================
@@ -1735,8 +2103,107 @@
           }
         }
 
-        // 4. Boss (Demir Titan)
+        // 4. Boss (Demir Titan) & Telegraphed Death Laser Beam
         if (this.boss) {
+          const b = this.boss;
+          const cannonX = b.x;
+          const cannonY = b.y + b.radius * 0.6;
+
+          if (b.laserState === 'TELEGRAPH') {
+            ctx.save();
+            const totalTelegraph = b.enraged ? 0.9 : 1.2;
+            const progress = 1 - (b.laserTimer / totalTelegraph);
+            const alpha = Math.min(1, progress * 0.75 + 0.25);
+            const w = b.laserWidth;
+            const isLocked = b.laserLocked;
+            const targetX = b.laserLockX;
+
+            // 1. Zemin tehlike koridoru (namludan hedefe açılan koni)
+            const corridorColor = isLocked ? `rgba(255, 190, 11, ${alpha * 0.28})` : `rgba(255, 0, 85, ${alpha * 0.16})`;
+            ctx.fillStyle = corridorColor;
+            ctx.beginPath();
+            ctx.moveTo(cannonX, cannonY);
+            ctx.lineTo(targetX - w / 2, this.height);
+            ctx.lineTo(targetX + w / 2, this.height);
+            ctx.closePath();
+            ctx.fill();
+
+            // 2. Çift kesikli neon uyarı sınırları
+            ctx.strokeStyle = isLocked ? `rgba(255, 190, 11, ${alpha * 0.95})` : `rgba(255, 0, 85, ${alpha * 0.95})`;
+            ctx.lineWidth = isLocked ? 2.5 : 2.0;
+            ctx.setLineDash([8, 6]);
+            ctx.beginPath();
+            ctx.moveTo(cannonX - 8, cannonY);
+            ctx.lineTo(targetX - w / 2, this.height);
+            ctx.moveTo(cannonX + 8, cannonY);
+            ctx.lineTo(targetX + w / 2, this.height);
+            ctx.stroke();
+
+            // 3. Merkez nişan ışını
+            ctx.strokeStyle = isLocked ? '#ffd700' : `rgba(255, 255, 255, ${alpha})`;
+            ctx.lineWidth = isLocked ? 2.4 : 1.6;
+            ctx.setLineDash(isLocked ? [4, 4] : []);
+            ctx.beginPath();
+            ctx.moveTo(cannonX, cannonY);
+            ctx.lineTo(targetX, this.height);
+            ctx.stroke();
+
+            // 4. Namlu ağzı şarj orbu
+            const chargeR = 7 + progress * 9;
+            ctx.fillStyle = isLocked ? '#ffbe0b' : '#ff0055';
+            ctx.beginPath();
+            ctx.arc(cannonX, cannonY, chargeR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(cannonX, cannonY, chargeR * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 5. İkaz yazısı
+            ctx.font = '900 12px "Rajdhani", sans-serif';
+            ctx.textAlign = 'center';
+            if (isLocked) {
+              ctx.fillStyle = '#ffbe0b';
+              ctx.fillText('⚠️ KİLİTLENDİ! KAÇ!', targetX, this.height * 0.54);
+            } else {
+              ctx.fillStyle = `rgba(255, 0, 85, ${alpha})`;
+              ctx.fillText('⚠️ ÖLÜMCÜL IŞIN HATTI!', targetX, this.height * 0.54);
+            }
+
+            ctx.restore();
+          } else if (b.laserState === 'FIRING') {
+            ctx.save();
+            const w = b.laserWidth;
+            const pulse = 0.85 + Math.sin(this.time * 40) * 0.15;
+            const targetX = b.laserLockX;
+
+            // 1. Dış ölümcül lazer enerjisi gradyanı (namludan aşağıya)
+            const grad = ctx.createLinearGradient(targetX - w, 0, targetX + w, 0);
+            grad.addColorStop(0, 'rgba(255, 0, 85, 0)');
+            grad.addColorStop(0.2, `rgba(255, 0, 85, ${0.75 * pulse})`);
+            grad.addColorStop(0.5, `rgba(255, 255, 255, ${0.98 * pulse})`);
+            grad.addColorStop(0.8, `rgba(255, 0, 85, ${0.75 * pulse})`);
+            grad.addColorStop(1, 'rgba(255, 0, 85, 0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(targetX - w, cannonY, w * 2, this.height - cannonY);
+
+            // 2. İç akkor beyaz plazma çekirdeği
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(targetX - 6, cannonY, 12, this.height - cannonY);
+
+            // 3. Muzzle patlama orbu
+            ctx.fillStyle = '#ff0055';
+            ctx.beginPath();
+            ctx.arc(cannonX, cannonY, 24, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(cannonX, cannonY, 13, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+          }
+
           this.drawPixelBoss(ctx, this.boss);
         }
 
@@ -1818,6 +2285,11 @@
           grad.addColorStop(0, '#fef08a');
           grad.addColorStop(0.5, '#ca8a04');
           grad.addColorStop(1, '#422006');
+        } else if (e.type === 'asteroid_purple') {
+          grad.addColorStop(0, '#f0abfc');
+          grad.addColorStop(0.35, '#c084fc');
+          grad.addColorStop(0.7, '#240830');
+          grad.addColorStop(1, '#070b19');
         } else {
           grad.addColorStop(0, '#cbd5e1');
           grad.addColorStop(0.5, '#475569');
@@ -1832,8 +2304,8 @@
         ctx.closePath();
         ctx.fillStyle = e.hitFlash > 0 ? '#ffffff' : grad;
         ctx.fill();
-        ctx.lineWidth = 1.8;
-        ctx.strokeStyle = e.color;
+        ctx.lineWidth = e.type === 'asteroid_purple' ? 2.4 : 1.8;
+        ctx.strokeStyle = e.hitFlash > 0 ? '#ffffff' : (e.type === 'asteroid_purple' ? '#c084fc' : e.color);
         ctx.stroke();
 
         // Kraterler
@@ -1843,7 +2315,67 @@
           ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
           ctx.fill();
         }
+
+        // Mor Asteroid Özel Kristal Çatlakları & Kozmik TNT Çekirdeği
+        if (e.type === 'asteroid_purple') {
+          // Nefes alan kristal çatlakları
+          const veinPulse = 0.5 + Math.sin(this.time * 6 + e.x) * 0.5;
+          ctx.strokeStyle = '#f0abfc';
+          ctx.lineWidth = 1.6 + veinPulse * 1.4;
+          ctx.beginPath();
+          if (e.points.length >= 6) {
+            ctx.moveTo(e.points[0].x * 0.4, e.points[0].y * 0.4);
+            ctx.lineTo(e.points[2].x * 0.3, e.points[2].y * 0.3);
+            ctx.lineTo(e.points[4].x * 0.5, e.points[4].y * 0.5);
+          }
+          ctx.stroke();
+
+          // Kozmik TNT Mor Plazma Hale Çekirdeği
+          const corePulse = 0.5 + Math.sin(this.time * 8) * 0.5;
+          ctx.fillStyle = `rgba(192, 132, 252, ${0.5 + corePulse * 0.45})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, 9 + corePulse * 3.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#f0abfc';
+          ctx.beginPath();
+          ctx.arc(0, 0, 5 + corePulse * 1.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // 8-bit Retro Piksel Çekirdek Yıldızı
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-2, -4, 4, 2);
+          ctx.fillRect(-4, -1, 8, 2);
+          ctx.fillRect(-2, 2, 4, 2);
+        }
+
+        // Yörüngede Dönen Mikro Kristaller (Orbiting Debris)
+        if (e.type === 'asteroid_purple' || e.type === 'asteroid_gold') {
+          const orbitAngle = (e.aliveTime || 0) * 3.2;
+          const orbR = e.radius * 1.35;
+          const sat1X = Math.cos(orbitAngle) * orbR;
+          const sat1Y = Math.sin(orbitAngle) * (orbR * 0.6);
+          ctx.fillStyle = e.type === 'asteroid_purple' ? '#f0abfc' : '#ffbe0b';
+          ctx.fillRect(sat1X - 2, sat1Y - 2, 4, 4);
+
+          const sat2X = Math.cos(orbitAngle + Math.PI) * (orbR * 1.2);
+          const sat2Y = Math.sin(orbitAngle + Math.PI) * (orbR * 0.65);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(sat2X - 1.5, sat2Y - 1.5, 3, 3);
+        }
+
         ctx.restore();
+
+        // Mor Meteor için oyuncuyu çekici yönlendirme etiketi
+        if (e.type === 'asteroid_purple') {
+          ctx.save();
+          const tagAlpha = 0.75 + Math.sin(this.time * 7) * 0.25;
+          ctx.font = '900 11px "Rajdhani", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = `rgba(240, 171, 252, ${tagAlpha})`;
+          ctx.fillText('⚡ MOR METEOR (VUR!)', e.x, e.y - e.radius - 8);
+          ctx.restore();
+        }
       }
 
       drawPixelEnemyShip(ctx, e) {
@@ -1916,6 +2448,7 @@
             let col = sprite.palette[val];
             if (b.hitFlash > 0) col = '#ffffff';
             else if (b.enraged && val === 2) col = '#ff0055';
+            else if (b.enraged && val === 5) col = '#ff5500';
 
             ctx.fillStyle = col;
             ctx.fillRect(x * p, py, p, p);
@@ -1924,6 +2457,27 @@
             }
           }
         }
+
+        // Demir Titan: Göz yuvalarında parlayan scanline (Öfkeliyken kırmızı)
+        const eyePulse = Math.sin(this.time * 12) * 2;
+        ctx.fillStyle = b.enraged ? '#ff1744' : '#05ffa1';
+        ctx.fillRect(-14, -6 + eyePulse, 6, 2.5);
+        ctx.fillRect(8, -6 + eyePulse, 6, 2.5);
+
+        // Öfke modunda zırh yüzeyinde elektrik arkları
+        if (b.enraged) {
+          ctx.strokeStyle = '#ff1744';
+          ctx.lineWidth = 1.6;
+          for (let k = 0; k < 3; k++) {
+            const rAng = (this.time * 6 + k * 2.1) % (Math.PI * 2);
+            const rDist = b.radius * (0.6 + Math.sin(this.time * 15 + k) * 0.35);
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(Math.cos(rAng) * rDist, Math.sin(rAng) * rDist);
+            ctx.stroke();
+          }
+        }
+
         ctx.restore();
       }
 
@@ -2036,6 +2590,31 @@
       }
 
       drawVFX(ctx) {
+        // Mor Kozmik Domino Yıldırım Arkları
+        for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+          const arc = this.lightningArcs[i];
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, arc.alpha);
+          ctx.strokeStyle = arc.color;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          arc.points.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          ctx.stroke();
+
+          // İç beyaz akkor çekirdek
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.restore();
+
+          arc.life -= 0.016;
+          arc.alpha = arc.life / 0.25;
+          if (arc.life <= 0) this.lightningArcs.splice(i, 1);
+        }
+
         for (const pt of this.particles) {
           ctx.save();
           ctx.globalAlpha = Math.max(0, pt.alpha);
