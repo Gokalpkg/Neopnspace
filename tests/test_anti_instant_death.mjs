@@ -77,7 +77,7 @@ test('1.2: Overlapping enemy projectile burst in updateEnemies only hits player 
 
   game.updateEnemies(1.0);
 
-  assert.ok(game.player.hp >= 85, `Player HP must only take a single bullet hit (~10 dmg), got ${game.player.hp}`);
+  assert.ok(game.player.hp >= 80, `Player HP must only take a single bullet hit (~18 dmg), got ${game.player.hp}`);
   assert.equal(game.player.invulnerableTimer, 28, 'Player must have 28 I-frames active after bullet burst');
 });
 
@@ -108,7 +108,7 @@ test('1.3: Overlapping enemy cluster in updateEnemies only damages player once',
 // ------------------------------------------------------------------------------
 // 2. SHIELD-GATING (KALKAN KIRILMA KORUMASI)
 // ------------------------------------------------------------------------------
-test('2.1: Shield-Gate absorbs excess overflow damage, grants 42 I-frames, clears 120px bullets, and spawns [KALKAN KIRILDI!]', () => {
+test('2.1: Hardened Shield Break penetrates excess damage to HP, grants 18 I-frames, clears 55px bullets, and spawns [KALKAN KIRILDI!]', () => {
   game.startNewGame();
   game.currentSkinId = 'cyberpunk';
   game.player.x = 180;
@@ -120,20 +120,19 @@ test('2.1: Shield-Gate absorbs excess overflow damage, grants 42 I-frames, clear
   game.player.invulnerableTimer = 0;
   game.particles.floatingTexts = [];
 
-  // Place 2 enemy projectiles within 120px and 1 outside 120px (at 200px distance)
-  const nearBullet1 = new EnemyProjectile(180, 500, 0, 2); // 50px away
-  const nearBullet2 = new EnemyProjectile(180, 440, 0, 2); // 110px away
-  const farBullet = new EnemyProjectile(180, 300, 0, 2);   // 250px away
-  game.enemyProjectiles = [nearBullet1, nearBullet2, farBullet];
+  // Place 1 enemy projectile within 55px (40px away) and 1 outside 55px (110px away)
+  const nearBullet = new EnemyProjectile(180, 510, 0, 2); // 40px away (<= 55px)
+  const farBullet = new EnemyProjectile(180, 440, 0, 2);  // 110px away (> 55px)
+  game.enemyProjectiles = [nearBullet, farBullet];
 
-  // Inflict 45 damage against 10 shield (35 overflow damage must be absorbed by Shield-Gate!)
+  // Inflict 45 damage against 10 shield (35 excess damage penetrates directly to HP)
   game.takeDamage(45, 180, 520, 'sniper');
 
   assert.equal(game.player.shield, 0, 'Shield must be depleted to 0');
-  assert.equal(game.player.hp, 100, 'Shield-Gate must absorb 100% of overflow damage (HP stays 100)');
-  assert.equal(game.player.invulnerableTimer, 42, 'Shield break must grant 42 frames of invulnerability');
-  assert.equal(game.enemyProjectiles.length, 1, 'Bullets within 120px must be cleared, leaving only the far bullet');
-  assert.equal(game.enemyProjectiles[0], farBullet, 'Remaining bullet must be the one outside 120px');
+  assert.equal(game.player.hp, 65, 'Excess damage must penetrate to HP (100 - 35 = 65)');
+  assert.equal(game.player.invulnerableTimer, 18, 'Shield break must grant 18 frames of invulnerability');
+  assert.equal(game.enemyProjectiles.length, 1, 'Bullets within 55px must be cleared, leaving bullets outside 55px');
+  assert.equal(game.enemyProjectiles[0], farBullet, 'Remaining bullet must be the one outside 55px');
 
   const hasShieldBreakText = game.particles.floatingTexts.some(ft => ft.text && ft.text.includes('[KALKAN KIRILDI!]'));
   assert.ok(hasShieldBreakText, 'Must spawn [KALKAN KIRILDI!] floating text on shield break');
@@ -145,6 +144,7 @@ test('2.1: Shield-Gate absorbs excess overflow damage, grants 42 I-frames, clear
 test('3.1: Lethal damage triggers Last-Stand (Son Nefes) clamping HP to 1, granting 60 I-frames, temporalSlowTimer=28, and clearing 165px bullets', () => {
   game.startNewGame();
   game.currentSkinId = 'cyberpunk';
+  game.player.hasLastStandUnlocked = true;
   game.player.x = 180;
   game.player.y = 550;
   game.player.hp = 35;
@@ -175,9 +175,10 @@ test('3.1: Lethal damage triggers Last-Stand (Son Nefes) clamping HP to 1, grant
   assert.ok(hasLastStandText, 'Must spawn [SON NEFES! KRİTİK HASAR] floating warning');
 });
 
-test('3.2: Last-Stand resets when HP recovers above 50% and can save the player again', () => {
+test('3.2: Last-Stand does NOT reset when HP recovers above 50% (strictly once per run)', () => {
   game.startNewGame();
   game.currentSkinId = 'cyberpunk';
+  game.player.hasLastStandUnlocked = true;
   game.player.hp = 30;
   game.player.maxHp = 100;
   game.player.shield = 0;
@@ -188,21 +189,15 @@ test('3.2: Last-Stand resets when HP recovers above 50% and can save the player 
   assert.equal(game.player.hp, 1);
   assert.equal(game.player.lastStandUsed, true);
 
-  // Recover HP to 40% (not > 50% yet)
-  game.player.hp = 40;
-  game.update(1.0);
-  assert.equal(game.player.lastStandUsed, true, 'Recovering to 40% (<= 50%) must NOT reset lastStandUsed');
-
   // Recover HP to 60% (> 50%)
   game.player.hp = 60;
   game.update(1.0);
-  assert.equal(game.player.lastStandUsed, false, 'Recovering above 50% HP must reset lastStandUsed to false');
+  assert.equal(game.player.lastStandUsed, true, 'Recovering above 50% HP must NOT reset lastStandUsed (strictly once per run)');
 
   // Expire I-frames and take lethal damage again
   game.player.invulnerableTimer = 0;
   game.takeDamage(90, 180, 500, 'kamikaze');
-  assert.equal(game.player.hp, 1, 'Reset Last-Stand must save the player a second time at 1 HP');
-  assert.equal(game.player.lastStandUsed, true);
+  assert.equal(game.player.hp, 0, 'Last-Stand cannot save the player a second time (hp drops to 0)');
 });
 
 // ------------------------------------------------------------------------------
@@ -211,6 +206,7 @@ test('3.2: Last-Stand resets when HP recovers above 50% and can save the player 
 test('4.1: Damage source telemetry records source, X, Y and lethal hit after Last-Stand initiates 36-frame deathPop & Game Over killer badge', () => {
   game.startNewGame();
   game.currentSkinId = 'cyberpunk';
+  game.player.hasLastStandUnlocked = true;
   game.player.x = 180;
   game.player.y = 550;
   game.player.hp = 25;
@@ -350,9 +346,10 @@ test('4.3: Modal transitions (pauseGame, openMerchant, triggerLevelUp, triggerLu
   assert.equal(game.modalTransition, null, 'triggerLuckyChest must not start modalTransition during deathPop');
 });
 
-test('5.1: Multi-layer survivability chain: Phantom Phase -> Shield-Gate -> Last-Stand -> Phoenix (Lv2) -> Last-Stand -> Death', () => {
+test('5.1: Multi-layer survivability chain: Phantom Phase -> Penetrating Shield Break -> Last-Stand -> Phoenix (Lv2) -> Single Revive Limit', () => {
   game.startNewGame();
   game.currentSkinId = 'phantom';
+  game.player.hasLastStandUnlocked = true;
   game.player.phaseCooldown = 0;
   game.player.phaseTimer = 0;
   game.player.invulnerableTimer = 0;
@@ -363,7 +360,8 @@ test('5.1: Multi-layer survivability chain: Phantom Phase -> Shield-Gate -> Last
   game.player.lastStandUsed = false;
   game.player.hasPhoenix = true;
   game.player.phoenixUsed = false;
-  game.techUpgrades = { ...game.techUpgrades, phoenix: 2 }; // Lv2 revives at 60% HP (> 50%)
+  game.revivesUsed = 0;
+  game.techUpgrades = { ...game.techUpgrades, phoenix: 2 }; // Lv2 revives at 60% HP
 
   // Layer 1: Phantom Phase Shield absorbs Hit 1 completely
   game.takeDamage(100, 180, 500, 'sniper');
@@ -371,47 +369,40 @@ test('5.1: Multi-layer survivability chain: Phantom Phase -> Shield-Gate -> Last
   assert.equal(game.player.shield, 20, 'Shield must remain 20 after Phase Shield deflect');
   assert.equal(game.player.hp, 50, 'HP must remain 50 after Phase Shield deflect');
 
-  // Expire Phase Shield (while keeping phaseCooldown > 0)
+  // Expire Phase Shield and I-frames (while keeping phaseCooldown > 0)
   game.player.phaseTimer = 0;
-
-  // Layer 2: Shield-Gate absorbs 100 damage against 20 shield with 0 hull spillover
-  game.takeDamage(100, 180, 500, 'sniper');
-  assert.equal(game.player.shield, 0, 'Shield must break to 0');
-  assert.equal(game.player.hp, 50, 'Shield-Gate must prevent hull damage');
-  assert.equal(game.player.invulnerableTimer, 42, 'Shield-Gate must grant 42 I-frames');
-
-  // Expire Shield-Gate I-frames
   game.player.invulnerableTimer = 0;
 
-  // Layer 3: Last-Stand clamps lethal 100 damage to 1 HP
-  game.takeDamage(100, 180, 500, 'boss_laser');
-  assert.equal(game.player.hp, 1, 'Last-Stand must clamp HP to 1');
+  // Layer 2: Penetrating hit breaks shield (20 absorbed) and 80 excess damage is lethal against 50 HP -> triggers Last-Stand
+  game.takeDamage(100, 180, 500, 'sniper');
+  assert.equal(game.player.shield, 0, 'Shield must break to 0');
+  assert.equal(game.player.hp, 1, 'Lethal penetrating damage must trigger Last-Stand to 1 HP');
   assert.equal(game.player.lastStandUsed, true, 'lastStandUsed must be true');
-  assert.equal(game.player.phoenixUsed, false, 'Phoenix must NOT be consumed when Last-Stand saves player');
   assert.equal(game.player.invulnerableTimer, 60, 'Last-Stand must grant 60 I-frames');
 
   // Expire Last-Stand I-frames
   game.player.invulnerableTimer = 0;
 
-  // Layer 4: Phoenix Shield (Lv2 = 60% HP) triggers on next lethal hit and resets Last-Stand (> 50% HP)
+  // Layer 3: Phoenix Shield triggers on next lethal hit
   game.takeDamage(100, 180, 500, 'boss_laser');
   assert.equal(game.player.phoenixUsed, true, 'Phoenix must trigger when Last-Stand is already used');
   assert.equal(game.player.hp, 60, 'Phoenix Lv2 must revive player to 60 HP (60%)');
   assert.equal(game.player.shield, 50, 'Phoenix must restore full shield');
-  assert.equal(game.player.lastStandUsed, false, 'Phoenix reviving above 50% HP must reset lastStandUsed to false');
+  assert.equal(game.revivesUsed, 1, 'Revives used must be incremented to 1');
+  assert.equal(game.player.lastStandUsed, true, 'Last-Stand must NOT reset after Phoenix (strictly once per run)');
 
-  // Deplete shield & I-frames, then verify Last-Stand saves player a 2nd time
-  game.player.shield = 0;
-  game.player.invulnerableTimer = 0;
-  game.takeDamage(100, 180, 500, 'kamikaze');
-  assert.equal(game.player.hp, 1, 'Reset Last-Stand after Phoenix Lv2 must save player a 2nd time');
-  assert.equal(game.player.lastStandUsed, true);
-
-  // Verify suspend/resume preserves lastStandUsed and phoenixUsed
+  // Verify suspend/resume preserves lastStandUsed and phoenixUsed while alive
   game.writeSuspendSnapshot();
   const snap = JSON.parse(localStorage.getItem('neon_suspended_run'));
   assert.equal(snap.lastStandUsed, true, 'Suspended run snapshot must persist lastStandUsed');
   assert.equal(snap.phoenixUsed, true, 'Suspended run snapshot must persist phoenixUsed');
+
+  // Layer 4: Deplete shield and take lethal hit again - single revive limit prevents further revives
+  game.player.shield = 0;
+  game.player.invulnerableTimer = 0;
+  game.takeDamage(100, 180, 500, 'kamikaze');
+  assert.equal(game.player.hp, 0, 'No more revives or last-stand: lethal hit must drop HP to 0');
+  assert.equal(game.deathPop, 36, 'Death sequence initiated');
 });
 
 console.log('='.repeat(78));

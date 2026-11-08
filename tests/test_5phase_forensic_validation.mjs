@@ -35,7 +35,7 @@ const game = getGame();
 // ==============================================================================
 // FAZ 1: Combat Feel & Fair Mechanics
 // ==============================================================================
-test('P1.1: Escaped enemies despawn cleanly with NO damage, NO shake, NO combo reset', () => {
+test('P1.1: Escaped enemies despawn and inflict barrier leak damage & halve combo multiplier', () => {
   resetLocalStorage();
   game.startNewGame();
   game.player.hp = 100;
@@ -53,10 +53,9 @@ test('P1.1: Escaped enemies despawn cleanly with NO damage, NO shake, NO combo r
   game.handleEnemyEscaped(enemy);
 
   assert.equal(enemy.toRemove, true, 'Escaped enemy must be flagged for removal');
-  assert.equal(game.player.hp, 100, 'Player HP must NOT decrease');
-  assert.equal(game.player.shield, 50, 'Player Shield must NOT decrease');
-  assert.equal(game.comboCount, 15, 'Combo count must NOT reset');
-  assert.equal(game.screenShake, 0, 'Screen shake must NOT trigger');
+  assert.equal(game.player.hp, 100, 'Player HP must NOT decrease when shield absorbs leak');
+  assert.equal(game.player.shield, 44, 'Player Shield must decrease by 6 leak damage');
+  assert.equal(game.comboCount, 7, 'Combo count must be halved on escape');
 });
 
 test('P1.2: Escaped enemies despawn even when player is invulnerable or in phase', () => {
@@ -71,10 +70,10 @@ test('P1.2: Escaped enemies despawn even when player is invulnerable or in phase
   assert.equal(enemy.toRemove, true, 'Enemy must still despawn when player is invulnerable');
 });
 
-test('P1.3: Base magnet range is 150px and floor magnetic recovery pulls gems upward', () => {
+test('P1.3: Base magnet range is 130px from PLAYER_BASE_CONFIG and floor magnetic recovery pulls gems upward', () => {
   resetLocalStorage();
   game.startNewGame();
-  assert.equal(game.player.magnetRange, 150, 'Base magnet range must be 150px');
+  assert.equal(game.player.magnetRange, 130, 'Base magnet range must match PLAYER_BASE_CONFIG (130px)');
 
   // Gem near floor (y > screenHeight - 120), far from player
   const screenH = 800;

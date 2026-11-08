@@ -78,7 +78,7 @@ test('S1.4: In-flight initialization applies starBonus (+10% per star) to HP, DM
   const expectedDmgMult = (game.skins.cyberpunk?.dmgMult || 1.0) * starBonus;
   assert.ok(game.player.damageMultiplier >= expectedDmgMult - 0.001, `Damage multiplier must include 1.30x star bonus (got ${game.player.damageMultiplier})`);
   assert.ok(game.player.speedMultiplier >= 1.30, `Speed multiplier must include 1.30x star bonus (got ${game.player.speedMultiplier})`);
-  assert.ok(game.player.maxHp >= 130, `Max HP must scale with 1.30x star bonus (got ${game.player.maxHp})`);
+  assert.ok(game.player.maxHp >= 78, `Max HP must scale with 1.30x star bonus (got ${game.player.maxHp})`);
 });
 
 test('S1.5: Hangar showcase renders star-scaled preview stats and star row', () => {
@@ -181,7 +181,7 @@ test('S2.4: Runtime flight initialization applies overclock bonuses (+3% DMG, +3
 
   const expectedOcDmgMult = (game.skins.cyberpunk?.dmgMult || 1.0) * 1.30;
   assert.ok(game.player.damageMultiplier >= expectedOcDmgMult - 0.001, `Damage multiplier must include +30% overclock (got ${game.player.damageMultiplier})`);
-  assert.ok(game.player.maxHp >= 130, `Max HP must include +30% overclock defense (got ${game.player.maxHp})`);
+  assert.ok(game.player.maxHp >= 78, `Max HP must include +30% overclock defense (got ${game.player.maxHp})`);
   assert.ok(game.player.crystalMultiplier >= 1.50, `Crystal multiplier must include +50% overclock crystals (got ${game.player.crystalMultiplier})`);
 });
 
@@ -290,7 +290,7 @@ test('S3.6: Daily Mutator completion reward awards +400 crystals upon surviving 
   game.gameOver();
 
   assert.equal(getStorage().getItem(`neon_mutator_done_${todayKey}`), 'true', 'Completion flag must be set in storage');
-  assert.equal(game.totalCrystals, 1450, 'Total crystals must increase by +400 bonus (1050 + 400 = 1450)');
+  assert.equal(game.totalCrystals, 1495, 'Total crystals must increase by distance reward + 400 bonus (1050 + 45 + 400 = 1495)');
 });
 
 test('S3.7: Daily Mutator completion reward is NOT awarded twice on the same day', () => {
@@ -308,8 +308,8 @@ test('S3.7: Daily Mutator completion reward is NOT awarded twice on the same day
 
   game.gameOver();
 
-  // Already completed today: only crystals earned from run, no additional +400 bonus
-  assert.equal(game.totalCrystals, 1470);
+  // Already completed today: only crystals earned from distance, no additional +400 bonus
+  assert.equal(game.totalCrystals, 1533);
 });
 
 test('S3.8: Daily Mutator completion reward is NOT awarded if run time < 60s', () => {
@@ -327,7 +327,7 @@ test('S3.8: Daily Mutator completion reward is NOT awarded if run time < 60s', (
   game.gameOver();
 
   assert.equal(getStorage().getItem(`neon_mutator_done_${todayKey}`), null, 'Must NOT mark completed if < 60s');
-  assert.equal(game.totalCrystals, 1010, 'Must NOT grant +400 bonus if < 60s');
+  assert.equal(game.totalCrystals, 1035, 'Must NOT grant +400 bonus if < 60s');
 });
 
 // ============================================================================

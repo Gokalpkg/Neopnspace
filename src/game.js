@@ -7,7 +7,7 @@ import { Enemy, EnemyProjectile, Gem, PowerUp, LuckyChest } from './enemies.js';
 import { gemPool, swarmerPool, PoolManager } from './pool-manager.js';
 import { t, getCurrentLanguage, setLanguage, SUPPORTED_LANGUAGES, applyTranslationsToDOM } from './i18n.js';
 import { analytics } from './analytics.js';
-import { THEME_PALETTE, SHIP_BALANCE, TECH_WORKSHOP_CONFIG, SPAWN_PACING, ECONOMY_FORMULAS, ART_BIBLE_PROMPT_TEMPLATE, PLAYER_BASE_CONFIG, DROP_RATES, HYPER_MODE_CONFIG, XP_CURVE, DIFFICULTY_CURVE, CARD_RARITY, ENEMY_BASE_HP, BOSS_ROSTER_HP } from './balance.js';
+import { THEME_PALETTE, SHIP_BALANCE, TECH_WORKSHOP_CONFIG, SPAWN_PACING, ECONOMY_FORMULAS, ART_BIBLE_PROMPT_TEMPLATE, PLAYER_BASE_CONFIG, DROP_RATES, HYPER_MODE_CONFIG, XP_CURVE, DIFFICULTY_CURVE, CARD_RARITY, ENEMY_BASE_HP, BOSS_ROSTER_HP, SHIP_AUGMENTS } from './balance.js';
 import { EventBus } from './events.js';
 import { ChestVfxController, LegendaryChestOverlay, CHEST_TIERS } from './chest-vfx-controller.js';
 import { notifications } from './notifications.js';
@@ -85,10 +85,12 @@ const tabBtnTrails = document.getElementById('tab-btn-trails');
 const tabBtnDrones = document.getElementById('tab-btn-drones');
 const tabBtnBoosters = document.getElementById('tab-btn-boosters');
 const tabBtnTech = document.getElementById('tab-btn-tech');
+const tabBtnAugments = document.getElementById('tab-btn-augments');
 const tabBtnTrophies = document.getElementById('tab-btn-trophies');
 const tabBtnCodex = document.getElementById('tab-btn-codex');
 const codexTabView = document.getElementById('codex-tab-view');
 const boostersContainer = document.getElementById('boosters-container');
+const augmentsContainer = document.getElementById('augments-container');
 const techContainer = document.getElementById('tech-container');
 const techTabView = document.getElementById('tech-tab-view');
 const btnResetTech = document.getElementById('btn-reset-tech');
@@ -2321,6 +2323,7 @@ class Game {
     bindHangarTabBtn(tabBtnDrones, 'drones');
     bindHangarTabBtn(tabBtnBoosters, 'boosters');
     bindHangarTabBtn(tabBtnTech, 'tech');
+    bindHangarTabBtn(tabBtnAugments, 'augments');
     bindHangarTabBtn(tabBtnTrophies, 'trophies');
     bindHangarTabBtn(tabBtnCodex, 'codex');
 
@@ -2913,6 +2916,9 @@ class Game {
       feverCharge: this.player.feverCharge || 0,
       lastStandUsed: Boolean(this.player.lastStandUsed),
       phoenixUsed: Boolean(this.player.phoenixUsed),
+      revivesUsed: this.revivesUsed || 0,
+      bossesDefeated: this.bossesDefeated || 0,
+      elitesKilled: this.elitesKilled || 0,
       upgrades: this.player.upgrades,
       evolutions: this.player.evolutions,
       crystalsEarned: this.crystalsEarnedThisRun || 0
@@ -3855,6 +3861,7 @@ class Game {
         this.renderTechUpgrades();
         this.renderMasteryTree();
       }},
+      { id: 'augments', btn: tabBtnAugments, view: augmentsContainer, render: () => this.renderHangarAugments() },
       { id: 'trophies', btn: tabBtnTrophies, view: trophiesTabView, render: () => this.renderTrophies() },
       { id: 'codex', btn: tabBtnCodex, view: codexTabView, render: () => this.renderCodex() }
     ];
@@ -4131,6 +4138,7 @@ class Game {
     }
     if (hangarCrystalsVal) hangarCrystalsVal.textContent = displayText;
     this.updateTechBadge();
+    this.updateAugmentsBadge();
   }
 
   updateTechBadge() {
@@ -4156,6 +4164,29 @@ class Game {
 
       const crystalPill = document.getElementById('btn-menu-crystals');
       if (crystalPill) crystalPill.classList.toggle('glow-ready', canUpgrade);
+    } catch (_) {}
+  }
+
+  updateAugmentsBadge() {
+    try {
+      const dot = document.getElementById('augments-badge-dot');
+      if (!dot) return;
+      const unlocked = this.getUnlockedAugments ? this.getUnlockedAugments() : [];
+      const equipped = this.getEquippedAugments ? this.getEquippedAugments() : {};
+      let hasAlert = false;
+      if (Array.isArray(SHIP_AUGMENTS)) {
+        for (const aug of SHIP_AUGMENTS) {
+          if (!unlocked.includes(aug.id) && (this.totalCrystals || 0) >= aug.cost) {
+            hasAlert = true;
+            break;
+          }
+          if (unlocked.includes(aug.id) && !equipped[aug.slot]) {
+            hasAlert = true;
+            break;
+          }
+        }
+      }
+      dot.classList.toggle('hidden', !hasAlert);
     } catch (_) {}
   }
 
@@ -5386,6 +5417,233 @@ class Game {
     });
   }
 
+  getEquippedAugments() {
+    let eq = null;
+    try {
+      eq = JSON.parse(localStorage.getItem('neon_equipped_augments') || 'null');
+    } catch(e) {}
+    if (!eq || typeof eq !== 'object') {
+      eq = { offensive: null, core: null, thruster: null };
+    }
+    return eq;
+  }
+
+  getUnlockedAugments() {
+    let un = null;
+    try {
+      un = JSON.parse(localStorage.getItem('neon_unlocked_augments') || 'null');
+    } catch(e) {}
+    if (!Array.isArray(un)) {
+      un = ['warp_thruster'];
+      try { localStorage.setItem('neon_unlocked_augments', JSON.stringify(un)); } catch(e) {}
+    }
+    return un;
+  }
+
+  hasEquippedAugment(id) {
+    if (!this.player || !this.player.equippedAugments) {
+      const eq = this.getEquippedAugments();
+      return Object.values(eq).includes(id);
+    }
+    return Object.values(this.player.equippedAugments).includes(id);
+  }
+
+  equipAugment(slot, id) {
+    const eq = this.getEquippedAugments();
+    if (slot && ['offensive', 'core', 'thruster'].includes(slot)) {
+      eq[slot] = id;
+      try { localStorage.setItem('neon_equipped_augments', JSON.stringify(eq)); } catch(e) {}
+      if (this.player) {
+        this.player.equippedAugments = eq;
+      }
+      sounds.playEquip();
+      vibrate.light();
+      this.updateAugmentsBadge();
+      this.renderHangarAugments();
+      this.showToast(t('toast_augment_equipped'), '#00f0ff');
+    }
+  }
+
+  unequipAugment(slot) {
+    const eq = this.getEquippedAugments();
+    if (slot && eq[slot]) {
+      eq[slot] = null;
+      try { localStorage.setItem('neon_equipped_augments', JSON.stringify(eq)); } catch(e) {}
+      if (this.player) {
+        this.player.equippedAugments = eq;
+      }
+      sounds.playClick();
+      this.updateAugmentsBadge();
+      this.renderHangarAugments();
+    }
+  }
+
+  unlockAugment(id, free = false) {
+    const aug = SHIP_AUGMENTS.find(a => a.id === id);
+    if (!aug) return false;
+    const unlocked = this.getUnlockedAugments();
+    if (unlocked.includes(id)) return false;
+    if (!free) {
+      if ((this.totalCrystals || 0) < aug.cost) {
+        sounds.playDenied();
+        this.showToast(t('toast_not_enough_crystals') || 'Yetersiz Kristal!', '#ff0055');
+        return false;
+      }
+      this.totalCrystals -= aug.cost;
+      localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+      this.updateCrystalsDisplay();
+    }
+    unlocked.push(id);
+    try { localStorage.setItem('neon_unlocked_augments', JSON.stringify(unlocked)); } catch(e) {}
+    sounds.playLevelUp();
+    vibrate.success();
+    this.updateAugmentsBadge();
+    const eq = this.getEquippedAugments();
+    if (!eq[aug.slot]) {
+      this.equipAugment(aug.slot, id);
+    } else {
+      this.renderHangarAugments();
+    }
+    const augName = t('aug_' + aug.id + '_name') || aug.name;
+    this.showToast(t('toast_augment_unlocked', { name: augName }), '#05ffa1');
+    return true;
+  }
+
+  checkAugmentBlueprintDrop(source = 'elite') {
+    const unlocked = this.getUnlockedAugments();
+    const locked = SHIP_AUGMENTS.filter(a => !unlocked.includes(a.id));
+    if (locked.length === 0) return null;
+    const dropChance = source === 'boss' ? 0.75 : (source === 'gameover' ? 0.40 : 0.25);
+    if (Math.random() <= dropChance) {
+      const chosen = locked[Math.floor(Math.random() * locked.length)];
+      unlocked.push(chosen.id);
+      try { localStorage.setItem('neon_unlocked_augments', JSON.stringify(unlocked)); } catch (_) {}
+      this.updateAugmentsBadge();
+      const augName = t('aug_' + chosen.id + '_name') || chosen.name;
+      if (typeof this.showToast === 'function') {
+        this.showToast(`[ŞEMA KEŞFEDİLDİ: ${augName}]`, '#00f0ff');
+      }
+      return chosen.id;
+    }
+    return null;
+  }
+
+  renderHangarAugments() {
+    if (!augmentsContainer) return;
+    augmentsContainer.innerHTML = '';
+
+    const banner = document.createElement('div');
+    banner.className = 'hangar-section-banner';
+    banner.innerHTML = `
+      <div class="banner-badge">${t('augment_banner_badge')}</div>
+      <div class="banner-hint">${t('augment_banner_hint')}</div>
+    `;
+    augmentsContainer.appendChild(banner);
+
+    const equipped = this.getEquippedAugments();
+    const unlocked = this.getUnlockedAugments();
+
+    const slotsGrid = document.createElement('div');
+    slotsGrid.className = 'augment-slots-grid';
+
+    const slotDefs = [
+      { key: 'offensive', label: t('augment_slot_offensive'), color: '#ff0055' },
+      { key: 'core', label: t('augment_slot_core'), color: '#00f0ff' },
+      { key: 'thruster', label: t('augment_slot_thruster'), color: '#ffd700' }
+    ];
+
+    slotDefs.forEach(slot => {
+      const augId = equipped[slot.key];
+      const aug = augId ? SHIP_AUGMENTS.find(a => a.id === augId) : null;
+      const card = document.createElement('div');
+      card.className = `augment-slot-card ${aug ? 'has-augment' : ''}`;
+      if (aug) {
+        card.style.borderColor = aug.color;
+      }
+
+      const header = document.createElement('div');
+      header.className = 'augment-slot-header';
+      header.style.color = slot.color;
+      header.textContent = slot.label;
+      card.appendChild(header);
+
+      const body = document.createElement('div');
+      body.className = 'augment-slot-body';
+      if (aug) {
+        const augName = t('aug_' + aug.id + '_name') || aug.name;
+        const augTag = t('aug_' + aug.id + '_tag') || aug.statTag;
+        body.innerHTML = `
+          <div class="augment-slot-name">${augName}</div>
+          <div class="augment-slot-tag" style="background:${aug.color}22; color:${aug.color}; border:1px solid ${aug.color}55;">${augTag}</div>
+        `;
+        const unequipBtn = document.createElement('button');
+        unequipBtn.className = 'btn-aug-action unequip';
+        unequipBtn.textContent = t('btn_unequip');
+        unequipBtn.onclick = () => this.unequipAugment(slot.key);
+        card.appendChild(body);
+        card.appendChild(unequipBtn);
+      } else {
+        body.innerHTML = `
+          <div class="augment-slot-empty">${t('augment_slot_empty')}</div>
+          <div class="augment-slot-empty-sub">${t('augment_slot_empty_hint')}</div>
+        `;
+        card.appendChild(body);
+      }
+
+      slotsGrid.appendChild(card);
+    });
+
+    augmentsContainer.appendChild(slotsGrid);
+
+    const catalogTitle = document.createElement('div');
+    catalogTitle.className = 'augment-catalog-title';
+    catalogTitle.innerHTML = `<svg class="tab-icon" width="12" height="12" viewBox="0 0 16 16"><path d="M3 2h10v12H3z" fill="none" stroke="#00f0ff" stroke-width="1.8"/><path d="M6 5h4M6 8h4" stroke="#00f0ff" stroke-width="1.5"/></svg> ${t('augment_catalog_title')}`;
+    augmentsContainer.appendChild(catalogTitle);
+
+    const catalogGrid = document.createElement('div');
+    catalogGrid.className = 'augment-catalog-grid';
+
+    SHIP_AUGMENTS.forEach(aug => {
+      const isUnlocked = unlocked.includes(aug.id);
+      const isEquipped = Object.values(equipped).includes(aug.id);
+
+      const chip = document.createElement('div');
+      chip.className = `augment-chip-card ${isEquipped ? 'equipped' : isUnlocked ? 'unlocked' : 'locked'}`;
+
+      const augName = t('aug_' + aug.id + '_name') || aug.name;
+      const augTag = t('aug_' + aug.id + '_tag') || aug.statTag;
+      const augDesc = t('aug_' + aug.id + '_desc') || aug.desc;
+
+      chip.innerHTML = `
+        <div class="augment-chip-title-row">
+          <span class="augment-chip-name" style="color:${aug.color}">${augName}</span>
+          <span class="augment-chip-tag" style="background:${aug.color}22; color:${aug.color}; border:1px solid ${aug.color}44;">${augTag}</span>
+        </div>
+        <div class="augment-chip-desc">${augDesc}</div>
+      `;
+
+      const actionBtn = document.createElement('button');
+      if (isEquipped) {
+        actionBtn.className = 'btn-aug-action unequip';
+        actionBtn.textContent = t('btn_unequip');
+        actionBtn.onclick = () => this.unequipAugment(aug.slot);
+      } else if (isUnlocked) {
+        actionBtn.className = 'btn-aug-action equip';
+        actionBtn.textContent = t('btn_equip');
+        actionBtn.onclick = () => this.equipAugment(aug.slot, aug.id);
+      } else {
+        actionBtn.className = 'btn-aug-action unlock';
+        actionBtn.textContent = t('btn_unlock', { c: aug.cost });
+        actionBtn.onclick = () => this.unlockAugment(aug.id);
+      }
+
+      chip.appendChild(actionBtn);
+      catalogGrid.appendChild(chip);
+    });
+
+    augmentsContainer.appendChild(catalogGrid);
+  }
+
   loadTechUpgrades() {
     try {
       const saved = localStorage.getItem('neon_tech_upgrades');
@@ -5857,6 +6115,8 @@ class Game {
           if (this.renderTrophies) this.renderTrophies();
           if (this.updatePauseQuestDisplay) this.updatePauseQuestDisplay();
           if (this.applyMenuProgression) this.applyMenuProgression();
+          if (this.renderHangarAugments) this.renderHangarAugments();
+          if (this.updateAugmentsBadge) this.updateAugmentsBadge();
           this.showToast(t('toast_copied'), '#00f0ff');
         });
         languageGrid.appendChild(btn);
@@ -10656,6 +10916,9 @@ class Game {
     this.comboTimer = 0;
     this.barrierFlash = 0;
     this.crystalsEarnedThisRun = 0;
+    this.bossesDefeated = 0;
+    this.elitesKilled = 0;
+    this.grazeDoubleDamageTimer = 0;
     this.damageBreakdown = { laser: 0, missiles: 0, tesla: 0, drones: 0, special: 0 };
     this.merchantAdUsed = false;
     this.gameOverAdUsed = false;
@@ -10695,17 +10958,17 @@ class Game {
 
     // Başlangıç Statları (Hissedilir doğrusal atölye güç artışları: TECH_WORKSHOP_CONFIG)
     this.bossEntryDimTimer = 0;
-    this.player.maxHp = Math.round(100 + (tech.hullMax || 0) * TECH_WORKSHOP_CONFIG.hullMax.perLevelFlat);
+    this.player.maxHp = Math.round((PLAYER_BASE_CONFIG.baseHp || 60) + (tech.hullMax || 0) * TECH_WORKSHOP_CONFIG.hullMax.perLevelFlat);
     this.player.hp = this.player.maxHp;
     this.player.critChance = 0.05 + (tech.critChance || 0) * TECH_WORKSHOP_CONFIG.critChance.perLevelAdd;
-    this.player.maxShield = Math.round((20 + (tech.shieldMax || 0) * TECH_WORKSHOP_CONFIG.shieldMax.perLevelFlat) * (skinCfg.shieldMult || 1.0));
+    this.player.maxShield = Math.round(((PLAYER_BASE_CONFIG.baseShield || 40) + (tech.shieldMax || 0) * TECH_WORKSHOP_CONFIG.shieldMax.perLevelFlat) * (skinCfg.shieldMult || 1.0));
     this.player.shield = (this.currentSkinId === 'phantom') ? (this.player.maxShield || 20) : 0;
     this.player.level = 1;
     this.player.xp = 0;
     this.player.nextXp = this.getNextLevelXp(1); // 14 XP (XP_CURVE ile ilk 30-40 saniyede akıcı muharebe)
     this.levelUpGraceTimer = 0;
     this.player.score = 0;
-    this.player.magnetRange = Math.round((150 + (tech.magnet || 0) * TECH_WORKSHOP_CONFIG.magnet.perLevelFlat) * (skinCfg.magnetMult || 1.0));
+    this.player.magnetRange = Math.round(((PLAYER_BASE_CONFIG.baseMagnet || 130) + (tech.magnet || 0) * TECH_WORKSHOP_CONFIG.magnet.perLevelFlat) * (skinCfg.magnetMult || 1.0));
     const masteryCrystalBonus = (this.masteryTree && this.masteryTree.crystalBonus) ? this.masteryTree.crystalBonus * 0.10 : 0;
     this.player.crystalMultiplier = (1 + (tech.crystalBoost || 0) * TECH_WORKSHOP_CONFIG.crystalBoost.perLevelMult) * (1 + masteryCrystalBonus);
     this.player.hasPhoenix = (tech.phoenix || 0) >= 1;
@@ -10846,6 +11109,31 @@ class Game {
       this.player.hp = this.player.maxHp;
     }
     if (ocCry > 0) this.player.crystalMultiplier = (this.player.crystalMultiplier || 1.0) * (1 + ocCry);
+
+    // Eklenti Yuvaları (Ship Augments)
+    const eqAugments = this.getEquippedAugments();
+    const augList = Object.values(eqAugments).filter(Boolean);
+    this.player.equippedAugments = eqAugments;
+    this.player.hasLastStandUnlocked = Boolean(
+      augList.includes('reactive_last_stand') ||
+      (this.masteryTree && (this.masteryTree.defense_barrier || 0) > 0)
+    );
+
+    if (augList.includes('overcharge_barrel')) {
+      this.player.fireRateBonus = (this.player.fireRateBonus || 1.0) * 1.35;
+    }
+    if (augList.includes('blood_harvester')) {
+      this.player.maxShield = Math.max(0, Math.round(this.player.maxShield * 0.5));
+      this.player.shield = Math.min(this.player.shield, this.player.maxShield);
+      this.player.killHarvestCounter = 0;
+    }
+    if (augList.includes('warp_thruster')) {
+      this.player.speedMultiplier = (this.player.speedMultiplier || 1.0) * 1.20;
+    }
+    if (augList.includes('hyper_magnet_core')) {
+      this.player.magnetRange += 35;
+    }
+    this.player.grazePhaseCounter = 0;
 
     // İlk Kez Oynayan Yeni Pilotlar için 12 Saniyelik Hyper-Start Overdrive
     const flightCount = (this.pilotStats && this.pilotStats.totalFlights) || parseInt(localStorage.getItem('neon_games_played') || '0', 10);
@@ -10992,6 +11280,9 @@ class Game {
       this.player.feverCharge = resume.feverCharge || 0;
       if (typeof resume.lastStandUsed === 'boolean') this.player.lastStandUsed = resume.lastStandUsed;
       if (typeof resume.phoenixUsed === 'boolean') this.player.phoenixUsed = resume.phoenixUsed;
+      this.revivesUsed = resume.revivesUsed || 0;
+      this.bossesDefeated = resume.bossesDefeated || 0;
+      this.elitesKilled = resume.elitesKilled || 0;
       if (resume.upgrades) this.player.upgrades = { ...this.player.upgrades, ...resume.upgrades };
       if (resume.evolutions) this.player.evolutions = { ...this.player.evolutions, ...resume.evolutions };
       this.crystalsEarnedThisRun = resume.crystalsEarned || 0;
@@ -11109,10 +11400,6 @@ class Game {
   }
 
   updateStatusBarsOnly() {
-    if (this.player && this.player.lastStandUsed && this.player.maxHp > 0 && this.player.hp > 1 && (this.player.hp / this.player.maxHp) > 0.5) {
-      this.player.lastStandUsed = false;
-      this.player._lastStandClamped = false;
-    }
     const hpPercent = Math.max(0, (this.player.hp / this.player.maxHp) * 100);
     if (Math.abs((this._hudHpPct || 0) - hpPercent) > 0.4) {
       this._hudHpPct = hpPercent;
@@ -12044,7 +12331,10 @@ class Game {
     const rawGain = gem.value >= 15 ? 5 : (gem.value >= 8 ? 3 : (gem.value >= 3 ? 2 : 1));
     const crystalGain = Math.max(1, Math.round(rawGain * (this.player.crystalMultiplier || 1)));
     const baseTreeXp = 1 + ((this.masteryTree && this.masteryTree.xpBonus) ? this.masteryTree.xpBonus * 0.08 : 0);
-    const xpMult = baseTreeXp * ((this.activeMutator && this.activeMutator.xpMult) ? this.activeMutator.xpMult : 1.0);
+    let xpMult = baseTreeXp * ((this.activeMutator && this.activeMutator.xpMult) ? this.activeMutator.xpMult : 1.0);
+    if (this.hasEquippedAugment('hyper_magnet_core')) {
+      xpMult *= 1.40;
+    }
 
     this.player.xp += gem.value * xpMult;
     this.player.score += gem.value * 10;
@@ -14229,7 +14519,8 @@ class Game {
     const killerInfoEl = document.getElementById('go-killer-info');
     if (killerInfoEl) {
       const killerLabel = typeof this.getDamageSourceLabel === 'function' ? this.getDamageSourceLabel(killerSource) : String(killerSource).toUpperCase();
-      killerInfoEl.textContent = `SON DARBE: ${killerLabel}`;
+      const dmgSuffix = this.lastDamageAmount ? ` (HASAR: ${this.lastDamageAmount})` : '';
+      killerInfoEl.textContent = `SON DARBE: ${killerLabel}${dmgSuffix}`;
       if (killerInfoEl.dataset) killerInfoEl.dataset.source = killerSource;
       if (killerInfoEl.style) killerInfoEl.style.display = 'block';
     }
@@ -14268,14 +14559,21 @@ class Game {
     finalTime.textContent = `${mins}:${secs}`;
     finalLevel.textContent = this.player.level.toString();
     const earned = this.crystalsEarnedThisRun || 0;
-    // Roguelite Yenil & Yükselt Döngüsü: Oyuncu öldüğünde asla eli boş dönmez!
-    // Minimum 30 kristal + süre ve seviye bonusu garanti edilir.
-    const consolationBonus = Math.max(30, Math.round(this.gameTime * 0.65) + (this.player.level * 5));
+    // Roguelite Mesafe Çapalı Katlanan Kristal Ekonomisi:
+    const time = this.gameTime || 0;
+    const mTime = time / 60;
+    const bosses = this.bossesDefeated || 0;
+    const elites = this.elitesKilled || 0;
+    const distanceReward = Math.round(15 + time * 0.5 + Math.pow(mTime, 2) * 35 + (this.player.level || 1) * 4 + bosses * 120 + elites * 25);
+    const consolationBonus = distanceReward;
     const extraReward = Math.max(0, consolationBonus - earned);
     if (extraReward > 0) {
       this.totalCrystals += extraReward;
       this.crystalsEarnedThisRun = (this.crystalsEarnedThisRun || 0) + extraReward;
       localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+    }
+    if ((this.bossesDefeated || 0) > 0 || (this.gameTime || 0) >= 90) {
+      this.checkAugmentBlueprintDrop('gameover');
     }
 
     const totalRunGain = this.crystalsEarnedThisRun || 0;
@@ -14692,6 +14990,8 @@ class Game {
     const moveDist = Math.hypot(dx, dy);
     const speedMult = (this.player.speedMultiplier || 1) * ((this.currentSkinId === 'cyberpunk' && this.player.adrenalineTimer > 0) ? 1.25 : 1);
     const follow = Math.min(1, Math.max(0.70 * dt, 1 - Math.exp(-28 * (dt / 60) * 2.65)) * speedMult);
+    this.player.vx = dx * follow;
+    this.player.vy = dy * follow;
     this.player.x += dx * follow;
     this.player.y += dy * follow;
     if (this.player.knockX || this.player.knockY) {
@@ -14705,10 +15005,30 @@ class Game {
     this.player.x = Math.max(16, Math.min(this.width - 16, this.player.x));
     const minY = Math.max(36, this.height * 0.38);
     this.player.y = Math.max(minY, Math.min(this.height - 36, this.player.y));
+
+    // Eklenti: Art Yakıcı Plazması (Afterburner Blast)
+    if (this.hasEquippedAugment('afterburner_blast') && Math.hypot(this.player.vx || 0, this.player.vy || 0) > 0.5) {
+      const flameX = this.player.x;
+      const flameY = this.player.y + 20;
+      if (Math.random() < 0.35 && this.particles) {
+        this.particles.spawnExplosion(flameX + (Math.random() * 10 - 5), flameY + Math.random() * 10, '#ff5500', 2, 1.2);
+      }
+      if (this.enemyProjectiles && this.enemyProjectiles.length > 0) {
+        for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+          const ep = this.enemyProjectiles[i];
+          if (ep && Math.hypot(ep.x - flameX, ep.y - flameY) < 28) {
+            ep.toRemove = true;
+            this.enemyProjectiles.splice(i, 1);
+            if (this.particles) this.particles.spawnExplosion(ep.x, ep.y, '#ff5500', 4, 1.5);
+          }
+        }
+      }
+    }
     // Kuantum Faz Sayacı (Phantom Jet Özel Koruması) & Diriliş Dokunulmazlığı
     if (this.player.phaseTimer > 0) this.player.phaseTimer -= dt;
     if (this.player.phaseCooldown > 0) this.player.phaseCooldown -= dt;
     if (this.player.invulnerableTimer > 0) this.player.invulnerableTimer = Math.max(0, this.player.invulnerableTimer - dt);
+    if (this.grazeDoubleDamageTimer > 0) this.grazeDoubleDamageTimer = Math.max(0, this.grazeDoubleDamageTimer - dt);
 
     // Kozmik Eserler Periyodik Döngüsü
     if (this.player.activeRelics) {
@@ -14751,10 +15071,6 @@ class Game {
       }
     }
     if (this.player.tetherHitCooldown > 0) this.player.tetherHitCooldown = Math.max(0, this.player.tetherHitCooldown - dt);
-    if (this.player.lastStandUsed && this.player.maxHp > 0 && this.player.hp > 1 && (this.player.hp / this.player.maxHp) > 0.5) {
-      this.player.lastStandUsed = false;
-      this.player._lastStandClamped = false;
-    }
 
     // Hangar 15 Saniyelik Gemi Test Uçuşu Sayacı (Part 3.4)
     if (this.isTestFlight) {
@@ -15405,8 +15721,42 @@ class Game {
       this.checkLevelUp();
     }
 
-    // Görsel Efektleri Güncelle
-    this.particles.update(this.width, this.height);
+    // Görsel Efektleri Güncelle: Adaptif Arka Plan Motoru (Adaptive Scroll & Warp Feel)
+    const pacing = this.currentMode === 'storm'
+      ? SPAWN_PACING.getStormPacing(this.gameTime || 0)
+      : SPAWN_PACING.getClassicPacing(this.gameTime || 0);
+    let targetFlow = pacing ? pacing.speedMult : 1.0;
+
+    // Gemi İtkisi (Yukarı giderken ivmelen, aşağı giderken motor freni)
+    if (this.player && typeof this.player.vy === 'number') {
+      const vyFactor = Math.max(-1.5, Math.min(1.5, -this.player.vy * 0.08));
+      targetFlow += vyFactor;
+    }
+
+    // Overdrive / Adrenalin / Graze boost
+    if (this.player && this.player.isFever) targetFlow += 1.2;
+    if (this.player && this.player.adrenalineTimer > 0) targetFlow += 0.6;
+    if (this.grazeDoubleDamageTimer > 0) targetFlow += 0.5;
+
+    // Boss Aşamaları
+    if (this.currentBoss && this.currentBoss.hp > 0 && !this.currentBoss.toRemove) {
+      if (this.currentBoss.enraged || (this.currentBoss.hp / this.currentBoss.maxHp) <= 0.5) {
+        targetFlow = Math.max(targetFlow, 2.4);
+      } else {
+        targetFlow = Math.min(targetFlow, 0.65);
+      }
+    }
+
+    // Zaman Yavaşlatıcı
+    if (this.temporalSlowTimer > 0) {
+      targetFlow = 0.15;
+    }
+
+    targetFlow = Math.max(0.15, Math.min(4.5, targetFlow));
+    if (this.particles) {
+      this.particles.targetBgFlowSpeed = targetFlow;
+      this.particles.update(this.width, this.height, dt);
+    }
   }
 
   armPerk(key, frames) {
@@ -15426,14 +15776,15 @@ class Game {
     const adrenalineBoost = isCyberpunk ? 0.25 : 0.06;
     const adrenalineBonus = this.player.adrenalineTimer > 0 ? adrenalineBoost : 0.0;
     const phaseFireBonus = (this.currentSkinId === 'phantom' && this.player.phaseTimer > 0) ? 0.12 : 0.0;
-    const archBonus = Math.min(0.08, (this.player.fireRateBonus || 1.0) - 1.0);
+    const archBonus = Math.min(0.08, (this.player.archetypeFireRateBonus || 1.0) - 1.0);
+    const overchargeBonus = this.hasEquippedAugment('overcharge_barrel') ? 0.35 : 0.0;
     const wmLevel = this.player.upgrades.wingman || 0;
     const wingmanSynergy = wmLevel > 0 ? Math.min(0.05, 0.02 + (wmLevel - 1) * 0.01) : 0;
     const coolerBonus = ((this.player.upgrades.cooldown_cooler || 0) * 0.08);
-    const speedMult = Math.min(2.00, 1 + timeBonus + levelBonus + upgradeBonus + coolerBonus + stationaryBonus + adrenalineBonus + phaseFireBonus + archBonus + wingmanSynergy);
+    const speedMult = Math.min(2.50, 1 + timeBonus + levelBonus + upgradeBonus + coolerBonus + stationaryBonus + adrenalineBonus + phaseFireBonus + archBonus + wingmanSynergy + overchargeBonus);
 
     const baseInterval = this.player.isFever ? 10 : 17;
-    const fireFloor = this.player.isFever ? 8 : 10;
+    const fireFloor = this.player.isFever ? 6 : (this.hasEquippedAugment('overcharge_barrel') ? 7 : 10);
     const fireInterval = Math.max(fireFloor, Math.round(baseInterval / speedMult));
     const powerCoreMult = 1 + ((this.player.upgrades.power_core || 0) * 0.12);
 
@@ -15508,7 +15859,8 @@ class Game {
           const isCrit = Math.random() < ((this.player.critChance || 0.08) + 0.12);
           const isOvercharge = this.player.overchargeTimer > 0;
           const masteryCritBonus = (this.masteryTree) ? (((this.masteryTree.offense_crit || 0) * 0.12) + ((this.masteryTree.critDmg || 0) * 0.15)) : 0;
-          const critMult = isCrit ? (2.0 + masteryCritBonus) : 1.0;
+          const augCritMult = this.hasEquippedAugment('supernova_accelerator') ? 0.70 : 0.0;
+          const critMult = isCrit ? (2.0 + masteryCritBonus + augCritMult) : 1.0;
           const dmgBonus = (this.player.isFever ? 3.0 : 0) + (isOvercharge ? 2.5 : 0);
           const isVortex = !!(this.player.evolutions && this.player.evolutions.vortexLaser);
           const vortexMult = isVortex ? 1.3 : 1.0;
@@ -15660,7 +16012,8 @@ class Game {
         if (isVortex) bColor = '#d946ef';
 
         const masteryCritBonus = (this.masteryTree && this.masteryTree.critDmg) ? this.masteryTree.critDmg * 0.15 : 0;
-        const critMult = isCrit ? (1.6 + masteryCritBonus) : 1.0;
+        const augCritMult = this.hasEquippedAugment('supernova_accelerator') ? 0.60 : 0.0;
+        const critMult = isCrit ? (1.6 + masteryCritBonus + augCritMult) : 1.0;
         const vortexMult = isVortex ? 1.3 : 1.0;
         const dmgBonus = (this.player.isFever ? 1.5 : 0) + (isOvercharge ? 1.4 : 0);
         const isPiercing = isOvercharge || isVortex;
@@ -16631,7 +16984,7 @@ class Game {
         this.activeEvent = null;
         if (eventBanner) eventBanner.classList.add('hidden');
       }
-      if (this.spawnTimer >= 165) {
+      if (this.spawnTimer >= 75) {
         this.spawnTimer = 0;
         let escortCount = 0;
         for (let ei = 0; ei < this.enemies.length; ei++) {
@@ -16644,10 +16997,13 @@ class Game {
           const sy = Math.max(15, this.currentBoss.y + 20);
           const guardMult = Math.max(1.0, diffScale * 0.9);
           this.enemies.push(new Enemy(sx, sy, 'escort_fighter', guardMult, 0.95 * (this.waveSpeedBonus || 1.0)));
-        } else if (Math.random() < 0.25) {
-          // Oyuncunun cephane/overdrive kazanabilmesi için tek tük küçük kristal asteroit
+        }
+        // %40 yoğunlukta asteroit ve çevre baskısı
+        if (Math.random() < 0.40) {
           const x = 35 + Math.random() * (this.width - 70);
-          this.enemies.push(new Enemy(x, -20, 'asteroid_s', 0.8, 0.65));
+          const r = Math.random();
+          const aType = r < 0.5 ? 'asteroid_s' : (r < 0.8 ? 'asteroid_m' : 'volatile_asteroid');
+          this.enemies.push(new Enemy(x, -25, aType, diffScale * 0.8, 0.9 * (this.waveSpeedBonus || 1.0)));
         }
       }
       return;
@@ -17254,6 +17610,14 @@ class Game {
     if (isBossUnit && enemy.enrageShieldTimer > 0) {
       dmg *= 0.25; // Faz geçişi zırh koruması
     }
+    // Eklenti: Zırh Delici Plazma (Boss ve Elit gemilere +%45 hasar)
+    if (this.hasEquippedAugment('armor_piercing_plasma') && (isBossUnit || enemy.isElite || enemy.isFleetCommander || enemy.type === 'elite_scout')) {
+      dmg *= 1.45;
+    }
+    // Eklenti: Kinetik Sıyırma Bobini (Graze sonrası 0.8 sn 2x ana silah hasarı)
+    if (this.grazeDoubleDamageTimer > 0 && this.hasEquippedAugment('kinetic_graze_coil')) {
+      dmg *= 2.0;
+    }
     // Kalıcı güç (Atölye / Yıldız / Sinerji) ve Ön Hat (Balyoz Modu) hasar tavanını anlamlı biçimde esnetir
     const playerDmgMult = Math.max(1.0, (this.player && this.player.damageMultiplier) || 1.0);
     const frontZoneBonus = (this.player && this.player.combatZone === 'front') ? 1.25 : 1.0;
@@ -17491,7 +17855,10 @@ class Game {
           const isCrit = bullet.isCrit || Math.random() < critChance;
           if (isCrit) {
             const masteryCritBonus = (this.masteryTree) ? (((this.masteryTree.offense_crit || 0) * 0.12) + ((this.masteryTree.critDmg || 0) * 0.15)) : 0;
-            const critMult = (this.currentAnomaly?.type === 'void_rift' ? 2.5 : 2.0) + masteryCritBonus;
+            let critMult = (this.currentAnomaly?.type === 'void_rift' ? 2.5 : 2.0) + masteryCritBonus;
+            if (this.hasEquippedAugment('supernova_accelerator')) {
+              critMult *= 1.45;
+            }
             hitDamage *= critMult;
           }
 
@@ -17517,6 +17884,9 @@ class Game {
             sounds.playCritHit();
             this.particles.spawnFloatingText(enemy.x, enemy.y - 14, `CRIT! ${Math.max(1, Math.round(appliedDmg))}`, '#ff0055', 15);
             this.particles.spawnExplosion(bullet.x, bullet.y, '#ff0055', 8, 2.5);
+            if (this.hasEquippedAugment('cryo_core')) {
+              enemy.cryoSlowTimer = Math.max(enemy.cryoSlowTimer || 0, 90);
+            }
           }
 
           // Mutlak Sıfır Kriyojenik Blaster Evrimi (Dondurma)
@@ -17772,9 +18142,11 @@ class Game {
       if (playerDist < enemy.radius + this.player.radius) {
         const lvlCfg = this.getLevelConfig(this.selectedLevel);
         const dmgMult = this.currentMode === 'classic' ? (lvlCfg.enemyDmgMult || 1.0) : 1.0;
+        const diffScale = this.getDifficultyScale ? this.getDifficultyScale() : 1.0;
+        const timeDmgScale = Math.max(1.0, Math.pow(diffScale, 0.55));
         let dmg = isThisBoss ? 42 : (enemy.radius > 20 ? 24 : (enemy.type === 'asteroid_s' || enemy.type === 'escort_fighter' ? 8 : 16));
         if (this.player.level <= 2 && this.selectedLevel === 1) dmg = Math.round(dmg * 0.75);
-        dmg = Math.round(dmg * dmgMult);
+        dmg = Math.round(dmg * dmgMult * timeDmgScale);
         const wasInvulnerable = (this.player.phaseTimer > 0 || this.player.invulnerableTimer > 0);
         const hitSource = isThisBoss ? (enemy.type || 'boss') : (enemy.type || (enemy.isAsteroid ? 'asteroid' : 'enemy'));
         this.takeDamage(dmg, enemy.x, enemy.y, hitSource);
@@ -17783,7 +18155,7 @@ class Game {
         } else if (!wasInvulnerable) {
           this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, 30);
         }
-      } else if (!enemy.grazed && playerDist < enemy.radius + this.player.radius + 20 + ((this.masteryTree && this.masteryTree.defense_graze) ? this.masteryTree.defense_graze * 4 : 0)) {
+      } else if (!enemy.grazed && playerDist < enemy.radius + this.player.radius + 20 + (this.hasEquippedAugment('warp_thruster') ? 15 : 0) + ((this.masteryTree && this.masteryTree.defense_graze) ? this.masteryTree.defense_graze * 4 : 0)) {
         // 5. YAKIN TEĞET (GRAZE): Düşman veya Asteroit sıyırma
         enemy.grazed = true;
         this.triggerGraze(enemy.x, enemy.y);
@@ -17841,8 +18213,8 @@ class Game {
 
     // Düşman Mermilerini Sınırla ve Güncelle (Mermilerin hareket etmesi için p.update çağrılır!)
     if (!this.enemyProjectiles) this.enemyProjectiles = [];
-    if (this.enemyProjectiles.length > 65) {
-      this.enemyProjectiles.splice(0, this.enemyProjectiles.length - 65);
+    if (this.enemyProjectiles.length > 85) {
+      this.enemyProjectiles.splice(0, this.enemyProjectiles.length - 85);
     }
     for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
       const p = this.enemyProjectiles[i];
@@ -17889,11 +18261,13 @@ class Game {
       if (dist < p.radius + this.player.radius) {
         const lvlCfg = this.getLevelConfig(this.selectedLevel);
         const dmgMult = this.currentMode === 'classic' ? (lvlCfg.enemyDmgMult || 1.0) : 1.0;
-        const pDmg = Math.round(10 * dmgMult);
+        const diffScale = this.getDifficultyScale ? this.getDifficultyScale() : 1.0;
+        const timeDmgScale = Math.max(1.0, Math.pow(diffScale, 0.55));
+        const pDmg = Math.round(18 * dmgMult * timeDmgScale);
         this.takeDamage(pDmg, p.x, p.y, p.sourceType || 'projectile');
         this.particles.spawnExplosion(p.x, p.y, '#ff0055', 6, 2);
         p.toRemove = true;
-      } else if (!p.grazed && dist < p.radius + this.player.radius + 18 + ((this.masteryTree && this.masteryTree.defense_graze) ? this.masteryTree.defense_graze * 4 : 0)) {
+      } else if (!p.grazed && dist < p.radius + this.player.radius + 18 + (this.hasEquippedAugment('warp_thruster') ? 15 : 0) + ((this.masteryTree && this.masteryTree.defense_graze) ? this.masteryTree.defense_graze * 4 : 0)) {
         // 5. YAKIN TEĞET (GRAZE): Mermi sıyırma
         p.grazed = true;
         this.triggerGraze(p.x, p.y);
@@ -17907,6 +18281,22 @@ class Game {
 
   triggerGraze(sourceX, sourceY) {
     sounds.playGraze();
+
+    // Eklenti: Kinetik Sıyırma Bobini (0.8 sn 2x ana silah hasarı)
+    if (this.hasEquippedAugment('kinetic_graze_coil')) {
+      this.grazeDoubleDamageTimer = 48;
+    }
+
+    // Eklenti: Faz Kaydırıcı (Her 5 sıyırmada 0.8 sn hasarsız kuantum fazı)
+    if (this.hasEquippedAugment('defensive_phase_shifter') && this.player) {
+      this.player.grazePhaseCounter = (this.player.grazePhaseCounter || 0) + 1;
+      if (this.player.grazePhaseCounter >= 5) {
+        this.player.grazePhaseCounter = 0;
+        this.player.phaseTimer = 48;
+        if (this.particles) this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '[FAZ KALKANI]', '#a855f7', 14);
+      }
+    }
+
     // Kozmik Eser: Sıyırma Mayınları (Graze Mines)
     if (this.player.activeRelics && this.player.activeRelics.graze_mines) {
       this.spawnGrazeMines(this.player.x, this.player.y);
@@ -18048,9 +18438,26 @@ class Game {
     }
     enemy._deathHandled = true;
     enemy.toRemove = true;
-    const isThisBoss = enemy.isBoss || enemy.type.startsWith('boss');
+    const isThisBoss = enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'));
+    if (isThisBoss) {
+      this.bossesDefeated = (this.bossesDefeated || 0) + 1;
+      this.checkAugmentBlueprintDrop('boss');
+    } else if (enemy.isElite || enemy.type === 'elite_scout') {
+      this.elitesKilled = (this.elitesKilled || 0) + 1;
+      this.checkAugmentBlueprintDrop('elite');
+    }
     sounds.playExplosion(isThisBoss || enemy.type === 'asteroid_l');
     vibrate.medium();
+
+    // Eklenti: Kanlı Hasatçı (Her 25 imhada +4 HP onar)
+    if (this.hasEquippedAugment('blood_harvester') && this.player) {
+      this.player.killHarvestCounter = (this.player.killHarvestCounter || 0) + 1;
+      if (this.player.killHarvestCounter >= 25) {
+        this.player.killHarvestCounter = 0;
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 4);
+        if (this.particles) this.particles.spawnFloatingText(this.player.x, this.player.y - 28, '+4 HP [HASAT]', '#05ffa1', 13);
+      }
+    }
 
     // Kombo Sistemi (Sessiz ve pürüzsüz akış - ekranda yazı kalabalığı yaratmaz!)
     this.comboCount = Math.min(250, this.comboCount + 1);
@@ -18813,6 +19220,7 @@ class Game {
       elite_scout: 'ELİT KESKİN NİŞANCI',
       kamikaze: 'KAMİKAZE DRONU',
       dive_bomber: 'DALIŞ BOMBARDIMANCISI',
+      barrier_breach: 'BARİYER SIZINTISI (KAÇAN DÜŞMAN)',
       sniper: 'KESKİN NİŞANCI (SNIPER)',
       cruiser: 'ZIRHLI KRUVAZÖR',
       tank: 'ZIRHLI KRUVAZÖR',
@@ -18869,10 +19277,9 @@ class Game {
       return;
     }
 
-    // Son Nefes sıfırlama kontrolü: Can %50'nin üzerine çıktıysa Son Nefes yeniden aktif olur
-    if (this.player.lastStandUsed && this.player.maxHp > 0 && this.player.hp > 1 && (this.player.hp / this.player.maxHp) > 0.5) {
-      this.player.lastStandUsed = false;
-      this.player._lastStandClamped = false;
+    // Eklenti: Overcharge Namlu (+%15 alınan hasar riski)
+    if (this.hasEquippedAugment('overcharge_barrel')) {
+      amount = Math.round(amount * 1.15);
     }
 
     // Titan Çift Kalkan Modunda Alınan Hasar %50 Azalır
@@ -18881,6 +19288,7 @@ class Game {
     }
 
     const incoming = amount;
+    this.lastDamageAmount = incoming;
     if (incoming > 0) {
       const resolvedSource = source || this._inferDamageSource(sx, sy);
       this.lastDamageSource = resolvedSource;
@@ -18895,7 +19303,7 @@ class Game {
       this.updateMiniQuestProgress('dodge', 0, true);
     }
 
-    // Önce kalkan karşılar (Shield-Gating: Kalkan kırıldığında fazla hasar gövdeye taşmaz)
+    // Önce kalkan karşılar (Shield-Gate Taşma Koruması Kaldırıldı: Fazla hasar gövdeye taşar)
     const hadShield = this.player.shield > 0;
     if (this.player.shield > 0) {
       sounds.playShieldHit();
@@ -18904,8 +19312,8 @@ class Game {
         this.player.shield -= amount;
         amount = 0;
       } else {
+        amount -= this.player.shield;
         this.player.shield = 0;
-        amount = 0;
       }
     }
 
@@ -18929,11 +19337,10 @@ class Game {
           }
         }
       }
-      amount = 0;
-      this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, 42);
+      this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, 18);
       sounds.playShieldBreak();
       vibrate.medium();
-      this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 120);
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 55);
       this.particles.spawnFloatingText(this.player.x, this.player.y - 34, '[KALKAN KIRILDI!]', '#00f0ff', 15);
       for (let s = 0; s < 12; s++) {
         this.particles.spawnExplosion(this.player.x + (Math.random() * 20 - 10), this.player.y + (Math.random() * 20 - 10), '#00f0ff', 3, 2.0);
@@ -18942,7 +19349,7 @@ class Game {
         for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
           const ep = this.enemyProjectiles[i];
           if (!ep) continue;
-          if (Math.hypot(ep.x - this.player.x, ep.y - this.player.y) <= 120) {
+          if (Math.hypot(ep.x - this.player.x, ep.y - this.player.y) <= 55) {
             ep.toRemove = true;
             this.enemyProjectiles.splice(i, 1);
           }
@@ -18985,6 +19392,11 @@ class Game {
       vibrate.heavy();
       this.player.hp -= amount;
       this.player.hitFlash = Math.max(this.player.hitFlash || 0, 7);
+
+      // Eklenti: Chronos Impeller (Gövde hasarında 1.2 sn %70 slow-mo)
+      if (this.hasEquippedAugment('chronos_impeller')) {
+        this.temporalSlowTimer = Math.max(this.temporalSlowTimer || 0, 72);
+      }
       const hpRatio = this.player.maxHp > 0 ? this.player.hp / this.player.maxHp : 1;
       let hurtStage = incoming >= 18 ? 8 : incoming >= 8 ? 7 : 6;
       if (hpRatio < 0.35) hurtStage = Math.max(hurtStage, 9);
@@ -19013,7 +19425,9 @@ class Game {
 
     // Post-Hit Invulnerability (I-Frames): Aynı karede çoklu mermi/düşman tek atmasını engeller
     if (incoming > 0 && (hadShield || amount > 0)) {
-      this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, 28);
+      const shieldBroke = hadShield && this.player.shield <= 0;
+      const normalInvuln = shieldBroke ? 18 : 28;
+      this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, normalInvuln);
       this.feelPlayerHit(sx, sy, amount > 0);
     }
 
@@ -19023,8 +19437,13 @@ class Game {
         return;
       }
 
-      // Son Nefes / Clutch Gate Koruması (Last-Stand): Oyuncu tek darbede aniden ölmez, 1 HP'de savaşma şansı kazanır!
-      if (!this.player.lastStandUsed) {
+      // Son Nefes / Clutch Gate Koruması (Last-Stand): Koşu başına en fazla 1 kez, kilidi açıksa çalışır!
+      const canLastStand = !this.player.lastStandUsed && (
+        this.player.hasLastStandUnlocked ||
+        this.hasEquippedAugment('reactive_last_stand') ||
+        (this.masteryTree && (this.masteryTree.defense_barrier || 0) > 0)
+      );
+      if (canLastStand) {
         this.player.hp = 1;
         this.player.lastStandUsed = true;
         this.player._lastStandClamped = true;
@@ -19051,18 +19470,15 @@ class Game {
         return;
       }
 
-      // Anka Protokolü (Phoenix Shield): Ölümcül hasarda 1 kez dev patlama ile dirilme
-      if (this.player.hasPhoenix && !this.player.phoenixUsed) {
+      // Anka Protokolü (Phoenix Shield): Koşu başına en fazla 1 kez dirilme
+      if (this.player.hasPhoenix && !this.player.phoenixUsed && (this.revivesUsed || 0) < 1) {
         this.player.phoenixUsed = true;
+        this.revivesUsed = (this.revivesUsed || 0) + 1;
         const pLvl = (this.techUpgrades && this.techUpgrades.phoenix) ? this.techUpgrades.phoenix : 1;
         const revivePct = pLvl === 1 ? 0.35 : (pLvl === 2 ? 0.60 : 1.0);
         this.player.hp = Math.round(this.player.maxHp * revivePct);
         this.player.shield = this.player.maxShield;
         this.player.invulnerableTimer = 120; // 2 saniye diriliş dokunulmazlığı
-        if (revivePct > 0.5) {
-          this.player.lastStandUsed = false;
-          this.player._lastStandClamped = false;
-        }
         sounds.playNuke();
         sounds.playLevelUp();
         vibrate.heavy();
@@ -19086,12 +19502,12 @@ class Game {
       }
 
       // Keystone: Anka Reaktörü (Keystone Phoenix: %60 Can + Tam Kalkan ile Diriliş & Süpernova)
-      if (this.masteryTree && (this.masteryTree.keystone_phoenix || 0) >= 1 && !this.player.masteryPhoenixUsed) {
+      if (this.masteryTree && (this.masteryTree.keystone_phoenix || 0) >= 1 && !this.player.masteryPhoenixUsed && (this.revivesUsed || 0) < 1) {
         this.player.masteryPhoenixUsed = true;
+        this.revivesUsed = (this.revivesUsed || 0) + 1;
         this.player.hp = Math.round(this.player.maxHp * 0.60);
         this.player.shield = this.player.maxShield;
         this.player.invulnerableTimer = 150;
-        this.player.lastStandUsed = false;
         sounds.playNuke();
         sounds.playLevelUp();
         vibrate.heavy();
@@ -19136,9 +19552,17 @@ class Game {
   }
 
   handleEnemyEscaped(enemy) {
-    // FAZ 1 — Kaçan Düşman Cezasının İptali: Manevra/dodge yapan oyuncu cezalandırılmaz.
-    // Gezegen bariyer hasarı, can/kalkan kaybı, ekran sarsıntısı ve kombo sıfırlaması kaldırıldı.
     if (enemy) {
+      if (!enemy.isSwarmer && enemy.type !== 'asteroid_s' && enemy.type !== 'cosmic_swarmer') {
+        const diffScale = this.getDifficultyScale ? this.getDifficultyScale() : 1.0;
+        const timeDmgScale = Math.max(1.0, Math.pow(diffScale, 0.55));
+        const leakDmg = Math.round(6 * timeDmgScale);
+        this.takeDamage(leakDmg, enemy.x, this.height, 'barrier_breach');
+        this.comboCount = Math.max(1, Math.floor((this.comboCount || 1) / 2));
+        if (this.particles) {
+          this.particles.spawnFloatingText(enemy.x, this.height - 25, `-[BARRIER LEAK: ${leakDmg}]`, '#ff3b30', 12);
+        }
+      }
       enemy.toRemove = true;
     }
     this.updateHUD();

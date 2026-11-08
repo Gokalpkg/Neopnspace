@@ -216,8 +216,8 @@ test('V17.9: Excess gems (> 60) are merged into hyper-gems without XP loss', () 
   assert.equal(remainingTotalVal, initialTotalVal, `Total XP value (${remainingTotalVal}) must equal initial (${initialTotalVal})`);
 });
 
-// 10. Escaped Rocks do not inflict HP damage penalty
-test('V17.10: Escaped enemies do not inflict HP/shield damage and do not reset combo', () => {
+// 10. Escaped medium/large enemies inflict barrier breach damage and halve combo
+test('V17.10: Escaped enemies inflict barrier leak damage and halve combo', () => {
   resetLocalStorage();
   game.startNewGame();
   game.player.hp = 100;
@@ -231,9 +231,9 @@ test('V17.10: Escaped enemies do not inflict HP/shield damage and do not reset c
 
   game.handleEnemyEscaped(rock);
 
-  assert.equal(game.comboCount, 10, 'Combo count should NOT reset when dodging enemy');
-  assert.equal(game.player.hp, 100, 'Player HP must NOT take damage when rock escapes');
-  assert.equal(game.player.shield, 50, 'Player Shield must NOT take damage when rock escapes');
+  assert.equal(game.comboCount, 5, 'Combo count should be halved when medium asteroid breaches');
+  assert.equal(game.player.hp, 100, 'Player HP must NOT take damage while shield absorbs leak');
+  assert.equal(game.player.shield, 44, 'Player Shield must absorb 6 leak damage');
 });
 
 // 11. Audio & Haptics calibration

@@ -250,6 +250,7 @@ runTest('AuraLifecycle', '4.1: Elemental aura ticks down 480 frames to 0 and cla
   game.openingSwarmPhase = 0;
   game.nextMeteorHookTime = 999999;
   game.slowMoTimer = 0;
+  game.temporalSlowTimer = 0;
   game.player.elementalAuraTimer = 480;
 
   // Advance 60 frames at dt = 1.0

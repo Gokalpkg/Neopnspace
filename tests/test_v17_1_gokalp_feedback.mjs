@@ -86,7 +86,7 @@ test('T2: Maximum tilt angle reaches 0.55 rad (~32 deg) with spring-damper dynam
 test('T3: Jet allowed movement boundaries expanded (x: 16 to width-16, y: 36 to height-36)', () => {
   const gameSrc = fs.readFileSync(path.join(rootDir, 'src/game.js'), 'utf8');
   assert.ok(gameSrc.includes('Math.max(16, Math.min(this.width - 16, this.player.x))'), 'x boundary clamping updated to 16px');
-  assert.ok(gameSrc.includes('Math.max(36, Math.min(this.height - 36, this.player.y))'), 'y boundary clamping updated to 36px');
+  assert.ok(gameSrc.includes('Math.max(minY, Math.min(this.height - 36, this.player.y))') || gameSrc.includes('Math.max(36, Math.min(this.height - 36, this.player.y))'), 'y boundary clamping updated to 36px');
 });
 
 // 4. Afterburner Flame Particles

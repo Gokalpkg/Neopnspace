@@ -48,8 +48,8 @@ assert(rankNoScore > 10000 && rankNoScore <= 18492, `Expected valid unranked ran
 console.log('  [PASS] 1.4: Offline procedural fallback provides valid clamped rank');
 
 // 2. CSS & HTML Integrity Verification
-const css = fs.readFileSync('src/style.css', 'utf8');
-const html = fs.readFileSync('index.html', 'utf8');
+const css = fs.readFileSync('src/style.css', 'utf8').replace(/\r\n/g, '\n');
+const html = fs.readFileSync('index.html', 'utf8').replace(/\r\n/g, '\n');
 
 // Test 5: Hero title has zero gradient clipping glitch and hard pixel shadows
 assert(!css.includes('-webkit-background-clip: text'), 'Hero title should not use webkit-background-clip: text');

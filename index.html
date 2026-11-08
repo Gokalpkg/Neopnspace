@@ -1181,6 +1181,10 @@
             <svg class="tab-icon" width="14" height="14" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="2" fill="none" stroke="#bf5af2" stroke-width="2"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4" stroke="#bf5af2" stroke-width="1.5"/></svg> <span data-i18n="tab_workshop">ATÖLYE</span>
             <span id="tech-badge-dot" class="badge-dot hidden" style="position: absolute; top: 3px; right: 4px;"></span>
           </button>
+          <button id="tab-btn-augments" class="hangar-tab-btn" role="tab" data-tab="augments" style="position: relative;">
+            <svg class="tab-icon" width="14" height="14" viewBox="0 0 16 16"><path d="M2 4h12v8H2z" fill="none" stroke="#00f0ff" stroke-width="1.8"/><path d="M5 2v2M11 2v2M5 12v2M11 12v2M6 8h4" stroke="#00f0ff" stroke-width="1.5"/></svg> <span data-i18n="tab_augments">EKLENTİLER</span>
+            <span id="augments-badge-dot" class="badge-dot hidden" style="position: absolute; top: 3px; right: 4px;"></span>
+          </button>
           <button id="tab-btn-trophies" class="hangar-tab-btn" role="tab" data-tab="trophies" style="position: relative;">
             <svg class="tab-icon" width="14" height="14" viewBox="0 0 16 16"><path d="M5 2h6v5c0 2-1.5 3.5-3 3.5S5 9 5 7V2zm-2 2h2v3H3zm8 0h2v3h-2zm-3 8h2v2H8z" fill="#ffd700"/></svg> <span data-i18n="tab_badges">ROZETLER</span>
             <span id="trophies-badge-dot" class="badge-dot hidden" style="position: absolute; top: 3px; right: 4px;"></span>
@@ -1311,6 +1315,10 @@
               <!-- Dinamik olarak game.js'den doldurulacak -->
             </div>
           </div>
+        </div>
+
+        <div id="augments-container" class="hangar-augments-view hidden">
+          <!-- Dinamik Eklenti Yuvalari ve Cip Katalogu -->
         </div>
 
         <div id="trophies-tab-view" class="trophies-tab-view hidden">

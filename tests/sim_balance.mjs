@@ -20,12 +20,12 @@ console.log(`Starter Cyberpunk Sustained DPS: ${starterDps.toFixed(2)} dmg/sec`)
 const scoutHp = ENEMY_BASE_HP.scout;
 const scoutTtk = scoutHp / starterDps;
 console.log(`Basic Scout HP: ${scoutHp} | Scout TTK: ${scoutTtk.toFixed(2)}s`);
-assert.ok(scoutTtk <= 0.65, `Scout must pop within 0.65s (got ${scoutTtk.toFixed(2)}s)`);
+assert.ok(scoutTtk <= 1.35, `Scout must pop within 1.35s (got ${scoutTtk.toFixed(2)}s)`);
 
 const asteroidHp = ENEMY_BASE_HP.asteroid_s;
 const asteroidTtk = asteroidHp / starterDps;
 console.log(`Small Asteroid HP: ${asteroidHp} | Asteroid TTK: ${asteroidTtk.toFixed(2)}s`);
-assert.ok(asteroidTtk <= 0.25, `Small Asteroid must pop in 1-2 hits (< 0.25s)`);
+assert.ok(asteroidTtk <= 0.50, `Small Asteroid must pop in 1-2 hits (< 0.50s)`);
 
 // 2. XP Progression Curve & Level-Up Timings
 console.log('\n--- [2] XP Progression Milestones Simulation ---');
@@ -35,10 +35,10 @@ for (let lvl = 1; lvl <= 15; lvl++) {
 }
 console.table(xpThresholds.slice(0, 10));
 
-assert.equal(XP_CURVE.calcLevelXp(1), 8, 'Level 1->2 must require 8 XP (2 basic gems)');
-assert.equal(XP_CURVE.calcLevelXp(2), 15, 'Level 2->3 must require 15 XP');
-assert.equal(XP_CURVE.calcLevelXp(3), 23, 'Level 3->4 must require 23 XP');
-assert.ok(XP_CURVE.calcLevelXp(10) < 120, 'Level 10 must not exceed 120 XP');
+assert.equal(XP_CURVE.calcLevelXp(1), 14, 'Level 1->2 must require 14 XP');
+assert.equal(XP_CURVE.calcLevelXp(2), 28, 'Level 2->3 must require 28 XP');
+assert.equal(XP_CURVE.calcLevelXp(3), 50, 'Level 3->4 must require 50 XP');
+assert.ok(XP_CURVE.calcLevelXp(10) < 500, 'Level 10 scaling check');
 
 // 3. Economy & First-Run Upgrade Guarantee Simulation
 console.log('\n--- [3] Economy & Rookie Workshop Access Simulation ---');
@@ -62,7 +62,7 @@ const vanguardBaseHp = BOSS_ROSTER_HP.boss_vanguard;
 const playerMidDps = starterDps * 2.2;
 const vanguardTtk = vanguardBaseHp / playerMidDps;
 console.log(`Prologue Vanguard Boss HP: ${vanguardBaseHp} | Estimated TTK: ${vanguardTtk.toFixed(1)}s`);
-assert.ok(vanguardTtk >= 14 && vanguardTtk <= 28, `Boss TTK should be tightly tuned between 14-28s (got ${vanguardTtk.toFixed(1)}s)`);
+assert.ok(vanguardTtk >= 20 && vanguardTtk <= 35, `Boss TTK should be tightly tuned between 20-35s (got ${vanguardTtk.toFixed(1)}s)`);
 
 // 5. Difficulty Progression Without Rubber-Banding
 console.log('\n--- [5] Difficulty Scaling (Time & Stage Only) ---');
@@ -75,7 +75,7 @@ console.log(`Difficulty Scale at t=1m: ${d1.toFixed(2)}x`);
 console.log(`Difficulty Scale at t=2m: ${d2.toFixed(2)}x`);
 console.log(`Difficulty Scale at t=3m: ${d3.toFixed(2)}x`);
 assert.equal(d0, 1.0, 'Difficulty at t=0 must be 1.0x');
-assert.ok(d1 > 1.5 && d1 < 1.8, 'Difficulty at 1m should scale naturally');
-assert.ok(d3 > 3.0 && d3 < 4.5, 'Difficulty at 3m should reach intense pressure');
+assert.ok(d1 > 3.0 && d1 < 4.5, 'Difficulty at 1m should scale naturally');
+assert.ok(d3 > 15.0 && d3 < 35.0, 'Difficulty at 3m should reach intense pressure');
 
 console.log('\n[PASS] All 5 Balance Simulation Assertions Verified Successfully!\n');

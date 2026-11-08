@@ -99,8 +99,8 @@ test('V16.3: Tech Workshop applies perceptible linear stat jumps (+6% dmg, +15 s
   game.currentSkinId = 'cyberpunk';
   game.startNewGame();
 
-  assert.equal(game.player.maxHp, 140, 'Base 100 + 2 * 20 hullMax = 140 HP');
-  assert.equal(game.player.maxShield, 50, 'Base 20 + 2 * 15 shieldMax = 50 Shield');
+  assert.equal(game.player.maxHp, 100, 'Base 60 + 2 * 20 hullMax = 100 HP');
+  assert.equal(game.player.maxShield, 70, 'Base 40 + 2 * 15 shieldMax = 70 Shield');
   assert.ok(Math.abs(game.player.damageMultiplier - (1.12 * 1.0)) < 1e-6, 'Base (1.0 + 2 * 0.06) * 1.0x skin mult = 1.12x damage');
   assert.ok(Math.abs(game.player.critChance - 0.11) < 1e-6, 'Base 0.05 + 2 * 0.03 = 0.11 crit chance');
 });

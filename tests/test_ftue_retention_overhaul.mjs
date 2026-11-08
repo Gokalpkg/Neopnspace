@@ -408,8 +408,8 @@ test('F8.6: Upgrading via lower revenge card immediately updates primary #btn-re
     actionBtn.onclick();
   }
 
-  // Now remaining crystals are 80 - 65 = 15 CR, which cannot afford any other upgrade (costs are >= 75 CR)
-  assert.equal(game.totalCrystals, 15, 'Crystals should be reduced to 15');
+  // Now remaining crystals cannot afford any other upgrade
+  assert.equal(game.totalCrystals, 32, 'Crystals should be reduced to 32 after cheapest upgrade');
   assert.equal(game.pendingHybridUpgrade, null, 'pendingHybridUpgrade should now be null');
   assert.ok(btnRestart.classList.contains('btn-instant-launch'), 'Primary CTA should immediately switch to instant rematch');
 });

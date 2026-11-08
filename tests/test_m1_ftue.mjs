@@ -55,8 +55,8 @@ assert(
 
 // XP Progression Curve
 assert(
-  /getNextLevelXp\s*\(level\)\s*\{\s*if\s*\(level\s*===\s*1\)\s*return\s*24;\s*if\s*\(level\s*===\s*2\)\s*return\s*48;\s*if\s*\(level\s*===\s*3\)\s*return\s*96;/.test(gameJs),
-  "getNextLevelXp returns 24 for lvl 1, 48 for lvl 2, 96 for lvl 3"
+  gameJs.includes('return XP_CURVE.calcLevelXp(level);'),
+  "getNextLevelXp delegates to canonical XP_CURVE.calcLevelXp"
 );
 
 // Flight 0 Overdrive
@@ -71,8 +71,8 @@ assert(
 
 // Celebration Toast Fix
 assert(
-  gameJs.includes("this.showToast(t('toast_unlocked_celebration', { name: t('mode_storm_title') }), '#39ff14');"),
-  "First-flight celebration toast passes { name: t('mode_storm_title') }"
+  gameJs.includes("this.showToast(t('toast_unlocked_celebration', { name: t('dock_hangar') || 'HANGAR' }), '#39ff14');"),
+  "First-flight celebration toast unlocks Hangar with localized toast"
 );
 
 // Graze Mechanics

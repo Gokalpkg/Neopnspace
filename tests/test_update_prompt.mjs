@@ -65,3 +65,4 @@ assert.ok(gameJs.includes('checkAppUpdate(options'), 'game.js must expose checkA
 console.log('PASS: game.js is properly integrated with update checking.');
 
 console.log('ALL TESTS PASSED SUCCESSFULLY! (4/4)');
+process.exit(0);

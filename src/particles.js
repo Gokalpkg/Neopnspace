@@ -78,6 +78,8 @@ export class ParticleSystem {
     this.sectorEmbers = [];
     this.auroraTime = 0;
     this.warpTimer = 0;
+    this.bgFlowSpeed = 1.0;
+    this.targetBgFlowSpeed = 1.0;
     this.hitstopTimer = 0;
     this.screenFlashAlpha = 0;
     this.screenFlashColor = '#ffffff';
@@ -592,6 +594,10 @@ export class ParticleSystem {
       if (this.warpTimer < 0) this.warpTimer = 0;
     }
 
+    // Yay-amortisör (lerp) yumuşak ivmelenme / motor freni geçişi
+    const flowLerp = Math.min(1.0, 0.065 * dt);
+    this.bgFlowSpeed += (this.targetBgFlowSpeed - this.bgFlowSpeed) * flowLerp;
+
     if (this.screenFlashAlpha > 0) {
       this.screenFlashAlpha -= 0.05 * dt;
       if (this.screenFlashAlpha < 0) this.screenFlashAlpha = 0;
@@ -602,8 +608,17 @@ export class ParticleSystem {
       if (this.chromaticPulse < 0) this.chromaticPulse = 0;
     }
 
+    // Gezegenleri kaydır
+    for (let p of this.planets) {
+      p.y += (p.speed || 0.15) * this.bgFlowSpeed * dt;
+      if (p.y - p.radius > height + 60) {
+        p.y = -p.radius - 80;
+        p.x = Math.random() * width;
+      }
+    }
+
     // Nebulaları kaydır
-    const nebSpeedMult = this.warpTimer > 0 ? 4.0 : 1.0;
+    const nebSpeedMult = (this.warpTimer > 0 ? 4.0 : 1.0) * this.bgFlowSpeed;
     for (let neb of this.nebulae) {
       neb.y += neb.vy * nebSpeedMult * dt;
       if (neb.y - neb.radius > height) {
@@ -612,8 +627,8 @@ export class ParticleSystem {
       }
     }
 
-    // Yıldızları kaydır (Warp sırasında hiper hız)
-    const starSpeedMult = this.warpTimer > 0 ? 20 : 1.0;
+    // Yıldızları kaydır (Warp sırasında hiper hız, normalde dinamik adaptif hız)
+    const starSpeedMult = (this.warpTimer > 0 ? 20 : 1.0) * this.bgFlowSpeed;
     for (let star of this.stars) {
       star.y += star.speed * starSpeedMult * dt;
       if (star.y > height) {
@@ -626,7 +641,7 @@ export class ParticleSystem {
     if (this.sectorEmbers && this.sectorEmbers.length > 0) {
       for (let emb of this.sectorEmbers) {
         emb.x += emb.vx * dt + Math.sin((emb.waveOffset || 0) + (this.auroraTime || 0)) * 0.35;
-        emb.y += emb.vy * dt;
+        emb.y += emb.vy * dt * this.bgFlowSpeed;
         if (emb.y < -15) {
           emb.y = height + 10;
           emb.x = Math.random() * width;
@@ -819,8 +834,9 @@ export class ParticleSystem {
       }
     }
 
-    // 2. Retro-Pixel Yıldızlar (3 Katmanlı 8-Bit Parallaks & Çapraz Yıldız Parıltıları)
+    // 2. Retro-Pixel Yıldızlar (Dinamik Motion-Blur & Hız Çizgileri)
     const isWarp = this.warpTimer > 0;
+    const flow = this.bgFlowSpeed || 1.0;
     const now = Date.now() * 0.003;
     for (let star of this.stars) {
       if (isWarp) {
@@ -828,6 +844,16 @@ export class ParticleSystem {
         ctx.strokeStyle = star.color || '#ffffff';
         ctx.lineWidth = Math.max(1.5, star.size);
         ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(star.x, star.y);
+        ctx.lineTo(star.x, star.y + streakLen);
+        ctx.stroke();
+      } else if (flow > 1.15) {
+        // Dinamik uzayan yıldız kuyrukları (Hız esnemesi)
+        const streakLen = Math.min(70, (flow - 1.15) * star.speed * 7.5);
+        ctx.strokeStyle = (flow > 2.2) ? '#00f0ff' : (star.color || '#ffffff');
+        ctx.lineWidth = Math.max(1.2, star.size);
+        ctx.globalAlpha = Math.min(0.92, star.baseAlpha + (flow - 1.0) * 0.12);
         ctx.beginPath();
         ctx.moveTo(star.x, star.y);
         ctx.lineTo(star.x, star.y + streakLen);
@@ -856,6 +882,34 @@ export class ParticleSystem {
           ctx.fillRect(sx, sy, 1.5, 1.5);
         }
       }
+    }
+
+    // Kenar Neon Hız Çizgileri (Edge Speed-Lines) - flow > 2.15 olduğunda
+    if (flow > 2.15) {
+      const width = ctx.canvas.width;
+      const height = ctx.canvas.height;
+      const lineAlpha = Math.min(0.45, (flow - 2.15) * 0.3);
+      ctx.save();
+      ctx.strokeStyle = '#00f0ff';
+      ctx.globalAlpha = lineAlpha;
+      ctx.lineWidth = 1.2;
+      for (let s = 0; s < 4; s++) {
+        // Sol kenar
+        const lx = 8 + s * 9;
+        const ly = ((Date.now() * 0.8 + s * 140) % height);
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx, ly + 40 + s * 15);
+        ctx.stroke();
+        // Sağ kenar
+        const rx = width - (8 + s * 9);
+        const ry = ((Date.now() * 0.8 + (s + 2) * 110) % height);
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx, ry + 40 + s * 15);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // 3. Şok Dalgaları (Zarif Neon Genişleme Halkaları)

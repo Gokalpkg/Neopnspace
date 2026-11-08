@@ -72,14 +72,18 @@ export const XP_CURVE = {
 };
 
 export const DIFFICULTY_CURVE = {
-  lin: 0.70,
-  quad: 0.18,
-  stageGrowth: 1.10,
+  lin: 1.35,        // Eski: 0.70
+  quad: 0.55,       // Eski: 0.18
+  cubic: 0.12,      // YENİ: 2. dakikadan sonra sert tırmanış
+  stageGrowth: 1.22, // Eski: 1.10 (Her bölüm %22 daha ölümcül)
   calcDifficulty(gameMinutes, stage = 1, isStorm = false) {
     const m = Math.max(0, gameMinutes);
-    const timeScale = 1 + this.lin * m + this.quad * m * m;
-    const stageScale = isStorm ? 1 : Math.pow(this.stageGrowth, Math.max(0, stage - 1));
-    return timeScale * stageScale;
+    const timeScale = 1 + this.lin * m + this.quad * m * m + this.cubic * Math.pow(m, 3);
+    // Her 45 saniyede bir "Zorluk Duvarı" çarpanı (Gear Check)
+    const wallTier = Math.floor((m * 60) / 45);
+    const wallMult = Math.pow(1.18, wallTier);
+    const stageScale = isStorm ? 1.15 : Math.pow(this.stageGrowth, Math.max(0, stage - 1));
+    return timeScale * wallMult * stageScale;
   }
 };
 
@@ -92,21 +96,21 @@ export const ENEMY_BASE_HP = {
   kamikaze: 16,
   dive_bomber: 24,
   tether_drone: 18,
-  cruiser: 75,
-  shield_vanguard: 58,
-  elite_scout: 85,
+  cruiser: 130,          // was 75 -> 130
+  shield_vanguard: 110,   // was 58 -> 110
+  elite_scout: 140,       // was 85 -> 140
   cargo_freighter: 50,
   cosmic_swarmer: 1,
   swarmer: 1
 };
 
 export const BOSS_ROSTER_HP = {
-  boss_vanguard: 380,
-  boss_dreadnought: 650,
-  boss_nebula: 980,
-  boss_titan: 1350,
-  boss_chrono: 1800,
-  boss_apex: 2400
+  boss_vanguard: 750,      // was 380 -> 750
+  boss_dreadnought: 1400,  // was 650 -> 1400
+  boss_nebula: 2200,       // was 980 -> 2200
+  boss_titan: 3400,        // was 1350 -> 3400
+  boss_chrono: 5000,       // was 1800 -> 5000
+  boss_apex: 7500          // was 2400 -> 7500
 };
 
 export const CARD_RARITY = {
@@ -221,69 +225,69 @@ export const SHIP_BALANCE = {
 };
 
 // Atölye (Tech Workshop) Hissedilir Güç Artışı & Üstel Maliyet Tablosu
-// Çaylak dostu başlangıç (50 Kristal): İlk elde ölen oyuncu bile en az 1 kalıcı yükseltme alabilir!
+// 25 Seviyeli Derin İlerleme & Her 5 Seviyede Alt-Kademe Çarpan Bonusu
 export const TECH_WORKSHOP_CONFIG = {
   damageBoost: {
     baseCost: 50,
-    costMult: 1.25,
-    maxLevel: 10,
-    stepPct: 6, // Her seviyede +%6 Hasar (Max +%60)
+    costMult: 1.22,
+    maxLevel: 25,
+    stepPct: 6, // Her seviyede +%6 Hasar (Max +%150)
     perLevelMult: 0.06,
-    costs: ECONOMY_FORMULAS.generateCostLadder(50, 10, 1.25),
+    costs: ECONOMY_FORMULAS.generateCostLadder(50, 25, 1.22),
     scoreImpact: '+%6'
   },
   critChance: {
     baseCost: 60,
-    costMult: 1.25,
-    maxLevel: 10,
-    stepPct: 3, // Her seviyede +%3 Kritik Şansı (Max +%30)
+    costMult: 1.22,
+    maxLevel: 25,
+    stepPct: 3, // Her seviyede +%3 Kritik Şansı (Max +%75)
     perLevelAdd: 0.03,
-    costs: ECONOMY_FORMULAS.generateCostLadder(60, 10, 1.25),
+    costs: ECONOMY_FORMULAS.generateCostLadder(60, 25, 1.22),
     scoreImpact: '+%3'
   },
   shieldMax: {
     baseCost: 45,
-    costMult: 1.25,
-    maxLevel: 10,
+    costMult: 1.22,
+    maxLevel: 25,
     stepFlat: 15, // Her seviyede +15 Kalkan
     perLevelFlat: 15,
-    costs: ECONOMY_FORMULAS.generateCostLadder(45, 10, 1.25),
+    costs: ECONOMY_FORMULAS.generateCostLadder(45, 25, 1.22),
     scoreImpact: '+15s'
   },
   hullMax: {
     baseCost: 40,
-    costMult: 1.25,
-    maxLevel: 10,
+    costMult: 1.22,
+    maxLevel: 25,
     stepFlat: 20, // Her seviyede +20 Maksimum Gövde Canı
     perLevelFlat: 20,
-    costs: ECONOMY_FORMULAS.generateCostLadder(40, 10, 1.25),
+    costs: ECONOMY_FORMULAS.generateCostLadder(40, 25, 1.22),
     scoreImpact: '+20'
   },
   magnet: {
     baseCost: 40,
-    costMult: 1.25,
-    maxLevel: 8,
+    costMult: 1.22,
+    maxLevel: 20,
     stepFlat: 18, // Her seviyede +18px Çekim Alanı
     perLevelFlat: 18,
-    costs: ECONOMY_FORMULAS.generateCostLadder(40, 8, 1.25),
+    costs: ECONOMY_FORMULAS.generateCostLadder(40, 20, 1.22),
     scoreImpact: '+18'
   },
   crystalBoost: {
     baseCost: 70,
-    costMult: 1.25,
-    maxLevel: 8,
+    costMult: 1.22,
+    maxLevel: 20,
     stepPct: 8, // Her seviyede +%8 Kristal Kazancı
     perLevelMult: 0.08,
-    costs: ECONOMY_FORMULAS.generateCostLadder(70, 8, 1.25),
+    costs: ECONOMY_FORMULAS.generateCostLadder(70, 20, 1.22),
     scoreImpact: '+%8'
   },
   reactorCharge: {
     baseCost: 65,
-    costMult: 1.25,
-    maxLevel: 6,
+    costMult: 1.22,
+    maxLevel: 20,
     stepPct: 10, // Her seviyede +%10 Overdrive Şarj Hızı
     perLevelMult: 0.10,
-    costs: ECONOMY_FORMULAS.generateCostLadder(65, 6, 1.25),
+    costs: ECONOMY_FORMULAS.generateCostLadder(65, 20, 1.22),
     scoreImpact: '+%10'
   },
   rerollCount: {
@@ -306,59 +310,171 @@ export const TECH_WORKSHOP_CONFIG = {
   }
 };
 
-// Kesintisiz ve Doyurucu Düşman Doğum (Spawn) Akış Eğrisi
-// "Neredeyse hiç düşman gelmiyor" sorununu kökünden çözen, ilk saniyeden itibaren aktif tempo
+// Kesintisiz, Saldırgan ve Yoğun Düşman Doğum (Spawn) Akış Eğrisi
 export const SPAWN_PACING = {
   getClassicPacing(gameTime, playerLevel) {
-    if (gameTime < 12) {
-      return { interval: 18, speedMult: 0.88, maxEnemies: 45 };
-    }
-    if (gameTime < 28 || playerLevel <= 2) {
-      return { interval: 16, speedMult: 0.94, maxEnemies: 48 };
-    }
-    if (playerLevel === 3 || gameTime < 50) {
-      return { interval: 14, speedMult: 1.02, maxEnemies: 52 };
-    }
-    if (gameTime < 85) {
-      return { interval: 13, speedMult: 1.08, maxEnemies: 56 };
-    }
+    if (gameTime < 10) return { interval: 13, speedMult: 1.05, maxEnemies: 55 };
+    if (gameTime < 25) return { interval: 11, speedMult: 1.18, maxEnemies: 65 };
+    if (gameTime < 45) return { interval: 9,  speedMult: 1.32, maxEnemies: 75 };
+    if (gameTime < 75) return { interval: 8,  speedMult: 1.50, maxEnemies: 85 };
     return {
-      interval: Math.max(10, 14 - Math.floor((gameTime - 85) * 0.12)),
-      speedMult: Math.min(1.42, 1.10 + (gameTime - 85) * 0.004),
-      maxEnemies: 60
+      interval: Math.max(5, 8 - Math.floor((gameTime - 75) * 0.08)),
+      speedMult: Math.min(2.35, 1.55 + (gameTime - 75) * 0.008),
+      maxEnemies: 95
     };
   },
   getStormPacing(gameTime) {
-    if (gameTime < 12) {
-      return { interval: 16, speedMult: 0.90, maxEnemies: 45 };
-    }
-    if (gameTime < 30) {
-      return { interval: 14, speedMult: 0.98, maxEnemies: 48 };
-    }
-    if (gameTime < 60) {
-      return { interval: 12, speedMult: 1.08, maxEnemies: 52 };
-    }
-    if (gameTime < 100) {
-      return { interval: 11, speedMult: 1.18, maxEnemies: 56 };
-    }
+    if (gameTime < 10) return { interval: 11, speedMult: 1.15, maxEnemies: 55 };
+    if (gameTime < 25) return { interval: 9, speedMult: 1.28, maxEnemies: 65 };
+    if (gameTime < 45) return { interval: 7, speedMult: 1.45, maxEnemies: 75 };
+    if (gameTime < 75) return { interval: 6, speedMult: 1.68, maxEnemies: 85 };
     return {
-      interval: Math.max(9, 12 - Math.floor((gameTime - 100) * 0.10)),
-      speedMult: Math.min(1.60, 1.22 + (gameTime - 100) * 0.004),
-      maxEnemies: 60
+      interval: Math.max(4, 6 - Math.floor((gameTime - 75) * 0.08)),
+      speedMult: Math.min(2.50, 1.75 + (gameTime - 75) * 0.008),
+      maxEnemies: 95
     };
   }
 };
 
-// === TEMEL OYUNCU ERGONOMİSİ VE STAT YAPILANDIRMASI ===
+// === TEMEL OYUNCU ERGONOMİSİ VE STAT YAPILANDIRMASI (BAŞLANGIÇ KIRILGANLIĞI) ===
 export const PLAYER_BASE_CONFIG = {
-  baseHp: 100,
-  baseShield: 100,
+  baseHp: 60,                // Eski: 100
+  baseShield: 40,            // Eski: 100 (Toplam Başlangıç EHP: 100)
   baseSpeed: 4.2,
   baseMagnet: 130,
   touchYOffset: -46, // Parmağın gemiyi kapatmasını önleyen dikey ofset
   grazeRadiusBonus: 18,
-  invulnerableTimeOnHit: 60 // 1 saniye
+  invulnerableTimeOnHit: 20  // Eski: 60 (~0.33 sn dokunulmazlık)
 };
+
+// === MODÜLER GEMİ EKLENTİLERİ (SHIP AUGMENTS / PLUGINS — 12 EKLENTİ) ===
+export const SHIP_AUGMENTS = [
+  // 1. Hücum Çipleri (Offensive Slot)
+  {
+    id: 'overcharge_barrel',
+    slot: 'offensive',
+    name: 'Overcharge Namlu',
+    desc: 'Ateş hızı +%35 artar, ancak geminin aldığı hasar +%15 artar.',
+    statTag: '+%35 HIZ / +%15 HASAR',
+    cost: 80,
+    color: '#ff0055',
+    icon: 'fire'
+  },
+  {
+    id: 'kinetic_graze_coil',
+    slot: 'offensive',
+    name: 'Kinetik Sıyırma Bobini',
+    desc: 'Mermi sıyırma (Graze) 0.8 sn boyunca ana silah hasarını 2 katına çıkarır.',
+    statTag: '2x SIYIRMA HASARI',
+    cost: 160,
+    color: '#00f0ff',
+    icon: 'speed'
+  },
+  {
+    id: 'armor_piercing_plasma',
+    slot: 'offensive',
+    name: 'Zırh Delici Plazma',
+    desc: 'Bosslara ve Elit düşman gemilerine karşı +%45 fazladan hasar verir.',
+    statTag: '+%45 BOSS HASARI',
+    cost: 250,
+    color: '#ffd700',
+    icon: 'target'
+  },
+  {
+    id: 'supernova_accelerator',
+    slot: 'offensive',
+    name: 'Süpernova Hızlandırıcı',
+    desc: 'Kritik vuruş hasar çarpanını 1.5x değerinden 2.2x değerine yükseltir.',
+    statTag: '2.2x KRİTİK HASAR',
+    cost: 320,
+    color: '#bf5af2',
+    icon: 'energy'
+  },
+
+  // 2. Çekirdek Modülleri (Core Slot)
+  {
+    id: 'cryo_core',
+    slot: 'core',
+    name: 'Kriyo-Çekirdek',
+    desc: 'Kritik vuruşlar vurulan düşmanları 1.5 saniye boyunca %30 yavaşlatır.',
+    statTag: '%30 DÜŞMAN YAVAŞLATMA',
+    cost: 100,
+    color: '#38bdf8',
+    icon: 'shield'
+  },
+  {
+    id: 'blood_harvester',
+    slot: 'core',
+    name: 'Kanlı Hasatçı',
+    desc: 'Her 25 düşman imhasında +4 Gövde Canı tamir edilir, başlangıç kalkanı %50 azalır.',
+    statTag: '+4 HP ONARIM / -%50 KALKAN',
+    cost: 180,
+    color: '#ff007f',
+    icon: 'hull'
+  },
+  {
+    id: 'hyper_magnet_core',
+    slot: 'core',
+    name: 'Hiper-Mıknatıs Çekirdeği',
+    desc: 'Toplanan kristaller %40 daha fazla XP verir ve çekim menzili +35px artar.',
+    statTag: '+%40 XP & +35px ÇEKİM',
+    cost: 120,
+    color: '#05ffa1',
+    icon: 'magnet'
+  },
+  {
+    id: 'reactive_last_stand',
+    slot: 'core',
+    name: 'Son Nefes Çekirdeği',
+    desc: 'Ölümcül darbede 1 HP ile hayatta kal (koşu başına 1 kez) ve etrafındaki mermileri buharlaştır.',
+    statTag: '1 HP SON NEFES SİGORTASI',
+    cost: 350,
+    color: '#ffbe0b',
+    icon: 'shield'
+  },
+
+  // 3. İtki Eklentileri (Thruster Slot)
+  {
+    id: 'warp_thruster',
+    slot: 'thruster',
+    name: 'Warp İtki Bobini',
+    desc: 'Gemi hareket hızı +%20 artar ve sıyırma (Graze) tespit menzili +15px genişler.',
+    statTag: '+%20 HIZ & +15px SIYIRMA',
+    cost: 90,
+    color: '#00f0ff',
+    icon: 'speed'
+  },
+  {
+    id: 'afterburner_blast',
+    slot: 'thruster',
+    name: 'Art Yakıcı Plazması',
+    desc: 'Gemi manevra yaparken motor alevi düşman mermilerini eriten mikroskobik plazma püskürtür.',
+    statTag: 'MERMİ BUHARLAŞTIRAN ALEV',
+    cost: 220,
+    color: '#ff5500',
+    icon: 'fire'
+  },
+  {
+    id: 'defensive_phase_shifter',
+    slot: 'thruster',
+    name: 'Faz Kaydırıcı',
+    desc: 'Her 5 mermi sıyırmada (Graze) gemi 0.8 sn boyunca hasarsız kuantum fazına girer.',
+    statTag: 'SIYIRMA İLE FAZ KALKANI',
+    cost: 280,
+    color: '#a855f7',
+    icon: 'shield'
+  },
+  {
+    id: 'chronos_impeller',
+    slot: 'thruster',
+    name: 'Krono Çarkı',
+    desc: 'Gövde hasarı alındığında uzay-zaman 1.2 sn boyunca %70 yavaşlar, kaçış koridoru açar.',
+    statTag: 'HASARDA %70 SLOW-MO',
+    cost: 380,
+    color: '#ffd700',
+    icon: 'freeze'
+  }
+];
 
 // === MERKEZİ DÜŞME ORANLARI VE ŞANS ÇARPANLARI ===
 export const DROP_RATES = {

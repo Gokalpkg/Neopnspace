@@ -396,6 +396,8 @@ export class Enemy {
     this.y = y;
     this.type = type; // 'asteroid_l', 'asteroid_m', 'asteroid_s', 'scout', 'cruiser', 'boss_*'
     this.sector = sector || Enemy.currentSector || 'void';
+    this.speedMultiplier = speedMultiplier || 1.0;
+    this.cryoSlowTimer = 0;
     this.toRemove = false;
     this.isBoss = type === 'boss' || type.startsWith('boss_');
     this.hitFlash = 0;
@@ -791,6 +793,10 @@ export class Enemy {
       this.slowTimer -= dt;
       dt *= 0.4;
     }
+    if (this.cryoSlowTimer > 0) {
+      this.cryoSlowTimer -= dt;
+      dt *= 0.70; // %30 yavaşlatma (Kriyo-Çekirdek)
+    }
     if (this.isPrimedForDomino) {
       this.x += (Math.random() - 0.5) * 3.2 * dt;
       this.y += (Math.random() - 0.5) * 3.2 * dt;
@@ -998,116 +1004,116 @@ export class Enemy {
 
         if (this.type === 'boss_vanguard') {
           if (this.phase === 2) {
-            this.shootTimer = 54;
+            this.shootTimer = 35; // was 54
             for (let s = 0; s < 4; s++) {
               const sAng = this.spiralAngle + (s * Math.PI / 2);
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 18, sAng, 3.2, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 18, sAng, 4.4, this.type));
             }
             for (let offset of [-0.28, 0, 0.28]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 28, this.y + 18, baseAngle + offset, 3.4, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 28, this.y + 18, baseAngle + offset, 4.8, this.type));
             }
           } else {
-            this.shootTimer = 66;
+            this.shootTimer = 42; // was 66
             for (let offset of [-0.22, 0, 0.22]) {
-              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 18, this.y + 18, baseAngle + offset + Math.sin(this.spiralAngle) * 0.08, 3.2, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 18, this.y + 18, baseAngle + offset + Math.sin(this.spiralAngle) * 0.08, 4.2, this.type));
             }
           }
         } else if (this.type === 'boss_dreadnought' || this.type === 'boss') {
           if (this.phase === 2) {
-            this.shootTimer = 54;
+            this.shootTimer = 35; // was 54
             this.spiralAngle += 0.38;
             for (let s = 0; s < 5; s++) {
               const ang = this.spiralAngle + (s * Math.PI * 2 / 5);
               if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
               if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 3.4, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 4.6, this.type));
             }
-            enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 22, baseAngle, 3.6, this.type));
+            enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 22, baseAngle, 4.8, this.type));
           } else {
-            this.shootTimer = 65;
+            this.shootTimer = 42; // was 65
             for (let offset of [-0.24, 0, 0.24]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 3.2, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 4.4, this.type));
             }
           }
         } else if (this.type === 'boss_nebula') {
           if (this.phase === 2) {
-            this.shootTimer = 52;
+            this.shootTimer = 34; // was 52
             this.spiralAngle += 0.45;
             for (let s = 0; s < 6; s++) {
               const ang = this.spiralAngle + (s * Math.PI / 3);
               if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
               if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 3.4, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 4.6, this.type));
             }
             if (!this.leftPodDestroyed) {
-              enemyProjectiles.push(new EnemyProjectile(this.x - 15, this.y + 20, baseAngle - 0.08, 3.7, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x - 15, this.y + 20, baseAngle - 0.08, 5.0, this.type));
             }
             if (!this.rightPodDestroyed) {
-              enemyProjectiles.push(new EnemyProjectile(this.x + 15, this.y + 20, baseAngle + 0.08, 3.7, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x + 15, this.y + 20, baseAngle + 0.08, 5.0, this.type));
             }
           } else {
-            this.shootTimer = 66;
+            this.shootTimer = 42; // was 66
             for (let offset of [-0.3, -0.1, 0.1, 0.3]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 3.2, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 4.4, this.type));
             }
           }
         } else if (this.type === 'boss_titan') {
           if (this.phase === 2) {
-            this.shootTimer = 50;
+            this.shootTimer = 32; // was 50
             for (let s = 0; s < 8; s++) {
               const ang = (s * Math.PI / 4) + (Math.random() * 0.1);
               if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
               if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 3.3, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 4.5, this.type));
             }
           } else {
-            this.shootTimer = 64;
+            this.shootTimer = 42; // was 64
             for (let offset of [-0.35, 0, 0.35]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 3.2, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 4.4, this.type));
             }
           }
         } else if (this.type === 'boss_chrono') {
           if (this.phase === 2) {
-            this.shootTimer = 48;
+            this.shootTimer = 30; // was 48
             this.spiralAngle += 0.52;
             for (let s = 0; s < 8; s++) {
               const ang = this.spiralAngle + (s * Math.PI / 4);
               if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
               if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 3.5, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 4.8, this.type));
             }
           } else {
-            this.shootTimer = 62;
+            this.shootTimer = 40; // was 62
             for (let offset of [-0.36, -0.18, 0, 0.18, 0.36]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 3.3, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 4.5, this.type));
             }
           }
         } else if (this.type === 'boss_apex') {
           if (this.phase === 2) {
-            this.shootTimer = 46;
+            this.shootTimer = 28; // was 46
             this.spiralAngle += 0.42;
             for (let s = 0; s < 9; s++) {
               const ang = this.spiralAngle + (s * Math.PI * 2 / 9);
               if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
               if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 3.6, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 5.0, this.type));
             }
           } else {
-            this.shootTimer = 60;
+            this.shootTimer = 38; // was 60
             for (let offset of [-0.28, -0.1, 0.1, 0.28]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 3.4, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 4.6, this.type));
             }
           }
         }
@@ -1134,16 +1140,17 @@ export class Enemy {
       }
 
       if (this.y > 25 && enemyProjectiles) {
-        this.shootTimer = (this.shootTimer || 180) - dt;
-        this.isTelegraphing = (this.shootTimer <= 36 && this.shootTimer > 0);
+        this.shootTimer = (this.shootTimer || 120) - dt;
+        this.isTelegraphing = (this.shootTimer <= 20 && this.shootTimer > 0);
         this.targetAngle = Math.atan2(playerY - this.y, playerX - this.x);
         if (this.shootTimer <= 0) {
-          if (enemyProjectiles.length >= 24) {
-            this.shootTimer = 60 + Math.random() * 30;
+          if (enemyProjectiles.length >= 75) {
+            this.shootTimer = 35 + Math.random() * 20;
           } else {
-            this.shootTimer = 240 + Math.random() * 60; // 4 - 5 saniye yeniden dolum
-            for (let offset of [-0.14, 0, 0.14]) {
-              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 18, this.y + 18, this.targetAngle + offset, 2.4, this.type));
+            this.shootTimer = 95 + Math.random() * 35; // 1.5 - 2.1 saniye hızlı dolum
+            const spd = 3.8 * (this.speedMultiplier || 1.0);
+            for (let offset of [-0.28, -0.14, 0, 0.14, 0.28]) {
+              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 18, this.y + 18, this.targetAngle + offset, spd, this.type));
             }
           }
         }
@@ -1159,15 +1166,17 @@ export class Enemy {
         }
       }
       if (this.y > 25 && enemyProjectiles) {
-        this.shootTimer = (this.shootTimer || 220) - dt;
-        this.isTelegraphing = (this.shootTimer <= 36 && this.shootTimer > 0);
+        this.shootTimer = (this.shootTimer || 130) - dt;
+        this.isTelegraphing = (this.shootTimer <= 20 && this.shootTimer > 0);
         this.targetAngle = Math.atan2(playerY - this.y, playerX - this.x);
         if (this.shootTimer <= 0) {
-          if (enemyProjectiles.length >= 24) {
-            this.shootTimer = 60 + Math.random() * 30;
+          if (enemyProjectiles.length >= 75) {
+            this.shootTimer = 40 + Math.random() * 20;
           } else {
-            this.shootTimer = 260 + Math.random() * 60; // 4.3 - 5.3 saniye yeniden dolum
-            enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 14, this.targetAngle, 2.2, this.type));
+            this.shootTimer = 110 + Math.random() * 30; // 1.8 - 2.3 saniye hızlı dolum
+            const spd = 3.6 * (this.speedMultiplier || 1.0);
+            enemyProjectiles.push(new EnemyProjectile(this.x - 10, this.y + 14, this.targetAngle - 0.08, spd, this.type));
+            enemyProjectiles.push(new EnemyProjectile(this.x + 10, this.y + 14, this.targetAngle + 0.08, spd, this.type));
           }
         }
       }
@@ -1198,22 +1207,18 @@ export class Enemy {
       }
     } else if (this.type === 'escort_fighter') {
       this.lifeTimer = (this.lifeTimer || 0) + dt;
-      // Güdümlü Muhafız / Sürü Avcısı: Oyuncunun yönüne doğru süzülür, mermi atmaz
+      // Güdümlü Muhafız / Kamikaze Avcısı: Oyuncunun yönüne doğru süzülür, doğrudan dalar
       const targetAngle = Math.atan2(playerY - this.y, playerX - this.x);
       let diff = targetAngle - this.angle;
       while (diff < -Math.PI) diff += Math.PI * 2;
       while (diff > Math.PI) diff -= Math.PI * 2;
-      this.angle += diff * Math.min(1, 0.045 * dt);
+      this.angle += diff * Math.min(1, 0.055 * dt);
 
       this.x += Math.cos(this.angle) * this.speed * dt;
       this.y += Math.sin(this.angle) * this.speed * dt;
 
-      // Ekran altına kaçamaz, oyuncunun etrafında döner ama sonsuza kadar takılmaz
-      if (this.y > screenHeight - 65) {
-        this.y = screenHeight - 65;
-        this.angle = -Math.PI / 2;
-      }
-      if (this.lifeTimer > 450) {
+      // Ekran alt sınırı kaldırıldı: oyuncunun üzerine tam dalış yapar
+      if (this.y > screenHeight + 40 || this.x < -60 || this.x > screenWidth + 60 || this.lifeTimer > 450) {
         this.toRemove = true;
       }
     } else if (this.type === 'elite_scout') {
@@ -1230,16 +1235,17 @@ export class Enemy {
       }
 
       if (this.y > 20 && enemyProjectiles) {
-        this.shootTimer = (this.shootTimer || 200) - dt;
-        this.isTelegraphing = (this.shootTimer <= 36 && this.shootTimer > 0);
+        this.shootTimer = (this.shootTimer || 100) - dt;
+        this.isTelegraphing = (this.shootTimer <= 20 && this.shootTimer > 0);
         this.targetAngle = Math.atan2(playerY - this.y, playerX - this.x);
         if (this.shootTimer <= 0) {
-          if (enemyProjectiles.length >= 24) {
-            this.shootTimer = 50 + Math.random() * 25;
+          if (enemyProjectiles.length >= 75) {
+            this.shootTimer = 30 + Math.random() * 20;
           } else {
-            this.shootTimer = 220 + Math.random() * 50; // 3.6 - 4.5 saniye yeniden dolum
-            enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 14, this.targetAngle - 0.12, 2.5, this.type));
-            enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 14, this.targetAngle + 0.12, 2.5, this.type));
+            this.shootTimer = 85 + Math.random() * 30; // 1.4 - 1.9 saniye yeniden dolum
+            const spd = 4.2 * (this.speedMultiplier || 1.0);
+            enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 14, this.targetAngle - 0.12, spd, this.type));
+            enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 14, this.targetAngle + 0.12, spd, this.type));
           }
         }
       }
