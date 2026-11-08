@@ -716,6 +716,33 @@
     </div>
 
 
+    <!-- Uygulama Güncelleme (App Update) Modalı -->
+    <div id="update-prompt-modal" class="modal-overlay hidden" style="z-index: 10020;">
+      <div class="modal-card update-prompt-card" style="max-width: 340px; text-align: center;">
+        <div class="modal-icon" style="margin-bottom: 8px;">
+          <svg class="pixel-icon pixel-icon-xxl" viewBox="0 0 16 16">
+            <path d="M7 1h2v7h3l-4 5-4-5h3V1z" fill="#00f0ff"/>
+            <rect x="2" y="14" width="12" height="2" fill="#ffd700"/>
+          </svg>
+        </div>
+        <h2 class="game-title" style="color: #00f0ff; font-size: 1.3rem; margin-bottom: 2px;" data-i18n="update_title">YENİ SÜRÜM MEVCUT!</h2>
+        <div style="font-size: 0.8rem; color: #94a3b8; margin-bottom: 6px;" data-i18n="update_sub">YILDIZ FİLOSU GÜNCELLEMESİ</div>
+        <div id="update-version-badge" style="display: inline-block; padding: 3px 10px; margin-bottom: 12px; background: rgba(0, 240, 255, 0.1); border: 1px solid rgba(0, 240, 255, 0.4); border-radius: 12px; font-size: 0.78rem; font-weight: bold; color: #ffd700;">
+          <span id="update-current-ver">v1.8.6</span> &rarr; <span id="update-latest-ver" style="color: #00f0ff;">v1.8.7</span>
+        </div>
+        <p style="font-size: 0.84rem; color: #e2e8f0; line-height: 1.45; margin-bottom: 16px;" data-i18n="update_msg">
+          Yeni özellikler, performans optimizasyonları ve dengelemeler içeren yeni bir sürüm yayınlandı. En iyi deneyim ve yeni içerikler için şimdi güncelle!
+        </p>
+
+        <button id="btn-update-now" class="neon-btn pulse" style="width: 100%; margin-bottom: 8px;" type="button" data-i18n="update_btn_action">
+          GÜNCELLE (PLAY STORE)
+        </button>
+        <button id="btn-update-later" class="neon-btn-secondary" style="width: 100%;" type="button" data-i18n="update_btn_later">
+          ERTELE
+        </button>
+      </div>
+    </div>
+
     <!-- Global Lider Tablosu (Leaderboard) Modalı -->
     <div id="leaderboard-modal" class="modal-overlay hidden">
       <div class="modal-card leaderboard-card">

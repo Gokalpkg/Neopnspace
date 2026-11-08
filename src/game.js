@@ -12,6 +12,7 @@ import { EventBus } from './events.js';
 import { ChestVfxController, LegendaryChestOverlay, CHEST_TIERS } from './chest-vfx-controller.js';
 import { notifications } from './notifications.js';
 import { initLeaderboard, submitScoreToFirestore, fetchTopScoresFromFirestore, updatePlayerProfileInFirestore, PGS_CONFIG, getPlayerUid, unlockPlayGamesAchievement, incrementPlayGamesAchievement, showPlayGamesAchievements } from './leaderboard.js';
+import { checkAppUpdate, showUpdateModal } from './update-checker.js';
 
 if (typeof window !== 'undefined') {
   window.BalanceConfig = {
@@ -1127,9 +1128,14 @@ class Game {
     this.updateHighScoreDisplay();
     this.updateLevelDisplay();
     this.checkFirstTimeWelcome();
+    this.checkAppUpdate();
   }
 
-  checkFirstTimeWelcome() {
+  checkAppUpdate(options = {}) {
+    checkAppUpdate(this, options);
+  }
+
+    checkFirstTimeWelcome() {
     const flights = (this.pilotStats && this.pilotStats.totalFlights) || parseInt(localStorage.getItem('neon_games_played') || '0', 10);
     // Sıfır Sürtünmeli İlk Giriş (Flight 0): Uçuş yapılmadan önce pop-up gösterilmez.
     if (flights === 0) return;
@@ -1402,6 +1408,7 @@ class Game {
           sounds.startBGM();
         } else if (this.state === 'MENU') {
           this.checkOfflineEarnings();
+          this.checkAppUpdate();
         }
       }
     });
@@ -1431,6 +1438,7 @@ class Game {
               sounds.startBGM();
             } else if (this.state === 'MENU') {
               this.checkOfflineEarnings();
+              this.checkAppUpdate();
             }
           }
         });
