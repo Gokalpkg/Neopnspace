@@ -5,8 +5,8 @@ import { t } from './i18n.js';
 import { sounds } from './audio.js';
 import { vibrate } from './vibration.js';
 
-export const APP_CURRENT_VERSION = '1.8.6';
-export const APP_CURRENT_VERSION_CODE = 64;
+export const APP_CURRENT_VERSION = '1.8.7';
+export const APP_CURRENT_VERSION_CODE = 65;
 export const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.kaunos.neonspace';
 export const PLAY_STORE_MARKET_URI = 'market://details?id=com.kaunos.neonspace';
 
