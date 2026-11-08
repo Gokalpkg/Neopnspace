@@ -582,6 +582,55 @@
       transform: scale(0.96);
     }
 
+    /* DEFEAT / RAGE HOOK END-CARD */
+    .defeat-card {
+      border-color: var(--neon-pink) !important;
+      box-shadow: 0 0 35px rgba(255, 0, 85, 0.45) !important;
+    }
+    .defeat-badge {
+      background: rgba(255, 0, 85, 0.18);
+      border: 1px solid var(--neon-pink);
+      color: #ff3366;
+      font-size: 0.75rem;
+      font-weight: 900;
+      padding: 4px 14px;
+      border-radius: 999px;
+      letter-spacing: 1.5px;
+      text-shadow: 0 0 8px #ff0055;
+    }
+    .defeat-title {
+      font-size: 1.45rem;
+      font-weight: 900;
+      color: #ffffff;
+      letter-spacing: 1.4px;
+      text-shadow: 0 0 16px #ff0055;
+    }
+    .defeat-subtitle {
+      font-size: 0.76rem;
+      color: #fca5a5;
+      font-family: 'Outfit', sans-serif;
+      line-height: 1.35;
+      margin: -2px 8px 4px 8px;
+    }
+    .defeat-cta-btn {
+      width: 100%;
+      background: linear-gradient(135deg, #ff0055, #ff5500);
+      border: 1.5px solid #ffd700;
+      color: #ffffff;
+      font-size: 1.05rem;
+      font-weight: 900;
+      padding: 13px 0;
+      border-radius: 12px;
+      letter-spacing: 1.2px;
+      cursor: pointer;
+      box-shadow: 0 0 26px rgba(255, 0, 85, 0.75);
+      transition: transform 0.12s ease;
+      margin-top: 4px;
+      animation: ctaPillGlow 1.4s infinite alternate;
+    }
+    .defeat-cta-btn:active {
+      transform: scale(0.96);
+    }
     .replay-link-btn {
       background: transparent;
       border: none;
@@ -691,6 +740,27 @@
         </div>
         <button id="endcard-cta-btn" class="endcard-cta-btn">ÜCRETSİZ İNDİR & OYNA</button>
         <button id="replay-btn" class="replay-link-btn">Tekrar Dene</button>
+      </div>
+    </div>
+
+    <!-- DEFEAT / RAGE HOOK MODAL -->
+    <div id="defeat-modal" class="modal-backdrop hidden">
+      <div class="modal-card defeat-card">
+        <div class="defeat-badge">💀 GEMİ İMHA EDİLDİ</div>
+        <div class="defeat-title">BOSSA YENİLDİN!</div>
+        <p class="defeat-subtitle">Demir Titan'ın ölümcül lazerine yakalandın! Reflekslerine güveniyor musun?</p>
+        <div class="endcard-stats-box">
+          <div class="stat-node">
+            <span class="stat-label">SKOR</span>
+            <span id="defeat-score" class="stat-val">4,250</span>
+          </div>
+          <div class="stat-node">
+            <span class="stat-label">BOSS CANI</span>
+            <span id="defeat-boss-hp" class="stat-val">%45</span>
+          </div>
+        </div>
+        <button id="defeat-cta-btn" class="defeat-cta-btn">🔥 İNTİKAMINI AL & ŞİMDİ İNDİR</button>
+        <button id="defeat-replay-btn" class="replay-link-btn">Tekrar Dene</button>
       </div>
     </div>
   </div>
@@ -1147,10 +1217,10 @@
           y: this.height * 0.82,
           targetX: this.width * 0.5,
           targetY: this.height * 0.82,
-          hp: 100,
-          maxHp: 100,
-          shield: 100,
-          maxShield: 100,
+          hp: 25,
+          maxHp: 25,
+          shield: 0,
+          maxShield: 0,
           invulnerableTimer: 0,
           bankAngle: 0,
           fireTimer: 0,
@@ -1169,18 +1239,19 @@
         this.dominoQueue = [];
         this.sawAngle = 0;
 
-        // Initial wave — Mor Meteor (Kozmik Domino Bombası) sahnede tam merkezde!
-        this.spawnEnemy('asteroid_purple', this.width * 0.5, this.height * 0.16);
-        this.spawnEnemy('asteroid_l', this.width * 0.18, this.height * 0.20);
-        this.spawnEnemy('asteroid_gold', this.width * 0.82, this.height * 0.18);
-        this.spawnEnemy('scout', this.width * 0.32, this.height * 0.08);
-        this.spawnEnemy('cruiser', this.width * 0.68, this.height * 0.08);
+        // Initial wave — Tüm meteor ve uçaklar merkez koridorunda (merkeze odaklı ve agresif)!
+        this.spawnEnemy('asteroid_purple', this.width * 0.5, this.height * 0.18);
+        this.spawnEnemy('scout', this.width * 0.36, this.height * 0.10);
+        this.spawnEnemy('scout', this.width * 0.64, this.height * 0.10);
+        this.spawnEnemy('cruiser', this.width * 0.5, this.height * 0.06);
+        this.spawnEnemy('asteroid_l', this.width * 0.32, this.height * 0.26);
 
         // UI Reset
         const tutOverlay = document.getElementById('tutorial-overlay');
         if (tutOverlay) tutOverlay.classList.remove('hidden');
         document.getElementById('level-modal').classList.add('hidden');
         document.getElementById('victory-modal').classList.add('hidden');
+        document.getElementById('defeat-modal').classList.add('hidden');
         document.getElementById('boss-bar-container').classList.add('hidden');
         this.updateHUD();
       }
@@ -1208,7 +1279,9 @@
 
         document.getElementById('top-cta-btn').addEventListener('click', () => clickCTA());
         document.getElementById('endcard-cta-btn').addEventListener('click', () => clickCTA());
+        document.getElementById('defeat-cta-btn').addEventListener('click', () => clickCTA());
         document.getElementById('replay-btn').addEventListener('click', () => this.resetState());
+        document.getElementById('defeat-replay-btn').addEventListener('click', () => this.resetState());
 
         document.getElementById('sound-toggle-btn').addEventListener('click', (e) => {
           const muted = this.sound.toggleMute();
@@ -1217,17 +1290,18 @@
       }
 
       spawnEnemy(type, x, y) {
-        const ex = x !== undefined ? x : (30 + Math.random() * (this.width - 60));
+        // Düşman ve meteorları kenarlar yerine ekranın merkez koridorunda (24% - 76% arası) doğur
+        const ex = x !== undefined ? x : (this.width * 0.24 + Math.random() * (this.width * 0.52));
         const ey = y !== undefined ? y : -35;
         const isAsteroid = type.startsWith('asteroid');
-        let radius = 20, hp = 35, speed = 50, color = '#64748b';
+        let radius = 20, hp = 35, speed = 52, color = '#64748b';
 
-        if (type === 'asteroid_purple') { radius = 26; hp = 75; speed = 36; color = '#bf5af2'; }
-        else if (type === 'asteroid_l') { radius = 28; hp = 45; speed = 40; color = '#94a3b8'; }
-        else if (type === 'asteroid_gold') { radius = 24; hp = 38; speed = 48; color = '#ffbe0b'; }
-        else if (type === 'scout') { radius = 18; hp = 30; speed = 75; color = '#00f0ff'; }
-        else if (type === 'cruiser') { radius = 26; hp = 65; speed = 50; color = '#ff0055'; }
-        else if (type === 'elite_scout') { radius = 20; hp = 42; speed = 70; color = '#ffbe0b'; }
+        if (type === 'asteroid_purple') { radius = 26; hp = 75; speed = 38; color = '#bf5af2'; }
+        else if (type === 'asteroid_l') { radius = 28; hp = 45; speed = 42; color = '#94a3b8'; }
+        else if (type === 'asteroid_gold') { radius = 24; hp = 38; speed = 50; color = '#ffbe0b'; }
+        else if (type === 'scout') { radius = 18; hp = 30; speed = 80; color = '#00f0ff'; }
+        else if (type === 'cruiser') { radius = 26; hp = 65; speed = 55; color = '#ff0055'; }
+        else if (type === 'elite_scout') { radius = 20; hp = 42; speed = 72; color = '#ffbe0b'; }
 
         // Asteroidler için gerçekçi poligon noktaları ve kraterler
         const points = [];
@@ -1243,12 +1317,15 @@
           craters.push({ x: -radius * 0.25, y: radius * 0.3, r: radius * 0.18 });
         }
 
+        // Uçaklar doğrudan oyuncunun olduğu yöne hafif açıyla saldırsın
+        const driftX = !isAsteroid ? ((this.player.x - ex) * 0.1) : ((Math.random() - 0.5) * 16);
+
         this.enemies.push({
           type,
           isAsteroid,
           x: ex,
           y: ey,
-          vx: (Math.random() - 0.5) * 20,
+          vx: Math.max(-35, Math.min(35, driftX)),
           vy: speed,
           radius,
           hp,
@@ -1259,7 +1336,7 @@
           angle: Math.random() * Math.PI * 2,
           rotSpeed: (Math.random() - 0.5) * 1.5,
           hitFlash: 0,
-          shootTimer: 1.2 + Math.random() * 1.6,
+          shootTimer: 0.6 + Math.random() * 0.9, // Oyuncuya hızlı saldırma şansı
           aliveTime: 0,
           isPrimedForDomino: false
         });
@@ -1528,7 +1605,7 @@
       }
 
       update(dt) {
-        if (this.state === 'LEVEL_UP') return;
+        if (this.state === 'LEVEL_UP' || this.state === 'DEFEAT' || this.state === 'VICTORY') return;
 
         this.time += dt;
 
@@ -1659,6 +1736,10 @@
 
           // Graze Mekaniği (Oyuncu gemisine 24px kıl payı yaklaşma)
           const distToP = Math.hypot(e.x - p.x, e.y - p.y);
+          if (distToP < e.radius + 12) {
+            this.playerDefeated('ÇARPIŞMADA GEMİ İMHA EDİLDİ!');
+            return;
+          }
           if (distToP < e.radius + 30 && distToP > e.radius + 14 && !e.grazed) {
             e.grazed = true;
             this.score += 150;
@@ -1832,17 +1913,10 @@
               const beamDist = Math.abs(p.x - b.laserLockX);
               const beamHalf = b.laserWidth * 0.5;
 
-              // Hasar Kontrolü
-              if (beamDist < beamHalf + 10 && p.invulnerableTimer <= 0) {
-                p.invulnerableTimer = 0.35;
-                this.triggerShake(14, 0.3);
-                if (p.shield > 0) {
-                  p.shield = Math.max(0, p.shield - 35);
-                } else {
-                  p.hp = Math.max(15, p.hp - 25);
-                }
-                this.addShockwave(p.x, p.y, '#ff0055', 45);
-                this.addFloatingText(p.x, p.y - 25, 'LAZER HASARI!', '#ff0055', 14);
+              // Hasar Kontrolü (Işına yakalanırsan direkt tek darbede buharlaşırsın!)
+              if (beamDist < beamHalf + 10) {
+                this.playerDefeated('ÖLÜMCÜL LAZERE YAKALANDIN!');
+                return;
               }
 
               // Graze Kontrolü (Işının hemen sınırında kıl payı sıyırma)
@@ -1944,18 +2018,11 @@
             this.addFloatingText(p.x, p.y - 20, 'GRAZE!', '#00f0ff', 11);
           }
 
-          // Player Hit
-          if (distToP <= 16 && p.invulnerableTimer <= 0) {
-            p.invulnerableTimer = 0.6;
-            this.triggerShake(8, 0.25);
-            if (p.shield > 0) {
-              p.shield = Math.max(0, p.shield - 25);
-            } else {
-              p.hp = Math.max(15, p.hp - 20);
-            }
-            this.addShockwave(p.x, p.y, '#ff0055', 35);
+          // Player Hit (Düşük can: tek darbede imha!)
+          if (distToP <= 18) {
             this.bossBullets.splice(bi, 1);
-            continue;
+            this.playerDefeated('DEMİR TİTAN MERMİSİYLE VURULDUN!');
+            return;
           }
 
           if (bp.y > this.height + 30 || bp.x < -30 || bp.x > this.width + 30) {
@@ -2022,6 +2089,26 @@
           document.getElementById('final-evo').textContent = (this.player.evoType || 'SÜPERNOVA').toUpperCase();
           document.getElementById('victory-modal').classList.remove('hidden');
         }, 1000);
+      }
+
+      playerDefeated(reason = 'BOSSA YENİLDİN!') {
+        if (this.state === 'DEFEAT' || this.state === 'VICTORY') return;
+        this.state = 'DEFEAT';
+        const p = this.player;
+        p.hp = 0;
+        this.sound.playExplosion(true);
+        this.triggerShake(28, 1.3);
+        this.addExplosion(p.x, p.y, '#ff0055', 28);
+        this.addShockwave(p.x, p.y, '#ff0055', 180);
+        this.addShockwave(p.x, p.y, '#ffd700', 120);
+        this.addFloatingText(p.x, p.y - 30, '💥 ' + reason, '#ff0055', 20);
+
+        const bossPct = this.boss ? Math.max(1, Math.round((this.boss.hp / this.boss.maxHp) * 100)) : 45;
+        setTimeout(() => {
+          document.getElementById('defeat-score').textContent = this.score.toLocaleString();
+          document.getElementById('defeat-boss-hp').textContent = `%${bossPct}`;
+          document.getElementById('defeat-modal').classList.remove('hidden');
+        }, 750);
       }
 
       /* ==========================================================================
