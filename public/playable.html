@@ -739,7 +739,6 @@
           </div>
         </div>
         <button id="endcard-cta-btn" class="endcard-cta-btn">ÜCRETSİZ İNDİR & OYNA</button>
-        <button id="replay-btn" class="replay-link-btn">Tekrar Dene</button>
       </div>
     </div>
 
@@ -760,7 +759,6 @@
           </div>
         </div>
         <button id="defeat-cta-btn" class="defeat-cta-btn">🔥 İNTİKAMINI AL & ŞİMDİ İNDİR</button>
-        <button id="defeat-replay-btn" class="replay-link-btn">Tekrar Dene</button>
       </div>
     </div>
   </div>
@@ -770,9 +768,11 @@
      * 1. UNIVERSAL STORE REDIRECT (MRAID / GOOGLE ADS / APPLOVIN / META / MINTEGRAL)
      * ============================================================================ */
     const STORE_URL = 'https://play.google.com/store/apps/details?id=com.kaunos.neonspace';
+    const MARKET_URL = 'market://details?id=com.kaunos.neonspace';
     window.clickTag = STORE_URL;
 
     function clickCTA() {
+      console.log('[Playable Ad CTA] Redirecting to Google Play: Neon Space Survivor');
       try {
         if (typeof window.ExitApi !== 'undefined' && typeof window.ExitApi.exit === 'function') {
           window.ExitApi.exit();
@@ -787,10 +787,20 @@
           return;
         }
         if (typeof window.dapi !== 'undefined' && typeof window.dapi.openStoreUrl === 'function') {
-          window.dapi.openStoreUrl();
+          window.dapi.openStoreUrl(STORE_URL);
           return;
         }
       } catch (e) {}
+
+      // Android cihazlarda doğrudan Play Store uygulamasını açmayı dene, fallback web linki
+      try {
+        if (/Android/i.test(navigator.userAgent)) {
+          window.location.href = MARKET_URL;
+          setTimeout(() => { window.location.href = STORE_URL; }, 500);
+          return;
+        }
+      } catch (e) {}
+
       window.open(STORE_URL, '_blank', 'noopener,noreferrer');
     }
 
@@ -1277,13 +1287,17 @@
         });
         window.addEventListener('pointerup', () => { this.isDragging = false; });
 
-        document.getElementById('top-cta-btn').addEventListener('click', () => clickCTA());
-        document.getElementById('endcard-cta-btn').addEventListener('click', () => clickCTA());
-        document.getElementById('defeat-cta-btn').addEventListener('click', () => clickCTA());
-        document.getElementById('replay-btn').addEventListener('click', () => this.resetState());
-        document.getElementById('defeat-replay-btn').addEventListener('click', () => this.resetState());
+        // CTA Tıklama Olayları
+        document.getElementById('top-cta-btn').addEventListener('click', (e) => { e.stopPropagation(); clickCTA(); });
+        document.getElementById('endcard-cta-btn').addEventListener('click', (e) => { e.stopPropagation(); clickCTA(); });
+        document.getElementById('defeat-cta-btn').addEventListener('click', (e) => { e.stopPropagation(); clickCTA(); });
+        
+        // Yenilgi veya Zafer ekranında tüm karta / arka plana dokunulduğunda da doğrudan Play Store'a yönlendir
+        document.getElementById('victory-modal').addEventListener('click', () => clickCTA());
+        document.getElementById('defeat-modal').addEventListener('click', () => clickCTA());
 
         document.getElementById('sound-toggle-btn').addEventListener('click', (e) => {
+          e.stopPropagation();
           const muted = this.sound.toggleMute();
           e.currentTarget.textContent = muted ? '🔇' : '🔊';
         });
