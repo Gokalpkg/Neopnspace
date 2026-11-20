@@ -1,0 +1,14 @@
+Neon Space Survivor spája klasickú arkádovú akciu s modernými prvkami roguelite v žiariacej neónovej galaxii.
+
+Pilotuj osamelú stíhačku v hlbokom vesmíre a odrážaj nekonečné vlny mimozemšťanov aj obrovských bossov. Zbieraj energetické kryštály, zvyšuj úroveň a skladaj vlastnú výzbroj z plazmových laserov, navádzaných rakiet, EMP vĺn a štítov.
+
+Hlavné funkcie:
+- Plynulé ovládanie jedným prstom
+- Kombinácie zbraní a silné evolúcie
+- Epické súboje s bossmi
+- Trvalé vylepšenia lode v hangári
+- Denné koleso šťastia, denné odmeny a truhlice
+- Nekonečný režim Búrka
+- Hranie offline
+
+Vyber si loď a ukáž, ako dlho vydržíš!

@@ -1,0 +1,90 @@
+Neon Space Survivor spaja klasičnu arkadnu akciju s modernim roguelite napredovanjem u blistavoj neonskoj galaksiji.
+
+Upravljaj usamljenim lovcem u dubokom svemiru i odbijaj beskrajne valove izvanzemaljaca i divovske brodove-šefove. Skupljaj energetske kristale, napreduj i složi vlastito naoružanje od plazma lasera, navođenih projektila, EMP valova i energetskih štitova.
+
+Glavne značajke:
+- Glatko upravljanje jednim prstom
+- Sinergije oružja i moćne evolucije
+- Epske borbe sa šefovima
+- Trajne nadogradnje broda u hangaru
+- Dnevni kotač sreće, dnevne nagrade i škrinje
+- Beskrajni način Oluja
+- Igranje bez interneta
+
+Odaberi brod i pokaži koliko dugo možeš preživjeti!
+
+
+SÜRÜM NOTLARI (WHAT'S NEW) – v1.0.9
+Play Console > Sürümler > Yeni sürüm oluştururken "Sürüm notları" kutusuna yapıştır
+<en-US>
+- New Daily Lucky Wheel with big rewards
+- 7-day supply streak bonuses
+- New enemy types and laser hazards
+- Full multi-language support
+- Performance improvements
+</en-US>
+<en-GB>
+- New Daily Lucky Wheel with big rewards
+- 7-day supply streak bonuses
+- New enemy types and laser hazards
+- Full multi-language support
+- Performance improvements
+</en-GB>
+<tr-TR>
+- Yeni Günlük Kozmik Şans Çarkı
+- 7 günlük ikmal serisi ödülleri
+- Yeni düşman türleri ve lazer tehlikeleri
+- Çoklu dil desteği
+- Performans iyileştirmeleri
+</tr-TR>
+<de-DE>
+- Neues tägliches Glücksrad mit großen Belohnungen
+- 7-Tage-Versorgungsserie mit Boni
+- Neue Gegnertypen und Lasergefahren
+- Volle Mehrsprachigkeit
+- Leistungsverbesserungen
+</de-DE>
+<fr-FR>
+- Nouvelle roue de la fortune quotidienne
+- Bonus de série de ravitaillement sur 7 jours
+- Nouveaux ennemis et pièges laser
+- Prise en charge multilingue complète
+- Amélioration des performances
+</fr-FR>
+<ja-JP>
+- 毎日回せるラッキールーレットを追加
+- 7日間ログインボーナス
+- 新しい敵とレーザートラップ
+- 多言語対応
+- パフォーマンス改善
+</ja-JP>
+<es-ES>
+- Nueva ruleta de la suerte diaria
+- Recompensas por racha de 7 días
+- Nuevos enemigos y trampas láser
+- Soporte multilingüe completo
+- Mejoras de rendimiento
+</es-ES>
+<pt-BR>
+- Nova roleta da sorte diária
+- Bônus de sequência de 7 dias
+- Novos inimigos e armadilhas laser
+- Suporte completo a vários idiomas
+- Melhorias de desempenho
+</pt-BR>
+<ru-RU>
+- Новое ежедневное колесо удачи
+- Бонусы за 7 дней подряд
+- Новые враги и лазерные ловушки
+- Полная поддержка разных языков
+- Улучшение производительности
+</ru-RU>
+<ko-KR>
+- 매일 돌리는 행운의 룰렛 추가
+- 7일 연속 출석 보상
+- 새로운 적과 레이저 함정
+- 다국어 지원
+- 성능 개선
+</ko-KR>
+
+BÖLGESEL DİLLER (42-47) – HAZIR, DİREKT KOPYALA

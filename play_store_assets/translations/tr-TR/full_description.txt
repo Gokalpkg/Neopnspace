@@ -1,0 +1,13 @@
+Neon Space Survivor, klasik atari salonu ruhunu modern rogue-lite dinamikleriyle birleştiren hızlı tempolu bir uzay hayatta kalma oyunudur.
+
+Kozmik derinliklerde tek bir savaş gemisini kontrol ediyor, üzerinize dalga dalga gelen düşman filolarına ve devasa amiral gemilerine karşı hayatta kalmaya çalışıyorsunuz. Her denemede harita boyunca saçılan kristalleri toplayarak seviye atlayın; plazma lazerleri, güdümlü mikro-füzeler ve savunma kalkanları arasından kendi oyun tarzınıza uygun kombinasyonları kurun. Silahlarınızı son seviyeye ulaştırarak gelişmiş saldırı formlarını açığa çıkarın.
+
+Öne Çıkan Özellikler:
+- Hızlı ve akıcı dokunmatik oynanış kontrolü
+- Farklı silah kombinasyonları ve evrimleşen saldırı sistemleri
+- Refleks ve dikkat gerektiren zorlu boss karşılaşmaları
+- Hangar bölümünde kalıcı gemi geliştirmeleri ve istatistik yükseltmeleri
+- Boss zaferlerinden sonra düşen uzay sandıkları ve ekstra ganimetler
+- Karanlık atmosfer ve neon retro görsel tasarım
+
+Geminizi seçin, motorları çalıştırın ve neon evreninde ne kadar süre hayatta kalabileceğinizi test edin.

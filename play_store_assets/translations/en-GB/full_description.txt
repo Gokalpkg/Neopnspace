@@ -1,0 +1,13 @@
+Neon Space Survivor combines classic arcade action with modern rogue-lite mechanics in a neon-lit cosmic survival experience.
+
+Take control of a lone starfighter deep in uncharted space, facing relentless enemy armadas and colossal flagships. Collect cosmic energy crystals to level up during each run, tailoring your build with plasma lasers, guided micro-missiles, EMP shockwaves, and energy shields. Push your weapons to their limits to unlock devastating legendary evolutions.
+
+Key Features:
+- Smooth and responsive touch drag controls
+- Deep weapon synergies and evolving attack systems
+- Intense boss encounters requiring swift reflexes
+- Permanent hangar upgrades for ship hull, shield, and stats
+- Lucky space chests packed with rare cosmic loot
+- Immersive synthwave atmosphere and retro-futuristic visuals
+
+Choose your starfighter, ignite your thrusters, and prove how long you can survive the endless neon void.

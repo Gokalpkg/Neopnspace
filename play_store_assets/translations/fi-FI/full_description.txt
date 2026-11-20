@@ -1,0 +1,14 @@
+Neon Space Survivor yhdistää klassisen arcade-toiminnan moderniin roguelite-etenemiseen hehkuvassa neongalaksissa.
+
+Ohjaa yksinäistä hävittäjää syvässä avaruudessa ja torju loputtomia muukalaisaaltoja sekä jättimäisiä pomoaluksia. Kerää energiakristalleja, nouse tasoja ja rakenna oma aseistuksesi plasmalasereista, ohjautuvista ohjuksista, EMP-paineaalloista ja energiakilvistä.
+
+Ominaisuudet:
+- Sujuva ohjaus yhdellä sormella
+- Asesynergiat ja tehokkaat evoluutiot
+- Eeppiset pomotaistelut
+- Pysyvät aluspäivitykset hangaarissa
+- Päivittäinen onnenpyörä, päiväpalkinnot ja aarrearkut
+- Loputon Myrsky-tila
+- Pelattavissa offline-tilassa
+
+Valitse aluksesi ja näytä, kuinka kauan selviydyt!

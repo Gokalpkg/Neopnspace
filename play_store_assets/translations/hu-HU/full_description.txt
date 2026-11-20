@@ -1,0 +1,14 @@
+A Neon Space Survivor a klasszikus arcade akciót ötvözi a modern roguelite fejlődéssel egy ragyogó neon galaxisban.
+
+Irányítsd magányos vadászgépedet a mélyűrben, és verd vissza az idegenek végtelen hullámait és az óriási főellenség-hajókat. Gyűjts energiakristályokat, lépj szintet, és állítsd össze saját fegyvereidet plazmalézerekből, irányított rakétákból, EMP-hullámokból és energiapajzsokból.
+
+Főbb jellemzők:
+- Egyujjas, gördülékeny irányítás
+- Fegyverszinergiák és erőteljes evolúciók
+- Epikus főellenség-csaták
+- Állandó hajófejlesztések a hangárban
+- Napi szerencsekerék, napi jutalmak és zsákmányládák
+- Végtelen Vihar mód
+- Offline is játszható
+
+Válaszd ki a hajód, és mutasd meg, meddig bírod!
