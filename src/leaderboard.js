@@ -163,6 +163,45 @@ if (typeof window !== 'undefined') {
 let db = null;
 let isInitialized = false;
 
+export function getCurrentIsoWeekKey(date = new Date()) {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+  return `${d.getUTCFullYear()}_W${String(weekNo).padStart(2, '0')}`;
+}
+
+export function getWeeklyCollectionName(mode = 'storm', date = new Date()) {
+  const base = mode === 'campaign' ? 'leaderboard_weekly_campaign' : 'leaderboard_weekly_storm';
+  return `${base}_${getCurrentIsoWeekKey(date)}`;
+}
+
+export function getNextWeeklyResetRemaining(date = new Date()) {
+  const nowMs = date.getTime();
+  const day = date.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+  const daysUntilNextMonday = day === 0 ? 1 : (8 - day);
+  const nextMondayUtc = Date.UTC(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate() + daysUntilNextMonday,
+    0, 0, 0, 0
+  );
+  const diffSec = Math.max(0, Math.floor((nextMondayUtc - nowMs) / 1000));
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const minutes = Math.floor((diffSec % 3600) / 60);
+  const seconds = diffSec % 60;
+  return {
+    weekKey: getCurrentIsoWeekKey(date),
+    days,
+    hours,
+    minutes,
+    seconds,
+    totalSeconds: diffSec
+  };
+}
+
 export function getPlayerUid() {
   let uid = localStorage.getItem('neon_player_uid');
   if (!uid) {
@@ -234,6 +273,26 @@ export async function submitScoreToFirestore(mode, scoreData) {
     }
 
     await setDoc(playerRef, payload, { merge: true });
+
+    // Haftalık sezon koleksiyonuna da paralel yazım (UTC ISO hafta rotasyonu)
+    try {
+      const weeklyCol = getWeeklyCollectionName(mode);
+      const weeklyRef = doc(firestore, weeklyCol, uid);
+      const weeklySnap = await getDoc(weeklyRef);
+      const weeklyPayload = { ...payload, weekKey: getCurrentIsoWeekKey() };
+      if (weeklySnap.exists()) {
+        const wCur = weeklySnap.data();
+        if ((wCur.score || 0) > (weeklyPayload.score || 0)) {
+          weeklyPayload.score = wCur.score;
+          if (wCur.level) weeklyPayload.level = wCur.level;
+          if (wCur.stars) weeklyPayload.stars = wCur.stars;
+        }
+      }
+      await setDoc(weeklyRef, weeklyPayload, { merge: true });
+    } catch (wErr) {
+      console.warn('[Leaderboard] Weekly partition write warning:', wErr);
+    }
+
     console.log(`[Leaderboard] Real score submitted to ${collectionName}:`, payload);
     return true;
   } catch (err) {
@@ -347,7 +406,9 @@ export async function deletePlayerDataFromFirestore() {
     if (firestore && uid) {
       await Promise.allSettled([
         deleteDoc(doc(firestore, 'leaderboard_storm', uid)),
-        deleteDoc(doc(firestore, 'leaderboard_campaign', uid))
+        deleteDoc(doc(firestore, 'leaderboard_campaign', uid)),
+        deleteDoc(doc(firestore, getWeeklyCollectionName('storm'), uid)),
+        deleteDoc(doc(firestore, getWeeklyCollectionName('campaign'), uid))
       ]);
     }
   } catch (err) {

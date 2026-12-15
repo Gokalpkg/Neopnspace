@@ -11,7 +11,8 @@ import { THEME_PALETTE, SHIP_BALANCE, TECH_WORKSHOP_CONFIG, SPAWN_PACING, ECONOM
 import { EventBus } from './events.js';
 import { ChestVfxController, LegendaryChestOverlay } from './chest-vfx-controller.js';
 import { notifications } from './notifications.js';
-import { initLeaderboard, submitScoreToFirestore, fetchTopScoresFromFirestore, updatePlayerProfileInFirestore, PGS_CONFIG, getPlayerUid, unlockPlayGamesAchievement, incrementPlayGamesAchievement, showPlayGamesAchievements } from './leaderboard.js';
+import { initLeaderboard, submitScoreToFirestore, fetchTopScoresFromFirestore, updatePlayerProfileInFirestore, PGS_CONFIG, getPlayerUid, unlockPlayGamesAchievement, incrementPlayGamesAchievement, showPlayGamesAchievements, getNextWeeklyResetRemaining } from './leaderboard.js';
+import { SpatialHashGrid, SeededRng, CombatThreatEvaluator, DeterministicReplayBuffer } from './core-engine.js';
 
 if (typeof window !== 'undefined') {
   window.BalanceConfig = {
@@ -582,6 +583,14 @@ class Game {
     this.state = 'MENU'; // 'MENU', 'PLAYING', 'LEVEL_UP', 'GAME_OVER'
 
     this.particles = new ParticleSystem();
+    this.spatialGrid = new SpatialHashGrid(360, 740, 64);
+    this.runRng = new SeededRng((Date.now() ^ 0x9e3779b9) >>> 0);
+    this.threatEvaluator = CombatThreatEvaluator;
+    this.currentTension = 0;
+    this.replayBuffer = new DeterministicReplayBuffer(20);
+    if (typeof window !== 'undefined') {
+      window.getNeonReplayLog = () => this.replayBuffer.toCompactJson();
+    }
     this.chestVfx = new ChestVfxController({ sounds, vibrate, eventBus: EventBus });
     this.legendaryChestOverlay = this.chestVfx;
     this.currentSectorId = 'void';
@@ -2886,7 +2895,8 @@ class Game {
       phoenixUsed: Boolean(this.player.phoenixUsed),
       upgrades: this.player.upgrades,
       evolutions: this.player.evolutions,
-      crystalsEarned: this.crystalsEarnedThisRun || 0
+      crystalsEarned: this.crystalsEarnedThisRun || 0,
+      runRngState: this.runRng ? this.runRng.serialize() : 0
     };
     try { localStorage.setItem('neon_suspended_run', JSON.stringify(snap)); } catch (e) {}
     if (typeof this.savePilotStats === 'function') this.savePilotStats();
@@ -8927,7 +8937,33 @@ class Game {
   updateSeasonCountdown() {
     const el = document.getElementById('lb-season-countdown');
     if (!el) return;
-    el.textContent = t('rec_local_hint');
+    const renderTick = () => {
+      const rem = getNextWeeklyResetRemaining();
+      const lang = (typeof localStorage !== 'undefined' && localStorage.getItem('neon_lang')) || 'tr';
+      const isTr = lang === 'tr';
+      const pad = (n) => String(n).padStart(2, '0');
+      const timeStr = isTr
+        ? `${rem.days}g ${pad(rem.hours)}s ${pad(rem.minutes)}d`
+        : `${rem.days}d ${pad(rem.hours)}h ${pad(rem.minutes)}m`;
+      const weekLabel = rem.weekKey.split('_')[1] || 'W01';
+      el.textContent = isTr
+        ? `SEZON ${weekLabel} • ${timeStr}`
+        : `SEASON ${weekLabel} • ${timeStr}`;
+    };
+    renderTick();
+    if (this._seasonCountdownTimer) {
+      clearInterval(this._seasonCountdownTimer);
+      this._seasonCountdownTimer = null;
+    }
+    this._seasonCountdownTimer = setInterval(() => {
+      const modal = document.getElementById('leaderboard-modal');
+      if (!modal || modal.classList.contains('hidden')) {
+        clearInterval(this._seasonCountdownTimer);
+        this._seasonCountdownTimer = null;
+        return;
+      }
+      renderTick();
+    }, 30000);
   }
 
   renderCareerRecords() {
@@ -10279,12 +10315,22 @@ class Game {
       if (resume.upgrades) this.player.upgrades = { ...this.player.upgrades, ...resume.upgrades };
       if (resume.evolutions) this.player.evolutions = { ...this.player.evolutions, ...resume.evolutions };
       this.crystalsEarnedThisRun = resume.crystalsEarned || 0;
+      if (resume.runRngState) {
+        this.runRng = SeededRng.deserialize(resume.runRngState);
+      }
+      if (this.replayBuffer) {
+        this.replayBuffer.push({ ev: 'run_resume', mode: this.currentMode, wave: this.wave, rng: this.runRng ? this.runRng.serialize() : 0 });
+      }
       this.openingHooksLeft = 0;
       this.openingHookGap = 0;
       this.runInMemory = true;
       this.nextMeteorHookTime = (resume.gameTime || 0) + 70;
       this.writeSuspendSnapshot();
     } else {
+      this.runRng = new SeededRng((Date.now() ^ 0x9e3779b9) >>> 0);
+      if (this.replayBuffer) {
+        this.replayBuffer.push({ ev: 'run_start', mode: this.currentMode, wave: this.wave, rng: this.runRng.serialize() });
+      }
       this.openingHooksLeft = 3;
       this.openingHookGap = 0;
       this.spawnOpeningMeteorCluster(1);
@@ -11855,7 +11901,7 @@ class Game {
     cardsContainer.innerHTML = '';
     choices.forEach((upgrade, idx) => {
       if (!upgrade.rarity && !upgrade.isEvolution && !upgrade.isCorrupted && !upgrade.isBonus) {
-        const roll = Math.random();
+        const roll = this.runRng ? this.runRng.next() : Math.random();
         if (roll < CARD_RARITY.epic) {
           upgrade.rarity = 'epic';
         } else if (roll < (CARD_RARITY.epic + CARD_RARITY.rare)) {
@@ -12400,6 +12446,15 @@ class Game {
 
   applyUpgrade(id) {
     unlockPlayGamesAchievement('first_upgrade');
+    if (this.replayBuffer) {
+      this.replayBuffer.push({
+        ev: 'upgrade',
+        id,
+        wave: this.wave || 1,
+        tension: Math.round(this.currentTension || 0),
+        rng: this.runRng ? this.runRng.serialize() : 0
+      });
+    }
     if (id.startsWith('evo_')) {
       this.screenShake = 8;
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ffbe0b', 200);
@@ -13457,6 +13512,16 @@ class Game {
     this.state = 'GAME_OVER';
     const killerSource = this.lastDamageSource || this.lastKillerType || 'hazard';
     this.lastKillerType = killerSource;
+    if (this.replayBuffer) {
+      this.replayBuffer.push({
+        ev: 'game_over',
+        score: this.player ? this.player.score : 0,
+        wave: this.wave || 1,
+        time: Math.round(this.gameTime || 0),
+        killer: killerSource,
+        tension: Math.round(this.currentTension || 0)
+      });
+    }
     analytics.logGameOver(this.currentMode, this.player ? this.player.score : 0, this.gameTime || 0, this.wave || 1, killerSource);
     const killerInfoEl = document.getElementById('go-killer-info');
     if (killerInfoEl) {
@@ -16535,6 +16600,15 @@ class Game {
   }
 
   updateEnemies(dt = 1.0) {
+    // 0-GC SpatialHashGrid'i her kare başında aktif düşmanlarla doldur
+    if (this.spatialGrid) {
+      this.spatialGrid.clear();
+      for (let si = 0; si < this.enemies.length; si++) {
+        const se = this.enemies[si];
+        if (se && !se.toRemove && se.hp > 0) this.spatialGrid.insert(se);
+      }
+    }
+
     // Düşmanları Güncelle
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
@@ -16681,16 +16755,21 @@ class Game {
             if (this.player.activeRelics && this.player.activeRelics.frostbite_shards) {
               enemy.cryoSlowTimer = Math.max(enemy.cryoSlowTimer || 0, 120);
             }
-            // Chain Lightning: %35 ihtimalle 2 düşmana sıçrama
-            if (this.player.activeRelics && this.player.activeRelics.chain_lightning && Math.random() < 0.35) {
+            // Chain Lightning: %35 ihtimalle SpatialHashGrid üzerinden yakındaki 2 düşmana sıçrama
+            if (this.player.activeRelics && this.player.activeRelics.chain_lightning && (this.runRng ? this.runRng.next() : Math.random()) < 0.35) {
               let arcs = 0;
-              for (const oe of this.enemies) {
-                if (oe !== enemy && !oe.toRemove && Math.hypot(oe.x - enemy.x, oe.y - enemy.y) < 130) {
+              const strikeArc = (oe) => {
+                if (arcs >= 2 || oe === enemy || oe.toRemove || oe.hp <= 0) return;
+                if (Math.hypot(oe.x - enemy.x, oe.y - enemy.y) < 130) {
                   this.applyCappedEnemyDamage(oe, Math.round(hitDamage * 0.45), bullet);
                   this.particles.spawnHitSparks(oe.x, oe.y, 0, -1, '#00f0ff');
                   arcs++;
-                  if (arcs >= 2) break;
                 }
+              };
+              if (this.spatialGrid) {
+                this.spatialGrid.query(enemy.x, enemy.y, 130, strikeArc);
+              } else {
+                for (const oe of this.enemies) strikeArc(oe);
               }
             }
             if (enemy.hasFrontShield && bullet.y > enemy.y && enemy.isFleetMember) {
@@ -17043,23 +17122,42 @@ class Game {
     // Savrulan mermiler düşmanlara hasar verir
     for (let proj of this.enemyProjectiles) {
       if (!proj.isDeflected || proj.toRemove) continue;
-      for (let enemy of this.enemies) {
-        if (enemy.toRemove) continue;
+      const checkDeflectHit = (enemy) => {
+        if (proj.toRemove || enemy.toRemove || enemy.hp <= 0) return;
         const dd = Math.hypot(proj.x - enemy.x, proj.y - enemy.y);
         if (dd < enemy.radius + proj.radius) {
           this.applyCappedEnemyDamage(enemy, 12);
           enemy.hitFlash = 4;
           proj.toRemove = true;
           this.particles.spawnExplosion(enemy.x, enemy.y, '#00f0ff', 6, 2.5);
-          break;
         }
+      };
+      if (this.spatialGrid) {
+        this.spatialGrid.query(proj.x, proj.y, (proj.radius || 8) + 48, checkDeflectHit);
+      } else {
+        for (let enemy of this.enemies) checkDeflectHit(enemy);
       }
     }
 
-    // Düşman Mermilerini Sınırla ve Güncelle (Mermilerin hareket etmesi için p.update çağrılır!)
+    // Düşman Mermilerini CombatThreatEvaluator (24 tavan / kritik baskıda 16) ile sınırla ve güncelle
     if (!this.enemyProjectiles) this.enemyProjectiles = [];
-    if (this.enemyProjectiles.length > 65) {
-      this.enemyProjectiles.splice(0, this.enemyProjectiles.length - 65);
+    let nearbyThreatCount = 0;
+    if (this.spatialGrid && this.player) {
+      this.spatialGrid.query(this.player.x, this.player.y, 110, (e) => {
+        if (Math.hypot(e.x - this.player.x, e.y - this.player.y) < 110) nearbyThreatCount++;
+      });
+    }
+    this.currentTension = CombatThreatEvaluator.evaluateTension({
+      enemyCount: this.enemies.length,
+      enemyBulletCount: this.enemyProjectiles.length,
+      nearbyEnemies: nearbyThreatCount,
+      hpRatio: this.player ? (this.player.hp / Math.max(1, this.player.maxHp)) : 1,
+      shieldRatio: this.player ? (this.player.shield / Math.max(1, this.player.maxShield)) : 1,
+      dpsRatio: 1
+    });
+    const dynamicBulletCap = this.currentTension > 85 ? 16 : CombatThreatEvaluator.MAX_ENEMY_BULLETS;
+    if (this.enemyProjectiles.length > dynamicBulletCap) {
+      this.enemyProjectiles.splice(0, this.enemyProjectiles.length - dynamicBulletCap);
     }
     for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
       const p = this.enemyProjectiles[i];
