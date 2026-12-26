@@ -475,8 +475,13 @@ const eventBanner = document.getElementById('event-banner');
 const eventBannerText = document.getElementById('event-banner-text');
 const eventBannerKicker = document.getElementById('event-banner-kicker');
 
-function flashEventBanner(message, tone = 'info', duration = 3200) {
+function flashEventBanner(message, tone = 'info', duration = 3000) {
   if (!eventBanner || !eventBannerText) return;
+  // Mutual exclusion: never stack multiple top alerts simultaneously
+  const radioEl = document.getElementById('radio-transmission-banner');
+  if (radioEl) radioEl.classList.add('hidden');
+  if (anomalyBanner) anomalyBanner.classList.add('hidden');
+
   eventBanner.classList.remove('threat', 'info');
   void eventBanner.offsetWidth;
   eventBanner.classList.add(tone === 'threat' ? 'threat' : 'info');
@@ -13064,12 +13069,18 @@ class Game {
     ];
     this.currentAnomaly = anomalies[Math.floor(Math.random() * anomalies.length)];
     if (anomalyBanner && anomalyIcon && anomalyText) {
+      const radioEl = document.getElementById('radio-transmission-banner');
+      if (radioEl) radioEl.classList.add('hidden');
+      if (eventBanner) eventBanner.classList.add('hidden');
       anomalyIcon.innerHTML = getPixelIconSvg(this.currentAnomaly.icon, 'sm');
       anomalyText.textContent = t('anomaly_banner', { name: this.currentAnomaly.name });
       anomalyBanner.classList.remove('hidden');
-      setTimeout(() => {
-        if (anomalyBanner) anomalyBanner.classList.add('hidden');
-      }, 5000);
+      if (typeof window !== 'undefined') {
+        if (window._anomalyBannerTimeout) clearTimeout(window._anomalyBannerTimeout);
+        window._anomalyBannerTimeout = setTimeout(() => {
+          if (anomalyBanner) anomalyBanner.classList.add('hidden');
+        }, 4200);
+      }
     }
     sounds.playBossAlarm();
     vibrate.medium();
@@ -13635,16 +13646,25 @@ class Game {
     const textEl = document.getElementById('radio-banner-text');
 
     const colorMap = {
-      hull_breach: '#ff0055',
+      hull_breach: '#ff3366',
       boss_detected: '#ffbe0b',
       boss_enraged: '#ff1744',
-      overdrive_ready: '#00f0ff',
-      singularity_active: '#d946ef'
+      overdrive_ready: '#38bdf8',
+      singularity_active: '#c084fc'
     };
-    const accent = colorMap[validKey] || '#00f0ff';
+    const accent = colorMap[validKey] || '#38bdf8';
 
+    // Mutual exclusion: never overlap eventBanner or anomalyBanner
+    if (eventBanner && !eventBanner.classList.contains('hidden')) {
+      eventBanner.classList.add('hidden');
+    }
+    if (anomalyBanner && !anomalyBanner.classList.contains('hidden')) {
+      anomalyBanner.classList.add('hidden');
+    }
+
+    const cleanKicker = String(kicker || '').replace(/^\[|\]$/g, '').trim();
     if (kickerEl) {
-      kickerEl.textContent = kicker;
+      kickerEl.textContent = cleanKicker;
       kickerEl.style.color = accent;
     }
     if (textEl) {
@@ -13653,7 +13673,7 @@ class Game {
     if (bannerEl) {
       bannerEl.classList.remove('hidden');
       bannerEl.setAttribute('data-event', validKey);
-      bannerEl.style.borderColor = accent;
+      bannerEl.style.setProperty('--alert-accent', accent);
     }
 
     this.radioBannerTimer = 190;
@@ -14481,8 +14501,12 @@ class Game {
     if (this._hudRelicsSig === sig) return;
     this._hudRelicsSig = sig;
 
+    const MAX_VISIBLE_RELICS = 4;
+    const visibleKeys = relicKeys.slice(0, MAX_VISIBLE_RELICS);
+    const overflowCount = Math.max(0, relicKeys.length - MAX_VISIBLE_RELICS);
+
     hudRelicsStrip.innerHTML = '';
-    relicKeys.forEach(relicId => {
+    visibleKeys.forEach(relicId => {
       const relic = COSMIC_RELICS.find(r => r.id === relicId);
       if (!relic) return;
       const tierBadge = document.createElement('div');
@@ -14491,6 +14515,12 @@ class Game {
       tierBadge.innerHTML = getPixelIconSvg(relic.icon, 'xs') || getPixelIconSvg('energy', 'xs');
       hudRelicsStrip.appendChild(tierBadge);
     });
+    if (overflowCount > 0) {
+      const moreEl = document.createElement('div');
+      moreEl.className = 'hud-relic-badge hud-overflow-badge';
+      moreEl.textContent = `+${overflowCount}`;
+      hudRelicsStrip.appendChild(moreEl);
+    }
   }
 
   spawnGrazeMines(x, y) {
@@ -16690,6 +16720,17 @@ class Game {
     if (this._hudWeaponsSig === sig && !justForgedEvo) return;
     this._hudWeaponsSig = sig;
 
+    const MAX_VISIBLE_WEAPONS = 5;
+    const combatWeaponKeys = new Set(['laser', 'missiles', 'tesla', 'drones', 'plasmaSaw', 'proximityMines', 'thermalBeam', 'cryoShards', 'emp']);
+
+    // Prioritize Evolved weapons first, then active combat weapons by level, then passive upgrades
+    const sortedBases = [...activeBases].sort((a, b) => {
+      const aCombat = combatWeaponKeys.has(a.k) ? 1 : 0;
+      const bCombat = combatWeaponKeys.has(b.k) ? 1 : 0;
+      if (aCombat !== bCombat) return bCombat - aCombat;
+      return b.lvl - a.lvl;
+    });
+
     const badges = [];
     for (const { r, isFresh } of activeEvos) {
       badges.push({
@@ -16701,7 +16742,7 @@ class Game {
         title: tSafe('codex_title_' + r.id) || tSafe('evo_' + r.id + '_name') || tSafe((r.choiceId || ('evo_' + r.id)) + '_name') || r.id.toUpperCase()
       });
     }
-    for (const { k, lvl } of activeBases) {
+    for (const { k, lvl } of sortedBases) {
       badges.push({
         id: k,
         isEvo: false,
@@ -16712,14 +16753,17 @@ class Game {
       });
     }
 
+    const visibleBadges = badges.slice(0, MAX_VISIBLE_WEAPONS);
+    const overflowCount = Math.max(0, badges.length - MAX_VISIBLE_WEAPONS);
+
     strip.innerHTML = '';
-    badges.forEach(b => {
+    visibleBadges.forEach(b => {
       const badgeEl = document.createElement('div');
       badgeEl.className = `hud-weapon-badge ${b.isEvo ? 'hud-evo-badge' : ''} ${b.isFresh ? 'badge-pulse-burst' : ''}`;
       badgeEl.title = b.title;
       if (b.isEvo) {
         badgeEl.style.borderColor = b.color;
-        badgeEl.style.boxShadow = `0 0 8px ${b.color}88`;
+        badgeEl.style.boxShadow = `0 0 8px ${b.color}66`;
       }
       badgeEl.innerHTML = `
         <div class="hud-badge-icon">${b.svg}</div>
@@ -16727,6 +16771,12 @@ class Game {
       `;
       strip.appendChild(badgeEl);
     });
+    if (overflowCount > 0) {
+      const moreEl = document.createElement('div');
+      moreEl.className = 'hud-weapon-badge hud-overflow-badge';
+      moreEl.textContent = `+${overflowCount}`;
+      strip.appendChild(moreEl);
+    }
   }
 
   recordWeaponDamage(category, amount) {
