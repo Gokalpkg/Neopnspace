@@ -2542,6 +2542,7 @@ class Game {
         this.checkDailyReward();
         this.updateHighScoreDisplay();
         this.updatePreRunOverclockUI();
+        this.maybeAutoOpenDailyRewardAfterFirstFlight();
         this.maybeOfferMenuInterstitial();
       });
     }
@@ -2694,6 +2695,7 @@ class Game {
         this.updateHighScoreDisplay();
         this.updateLevelDisplay();
         this.updatePreRunOverclockUI();
+        this.maybeAutoOpenDailyRewardAfterFirstFlight();
       });
     }
 
@@ -3325,7 +3327,12 @@ class Game {
       this.showToast(t('toast_hangar_locked'), '#ffbe0b');
       return;
     }
-    if ((index === 1 || index === 3) && maxStage < 2) {
+    if (index === 1 && maxStage < 2) {
+      vibrate.light();
+      this.showToast(t('toast_missions_locked'), '#ffbe0b');
+      return;
+    }
+    if (index === 3 && flights < 1 && maxStage < 2) {
       vibrate.light();
       this.showToast(t('toast_missions_locked'), '#ffbe0b');
       return;
@@ -5026,6 +5033,7 @@ class Game {
     if (this.updateDockActiveTab) this.updateDockActiveTab(2);
     this.updateMenuShipPreview();
     this.updateCrystalsDisplay();
+    this.maybeAutoOpenDailyRewardAfterFirstFlight();
   }
 
   openWorkshop() {
@@ -5755,6 +5763,8 @@ class Game {
     vibrate.light();
 
     try {
+      const totalFlights = (this.pilotStats && this.pilotStats.totalFlights)
+        || parseInt(localStorage.getItem('neon_games_played') || '0', 10);
       notifications.requestPermissionAfterFlight(totalFlights);
       notifications.scheduleNextDailyNotification();
     } catch (e) {}
@@ -9737,7 +9747,7 @@ class Game {
     // Tek Ekranlı Zafer Özeti (Kristaller + Günlük Görev İlerlemesi + Kupa İlerlemesi + Lig Rakibi)
     this.renderVictoryDebriefSummary(completedLevel, rewardCrystals);
 
-    // Bildirim motorunu hazırla (puanlama penceresi en erken Seviye 5 sonrasında ve sadece MENU durumunda açılır)
+    // Bildirim motorunu hazırla
     if (completedLevel >= 2) {
       try {
         const flightsCount = (this.pilotStats && this.pilotStats.totalFlights) || 1;
@@ -9745,6 +9755,16 @@ class Game {
         notifications.scheduleRetentionNotifications();
       } catch (e) {}
     }
+
+    // Google Play In-App Review: 1. Boss galibiyeti veya 3. uçuş sonrası doğrudan ve ödülsüz çağır
+    try {
+      const flightsCount = (this.pilotStats && this.pilotStats.totalFlights)
+        || parseInt(localStorage.getItem('neon_games_played') || '0', 10);
+      this.checkRatingPrompt({
+        bossDefeated: (this.bossesDefeated || 0) >= 1,
+        gamesPlayed: flightsCount
+      });
+    } catch (e) {}
 
     // Açık kart, sandık veya kaçakçı modalı varsa kapat
     this.isMerchantActive = false;
@@ -10369,6 +10389,32 @@ class Game {
     return canDoSomething;
   }
 
+  maybeAutoOpenDailyRewardAfterFirstFlight() {
+    if (this.state !== 'MENU') return false;
+    if (localStorage.getItem('neon_daily_auto_opened_flight1') === '1') return false;
+
+    const gamesPlayed = parseInt(localStorage.getItem('neon_games_played') || '0', 10);
+    const totalFlights = (this.pilotStats && typeof this.pilotStats.totalFlights === 'number')
+      ? this.pilotStats.totalFlights
+      : 0;
+    const effectiveFlights = Math.max(gamesPlayed, totalFlights);
+    if (effectiveFlights !== 1) return false;
+
+    // Wait if welcome pilot modal is currently visible on screen
+    const welcomeModal = document.getElementById('welcome-pilot-modal');
+    if (welcomeModal && !welcomeModal.classList.contains('hidden')) return false;
+
+    const info = this.getDailyStreakInfo();
+    if (!info || !info.canClaim) {
+      localStorage.setItem('neon_daily_auto_opened_flight1', '1');
+      return false;
+    }
+
+    localStorage.setItem('neon_daily_auto_opened_flight1', '1');
+    this.openDailyRewardModal();
+    return true;
+  }
+
   openDailyRewardModal() {
     const alreadyOpen = dailyRewardModal && !dailyRewardModal.classList.contains('hidden');
     if (!alreadyOpen) {
@@ -10461,6 +10507,18 @@ class Game {
 
         grid.appendChild(card);
       });
+    }
+
+    const day2DroneBanner = document.getElementById('daily-day2-drone-banner');
+    if (day2DroneBanner) {
+      const showDay2Hook = (info.streak === 1 && info.isClaimed && !ownsStriker);
+      day2DroneBanner.classList.toggle('hidden', !showDay2Hook);
+      if (showDay2Hook) {
+        const titleEl = document.getElementById('daily-day2-drone-title');
+        const subEl = document.getElementById('daily-day2-drone-sub');
+        if (titleEl) titleEl.textContent = t('daily_tomorrow_striker_title') || 'YARIN (2. GÜN): ÜCRETSİZ STRIKER DRONE';
+        if (subEl) subEl.textContent = t('daily_tomorrow_striker_sub') || 'Yarın tekrar giriş yap, lazer destek dronunu ücretsiz kuşan!';
+      }
     }
 
     if (btnClaimDaily) {
@@ -10635,9 +10693,11 @@ class Game {
     }
     this.openDailyRewardModal();
 
-    setTimeout(() => {
-      if (dailyRewardModal) dailyRewardModal.classList.add('hidden');
-    }, 1400);
+    if (!(info.streak === 1 && !ownsStriker)) {
+      setTimeout(() => {
+        if (dailyRewardModal) dailyRewardModal.classList.add('hidden');
+      }, 1400);
+    }
   }
 
   updateStartScreenFTUE() {
@@ -11140,95 +11200,36 @@ class Game {
     modal.classList.remove('hidden');
   }
 
-  checkRatingPrompt(completedLevel) {
-    if (localStorage.getItem('neon_rating_prompted') === '1') return;
-    if ((completedLevel || 0) < 5) return;
+  checkRatingPrompt(options = {}) {
+    if (localStorage.getItem('neon_rating_prompted') === '1') return false;
 
-    const dismissedLvl = parseInt(localStorage.getItem('neon_rating_dismissed_level') || '0', 10);
-    if (dismissedLvl && completedLevel < dismissedLvl + 3) return;
+    const bossDefeated = Boolean(
+      (options && typeof options === 'object' ? options.bossDefeated : false)
+      || (this.bossesDefeated || 0) >= 1
+      || (this.pilotStats && (this.pilotStats.bossesDefeated || 0) >= 1)
+    );
+    const gamesPlayed = Number(
+      (options && typeof options === 'object' && options.gamesPlayed !== undefined)
+        ? options.gamesPlayed
+        : Math.max(
+            parseInt(localStorage.getItem('neon_games_played') || '0', 10),
+            (this.pilotStats && this.pilotStats.totalFlights) || 0
+          )
+    );
 
-    const modal = document.getElementById('rating-prompt-modal');
-    if (!modal) return;
+    // Trigger only after 1st Boss victory or end of 3rd flight (no review gating, no incentives)
+    if (!bossDefeated && gamesPlayed < 3) return false;
 
-    setTimeout(() => {
-      // Guard: Sadece ana menüdeyken (this.state === 'MENU') açılsın; oyun, zafer veya rota ekranında açılmasın
-      if (this.state !== 'MENU') return;
+    const inAppReview = (typeof window !== 'undefined') && window.Capacitor?.Plugins?.InAppReview;
+    if (!inAppReview || typeof inAppReview.requestReview !== 'function') return false;
 
-      let selectedRating = 5;
-      const starBtns = modal.querySelectorAll('.pixel-star-btn');
-      const btnSubmit = document.getElementById('btn-rating-submit');
-      const btnLater = document.getElementById('btn-rating-later');
-
-      const updateSubmitButtonText = () => {
-        if (!btnSubmit) return;
-        if (selectedRating === 5) {
-          btnSubmit.textContent = t('rating_btn_submit') || '5 YILDIZ VER (PLAY STORE)';
-        } else {
-          btnSubmit.textContent = t('rating_btn_submit_feedback') || 'GERİ BİLDİRİMİ GÖNDER';
-        }
-      };
-
-      starBtns.forEach(btn => {
-        btn.onclick = () => {
-          selectedRating = parseInt(btn.getAttribute('data-star') || '5', 10);
-          starBtns.forEach(b => {
-            const starNum = parseInt(b.getAttribute('data-star') || '0', 10);
-            b.classList.toggle('active', starNum <= selectedRating);
-            b.classList.toggle('inactive', starNum > selectedRating);
-          });
-          updateSubmitButtonText();
-          vibrate.light();
-          sounds.playCardSelect();
-        };
-      });
-
-      updateSubmitButtonText();
-
-      if (btnSubmit) {
-        btnSubmit.onclick = () => {
-          sounds.init();
-          localStorage.setItem('neon_rating_prompted', '1');
-          modal.classList.add('hidden');
-
-          if (selectedRating >= 4) {
-            try {
-              if (window.Capacitor?.Plugins?.InAppReview) {
-                Promise.resolve(window.Capacitor.Plugins.InAppReview.requestReview()).catch(() => {});
-              } else if (!window.Capacitor?.isNativePlatform?.()) {
-                window.open('https://play.google.com/store/apps/details?id=com.kaunos.neonspace', '_system');
-              }
-            } catch (e) {
-              if (!window.Capacitor?.isNativePlatform?.()) {
-                window.open('https://play.google.com/store/apps/details?id=com.kaunos.neonspace', '_system');
-              }
-            }
-
-            this.totalCrystals += 100;
-            if (this.pilotStats) {
-              this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + 100;
-              this.savePilotStats();
-            }
-            localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
-            this.updateCrystalsDisplay();
-            sounds.playLevelUp();
-            vibrate.medium();
-            this.showToast(t('toast_rating_thanks') || 'Geri bildiriminiz için teşekkürler! +100 Kristal aktarıldı.', '#ffd700');
-          } else {
-            vibrate.light();
-            this.showToast(t('toast_rating_feedback_sent') || 'Geri bildiriminiz iletildi, teşekkürler!', '#38bdf8');
-          }
-        };
-      }
-
-      if (btnLater) {
-        btnLater.onclick = () => {
-          localStorage.setItem('neon_rating_dismissed_level', completedLevel.toString());
-          modal.classList.add('hidden');
-        };
-      }
-
-      modal.classList.remove('hidden');
-    }, 1400);
+    localStorage.setItem('neon_rating_prompted', '1');
+    try {
+      Promise.resolve(inAppReview.requestReview()).catch(() => {});
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   getOrCreatePilotCode() {
@@ -18158,6 +18159,12 @@ class Game {
     try {
       notifications.requestPermissionAfterFlight(gamesPlayed);
       notifications.scheduleRetentionNotifications();
+    } catch (e) {}
+    try {
+      this.checkRatingPrompt({
+        bossDefeated: (this.bossesDefeated || 0) >= 1,
+        gamesPlayed
+      });
     } catch (e) {}
     this.noteQuietRunForAdGap();
     this.logEvent('run_end', { score: this.player.score, time: Math.round(this.gameTime), level: this.player.level, mode: this.currentMode, record: isNewRecord, killer: killerSource });

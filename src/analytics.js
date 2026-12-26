@@ -2,8 +2,8 @@
 import { FirebaseAnalytics } from '@capacitor-firebase/analytics';
 import { FirebaseCrashlytics } from '@capacitor-firebase/crashlytics';
 
-const APP_VERSION = (typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__) ? String(__APP_VERSION__) : '1.8.36';
-const APP_VERSION_CODE = (typeof __APP_VERSION_CODE__ !== 'undefined' && Number.isFinite(Number(__APP_VERSION_CODE__))) ? Number(__APP_VERSION_CODE__) : 96;
+const APP_VERSION = (typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__) ? String(__APP_VERSION__) : '1.8.37';
+const APP_VERSION_CODE = (typeof __APP_VERSION_CODE__ !== 'undefined' && Number.isFinite(Number(__APP_VERSION_CODE__))) ? Number(__APP_VERSION_CODE__) : 97;
 
 class AnalyticsManager {
   constructor() {
@@ -205,7 +205,7 @@ class AnalyticsManager {
 
   logNoAdsPurchased() {
     this.logEvent('no_ads_purchased', {
-      item_id: 'neon_remove_ads',
+      item_id: 'neon_no_ads',
       timestamp: Date.now()
     });
   }

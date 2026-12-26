@@ -5,8 +5,8 @@ import { t } from './i18n.js';
 import { sounds } from './audio.js';
 import { vibrate } from './vibration.js';
 
-export const APP_CURRENT_VERSION = (typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__) ? String(__APP_VERSION__) : '1.8.36';
-export const APP_CURRENT_VERSION_CODE = (typeof __APP_VERSION_CODE__ !== 'undefined' && Number.isFinite(Number(__APP_VERSION_CODE__))) ? Number(__APP_VERSION_CODE__) : 96;
+export const APP_CURRENT_VERSION = (typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__) ? String(__APP_VERSION__) : '1.8.37';
+export const APP_CURRENT_VERSION_CODE = (typeof __APP_VERSION_CODE__ !== 'undefined' && Number.isFinite(Number(__APP_VERSION_CODE__))) ? Number(__APP_VERSION_CODE__) : 97;
 export const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.kaunos.neonspace';
 export const PLAY_STORE_MARKET_URI = 'market://details?id=com.kaunos.neonspace';
 

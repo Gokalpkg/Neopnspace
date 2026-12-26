@@ -26,7 +26,8 @@ export const NOTIFICATION_CHANNELS = {
 export const NOTIFICATION_IDS = {
   DAILY_EVENT: 1001,
   RETENTION_4H: 2004,
-  RETENTION_24H: 2024
+  RETENTION_24H: 2024,
+  RETENTION_48H: 2048
 };
 
 export const DEFAULT_SMALL_ICON = 'ic_stat_neon_space';
@@ -392,6 +393,35 @@ export class NotificationManager {
     ];
   }
 
+  buildComebackNotificationPayload(nowMs = Date.now(), langCode = 'en-GB') {
+    const target48h = new Date(nowMs + 48 * 60 * 60 * 1000);
+    const content48h = this.getRetentionHookContent(48, langCode);
+    return {
+      id: NOTIFICATION_IDS.RETENTION_48H,
+      title: content48h.title,
+      body: content48h.body,
+      largeBody: content48h.largeBody,
+      summaryText: content48h.summaryText,
+      smallIcon: content48h.smallIcon,
+      largeIcon: content48h.largeIcon,
+      bigPicture: content48h.bigPicture,
+      iconColor: content48h.iconColor,
+      channelId: NOTIFICATION_CHANNELS.DAILY_EVENTS,
+      channelName: 'Cosmic Events & Alerts',
+      channelDescription: 'Daily meteor storms, supply crates, boss alerts, and reactor charges',
+      actionTypeId: content48h.actionTypeId,
+      actionId: content48h.actionId,
+      actionLabel: content48h.actionLabel,
+      eventType: 'comeback_supply_48h',
+      triggerAtMs: target48h.getTime(),
+      schedule: { at: target48h, allowWhileIdle: true },
+      extra: {
+        type: 'comeback_supply_48h',
+        scheduledAt: target48h.toISOString()
+      }
+    };
+  }
+
   async _ensureActionTypes(langCode = 'en-GB') {
     if (!LocalNotifications || this.actionTypesRegistered) return;
     if (typeof LocalNotifications.registerActionTypes !== 'function') return;
@@ -586,9 +616,15 @@ export class NotificationManager {
 
       const lang = (typeof getCurrentLanguage === 'function' ? getCurrentLanguage() : null) || 'en-GB';
       const payloads = this.buildRetentionNotificationPayloads(nowMs, lang);
+      const comeback48h = this.buildComebackNotificationPayload(nowMs, lang);
+      const allPayloads = [...payloads, comeback48h];
 
-      // 1. Önceki bekleyen retention bildirimlerini temizle (ID 2004 ve 2024)
-      await this._cancelLegacyCapacitorIds([NOTIFICATION_IDS.RETENTION_4H, NOTIFICATION_IDS.RETENTION_24H]);
+      // 1. Önceki bekleyen retention bildirimlerini temizle (ID 2004, 2024 ve 2048)
+      await this._cancelLegacyCapacitorIds([
+        NOTIFICATION_IDS.RETENTION_4H,
+        NOTIFICATION_IDS.RETENTION_24H,
+        NOTIFICATION_IDS.RETENTION_48H
+      ]);
 
       const richPlugin = getRichNotificationPlugin();
       if (richPlugin && typeof richPlugin.schedule === 'function') {
@@ -596,15 +632,16 @@ export class NotificationManager {
           await richPlugin.cancel({
             notifications: [
               { id: NOTIFICATION_IDS.RETENTION_4H },
-              { id: NOTIFICATION_IDS.RETENTION_24H }
+              { id: NOTIFICATION_IDS.RETENTION_24H },
+              { id: NOTIFICATION_IDS.RETENTION_48H }
             ]
           });
         }
-        await richPlugin.schedule({ notifications: payloads });
+        await richPlugin.schedule({ notifications: allPayloads });
       } else {
         await this._ensureActionTypes(lang);
         await LocalNotifications.schedule({
-          notifications: payloads.map(p => ({
+          notifications: allPayloads.map(p => ({
             id: p.id,
             title: p.title,
             body: p.body,
@@ -623,7 +660,7 @@ export class NotificationManager {
 
       this._lastRetentionScheduledAt = Date.now();
       console.log(
-        `[Notifications] Rich retention hooks armed (+4h at ${new Date(payloads[0].triggerAtMs).toLocaleTimeString()}, +24h at ${new Date(payloads[1].triggerAtMs).toLocaleTimeString()})`
+        `[Notifications] Rich retention hooks armed (+4h at ${new Date(payloads[0].triggerAtMs).toLocaleTimeString()}, +24h at ${new Date(payloads[1].triggerAtMs).toLocaleTimeString()}, +48h at ${new Date(comeback48h.triggerAtMs).toLocaleTimeString()})`
       );
     } catch (e) {
       console.warn('[Notifications] Retention scheduling notice:', e?.message || e);
@@ -656,19 +693,19 @@ export class NotificationManager {
       if (code.startsWith('fr')) {
         return {
           ...visuals,
-          title: '[REACTEUR] Reacteur quantique surcharge !',
-          body: 'Reacteur quantique surcharge ! N\'oubliez pas de reclamer vos cristaux !',
-          largeBody: 'Votre reacteur quantique est plein ! Revenez a la base pour recuperer vos cristaux accumules avant la surcharge !',
-          summaryText: 'REACTEUR PLEIN',
-          actionLabel: 'RECLAMER'
+          title: '[RÉACTEUR] Réacteur quantique surchargé !',
+          body: 'Réacteur quantique surchargé ! N\'oubliez pas de réclamer vos cristaux !',
+          largeBody: 'Votre réacteur quantique est plein ! Revenez à la base pour récupérer vos cristaux accumulés avant la surcharge !',
+          summaryText: 'RÉACTEUR PLEIN',
+          actionLabel: 'RÉCLAMER'
         };
       }
       if (code.startsWith('de')) {
         return {
           ...visuals,
-          title: '[REAKTOR] Quantenreaktor ueberladen!',
-          body: 'Quantenreaktor ueberladen! Hole dir jetzt deine Kristalle ab!',
-          largeBody: 'Dein Quantenreaktor hat volle Kapazitaet erreicht! Kehre zur Basis zurueck und sichere dir jetzt deine Bonus-Kristalle!',
+          title: '[REAKTOR] Quantenreaktor überladen!',
+          body: 'Quantenreaktor überladen! Hole dir jetzt deine Kristalle ab!',
+          largeBody: 'Dein Quantenreaktor hat volle Kapazität erreicht! Kehre zur Basis zurück und sichere dir jetzt deine Bonus-Kristalle!',
           summaryText: 'REAKTOR VOLL',
           actionLabel: 'ABHOLEN'
         };
@@ -693,14 +730,24 @@ export class NotificationManager {
           actionLabel: '回収する'
         };
       }
-      if (code.startsWith('es') || code.startsWith('pt')) {
+      if (code.startsWith('es')) {
         return {
           ...visuals,
-          title: '[REACTOR] Reactor cuantico sobrecargado!',
-          body: 'Reactor cuantico sobrecargado! No olvides reclamar tus cristales!',
-          largeBody: 'Tu reactor cuantico alcanzo capacidad maxima! Vuelve a la base ahora y reclama tus cristales acumulados!',
+          title: '[REACTOR] ¡Reactor cuántico sobrecargado!',
+          body: '¡Reactor cuántico sobrecargado! ¡No olvides reclamar tus cristales!',
+          largeBody: '¡Tu reactor cuántico alcanzó capacidad máxima! ¡Vuelve a la base ahora y reclama tus cristales acumulados!',
           summaryText: 'REACTOR LLENO',
           actionLabel: 'RECLAMAR'
+        };
+      }
+      if (code.startsWith('pt')) {
+        return {
+          ...visuals,
+          title: '[REATOR] Reator quântico sobrecarregado!',
+          body: 'Reator quântico sobrecarregado! Não esqueça de resgatar seus cristais!',
+          largeBody: 'Seu reator quântico atingiu capacidade máxima! Volte à base agora e resgate seus cristais acumulados!',
+          summaryText: 'REATOR CHEIO',
+          actionLabel: 'RESGATAR'
         };
       }
       return {
@@ -713,7 +760,76 @@ export class NotificationManager {
       };
     }
 
-    // 24 Hours
+    if (hours === 48) {
+      const visuals48h = {
+        smallIcon: DEFAULT_SMALL_ICON,
+        largeIcon: 'notif_icon_hangar',
+        bigPicture: 'notif_banner_hangar',
+        iconColor: '#00F0FF',
+        actionTypeId: 'ACTION_SORTIE',
+        actionId: 'launch_sortie'
+      };
+      if (code.startsWith('tr')) {
+        return {
+          ...visuals48h,
+          title: '[FİLO] Pilot, Sektör Seni Bekliyor!',
+          body: 'Çevrimdışı kristallerin birikti ve yeni dalga hazır. Hemen savaşa dön!',
+          largeBody: 'Uzay istasyonun 48 saattir kristal üretiyor! Biriken ödüllerini topla, gemini güçlendir ve uzaylı sürüsünü durdur!',
+          summaryText: 'GERİ DÖNÜŞ İKMALİ',
+          actionLabel: 'SAVAŞA DÖN'
+        };
+      }
+      if (code.startsWith('fr')) {
+        return {
+          ...visuals48h,
+          title: '[FLOTTE] Commandant, le secteur a besoin de vous !',
+          body: 'Vos cristaux hors ligne sont prêts et une nouvelle vague approche !',
+          largeBody: 'Votre station spatiale accumule des cristaux depuis 48 heures ! Revenez améliorer votre vaisseau et repousser l\'essaim !',
+          summaryText: 'RAVITAILLEMENT',
+          actionLabel: 'RETOURNER AU COMBAT'
+        };
+      }
+      if (code.startsWith('de')) {
+        return {
+          ...visuals48h,
+          title: '[FLOTTE] Kommandant, der Sektor braucht dich!',
+          body: 'Deine Offline-Kristalle sind bereit und eine neue Welle naht!',
+          largeBody: 'Deine Raumstation sammelt seit 48 Stunden Kristalle! Kehre jetzt zurück, rüste dein Schiff auf und stoppe den Schwarm!',
+          summaryText: 'RÜCKKEHR-BONUS',
+          actionLabel: 'ZURÜCK INS GEFECHT'
+        };
+      }
+      if (code.startsWith('es')) {
+        return {
+          ...visuals48h,
+          title: '[FLOTA] ¡Comandante, el sector te necesita!',
+          body: '¡Tus cristales sin conexión están listos y se acerca una nueva oleada!',
+          largeBody: '¡Tu estación espacial lleva 48 horas generando cristales! ¡Vuelve ahora, mejora tu nave y detén al enjambre!',
+          summaryText: 'SUMINISTRO LISTO',
+          actionLabel: 'VOLVER AL COMBATE'
+        };
+      }
+      if (code.startsWith('pt')) {
+        return {
+          ...visuals48h,
+          title: '[FROTA] Comandante, o setor precisa de você!',
+          body: 'Seus cristais offline estão prontos e uma nova onda se aproxima!',
+          largeBody: 'Sua estação espacial acumula cristais há 48 horas! Volte agora, melhore sua nave e detenha o enxame!',
+          summaryText: 'SUPRIMENTO PRONTO',
+          actionLabel: 'VOLTAR À BATALHA'
+        };
+      }
+      return {
+        ...visuals48h,
+        title: '[FLEET] Commander, Your Sector Needs You!',
+        body: 'Offline crystals have piled up and a new alien wave is inbound!',
+        largeBody: 'Your starbase has been harvesting crystals for 48 hours! Return now to claim your stash, upgrade your ship, and crush the swarm!',
+        summaryText: 'COMEBACK SUPPLY',
+        actionLabel: 'LAUNCH SORTIE'
+      };
+    }
+
+    // 24 Hours (Day 2 Free Striker Drone Hook)
     const visuals24h = {
       smallIcon: DEFAULT_SMALL_ICON,
       largeIcon: 'notif_icon_chest',
@@ -725,70 +841,80 @@ export class NotificationManager {
     if (code.startsWith('tr')) {
       return {
         ...visuals24h,
-        title: '[İKMAL] Günün Kozmik Sandığı Seni Bekliyor!',
-        body: 'Günün Kozmik Sandığı ve 3x Kristal seni bekliyor!',
-        largeBody: 'Günün Kozmik Sandığı kilidi açıldı! 3x Kristal ödülünü ve nadir yükseltme parçalarını almak için hemen komuta merkezine dön!',
-        summaryText: 'KOZMİK SANDIK',
-        actionLabel: 'SANDIĞI AÇ'
+        title: '[DRONE] 2. Gün Ücretsiz Striker Drone Seni Bekliyor!',
+        body: '2. Gün Ücretsiz Striker Drone seni bekliyor!',
+        largeBody: '2. Gün ödülün açıldı! Ücretsiz Striker Drone ve Kozmik Sandık ödüllerini almak için hemen komuta merkezine dön!',
+        summaryText: 'ÜCRETSİZ DRONE',
+        actionLabel: 'DRONU AL'
       };
     }
     if (code.startsWith('fr')) {
       return {
         ...visuals24h,
-        title: '[RAVITAILLEMENT] Coffre cosmique du jour disponible !',
-        body: 'Coffre cosmique du jour et prime de 3x cristaux vous attendent, Commandant !',
-        largeBody: 'Votre Coffre cosmique quotidien est deverrouille ! Ouvrez-le maintenant pour obtenir votre prime 3x cristaux !',
-        summaryText: 'COFFRE COSMIQUE',
-        actionLabel: 'OUVRIR'
+        title: '[DRONE] Drone Frappeur gratuit (Jour 2) vous attend !',
+        body: 'Votre Drone Frappeur gratuit du Jour 2 vous attend, Commandant !',
+        largeBody: 'Votre récompense du Jour 2 est déverrouillée ! Récupérez votre Drone Frappeur gratuit et votre Coffre cosmique dès maintenant !',
+        summaryText: 'DRONE GRATUIT',
+        actionLabel: 'RÉCLAMER'
       };
     }
     if (code.startsWith('de')) {
       return {
         ...visuals24h,
-        title: '[NACHSCHUB] Taegliche Kosmos-Truhe wartet!',
-        body: 'Taegliche Kosmos-Truhe und 3x Kristallbelohnung warten auf dich, Kommandant!',
-        largeBody: 'Deine taegliche Kosmos-Truhe ist bereit! Oeffne sie jetzt und hol dir deine 3x Kristallbelohnung ab!',
-        summaryText: 'KOSMOS-TRUHE',
-        actionLabel: 'OEFFNEN'
+        title: '[DROHNE] Tag-2 Gratis Striker-Drohne wartet!',
+        body: 'Deine kostenlose Striker-Drohne für Tag 2 wartet auf dich, Kommandant!',
+        largeBody: 'Deine Tag-2-Belohnung ist bereit! Öffne das Spiel jetzt, um deine kostenlose Striker-Drohne und Kosmos-Truhe abzuholen!',
+        summaryText: 'GRATIS DROHNE',
+        actionLabel: 'ABHOLEN'
       };
     }
     if (code.startsWith('zh')) {
       return {
         ...visuals24h,
-        title: '[补给] 今日宇宙宝箱就绪！',
-        body: '今日宇宙宝箱和3倍水晶奖励正在等待，指挥官！',
-        largeBody: '今日宇宙宝箱已解锁！立即开启宝箱，领取3倍水晶奖励与稀有战机部件！',
-        summaryText: '宇宙宝箱',
-        actionLabel: '开启宝箱'
+        title: '[无人机] 第2天免费强袭无人机等你领取！',
+        body: '第2天免费强袭无人机已就绪，指挥官快来装备！',
+        largeBody: '第2天登录奖励已解锁！立即返回基地领取你的免费强袭无人机与宇宙宝箱！',
+        summaryText: '免费无人机',
+        actionLabel: '领取无人机'
       };
     }
     if (code.startsWith('ja')) {
       return {
         ...visuals24h,
-        title: '[補給] 本日の宇宙チェスト待機中！',
-        body: '本日の宇宙チェストと3倍クリスタルボーナスが待っています、司令官！',
-        largeBody: '本日の宇宙チェストが解放されました！今すぐ開封して3倍クリスタル報酬を受け取りましょう！',
-        summaryText: '宇宙チェスト',
-        actionLabel: 'チェストを開く'
+        title: '[ドローン] 2日目無料ストライカードローン待機中！',
+        body: '2日目の無料ストライカードローンが待っています、司令官！',
+        largeBody: '2日目のログイン報酬が解放されました！今すぐ受け取って無料ストライカードローンを装備しましょう！',
+        summaryText: '無料ドローン',
+        actionLabel: '受け取る'
       };
     }
-    if (code.startsWith('es') || code.startsWith('pt')) {
+    if (code.startsWith('es')) {
       return {
         ...visuals24h,
-        title: '[SUMINISTRO] Cofre cosmico del dia disponible!',
-        body: 'Cofre cosmico del dia y bonificacion de 3x cristales te esperan, Comandante!',
-        largeBody: 'Tu Cofre cosmico diario esta desbloqueado! Abrelo ahora para reclamar tu bonificacion de 3x cristales!',
-        summaryText: 'COFRE COSMICO',
-        actionLabel: 'ABRIR COFRE'
+        title: '[DRON] ¡Dron Striker gratis (Día 2) te espera!',
+        body: '¡Tu Dron Striker gratis del Día 2 te espera, Comandante!',
+        largeBody: '¡Tu recompensa del Día 2 está desbloqueada! ¡Abre el juego ahora para reclamar tu Dron Striker gratis y tu Cofre cósmico!',
+        summaryText: 'DRON GRATIS',
+        actionLabel: 'RECLAMAR'
+      };
+    }
+    if (code.startsWith('pt')) {
+      return {
+        ...visuals24h,
+        title: '[DRONE] Drone Striker grátis (Dia 2) espera por você!',
+        body: 'Seu Drone Striker grátis do Dia 2 espera por você, Comandante!',
+        largeBody: 'Sua recompensa do Dia 2 foi desbloqueada! Abra o jogo agora para resgatar seu Drone Striker grátis e seu Baú Cósmico!',
+        summaryText: 'DRONE GRÁTIS',
+        actionLabel: 'RESGATAR'
       };
     }
     return {
       ...visuals24h,
-      title: '[SUPPLY] Daily Cosmic Chest Awaits!',
-      body: 'Daily Cosmic Chest & 3x Crystal Bounty await you, Commander!',
-      largeBody: 'Your Daily Cosmic Chest is unlocked! Open it now to claim your 3x Crystal Bounty and upgrade components, Commander!',
-      summaryText: 'COSMIC CHEST',
-      actionLabel: 'OPEN CHEST'
+      title: '[DRONE] Day 2 Free Striker Drone Awaits!',
+      body: 'Your Day 2 Free Striker Drone is waiting for you, Commander!',
+      largeBody: 'Your Day 2 Supply is unlocked! Open the game now to claim your Free Striker Drone and Daily Cosmic Chest, Commander!',
+      summaryText: 'FREE DRONE',
+      actionLabel: 'CLAIM DRONE'
     };
   }
 }

@@ -594,7 +594,7 @@
           </button>
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <button id="btn-settings-privacy" type="button" class="privacy-link" style="padding: 4px 0;" data-i18n="settings_privacy">Gizlilik Politikası</button>
-            <span style="font-size: 0.75rem; color: #64748b;">v1.8.36</span>
+            <span style="font-size: 0.75rem; color: #64748b;">v1.8.37</span>
           </div>
         </div>
 
@@ -752,6 +752,16 @@
         
         <div id="daily-streak-grid" class="daily-streak-grid"></div>
 
+        <div id="daily-day2-drone-banner" class="daily-day2-drone-banner hidden" aria-live="polite">
+          <div class="daily-day2-drone-icon">
+            <svg class="pixel-icon pixel-icon-xl" viewBox="0 0 12 12"><path d="M5 1h2v2H5zM4 3h4v4H4zM2 5h8v2H2zM5 7h2v4H5z" fill="#00f0ff"/></svg>
+          </div>
+          <div class="daily-day2-drone-copy">
+            <div id="daily-day2-drone-title" class="daily-day2-drone-title" data-i18n="daily_tomorrow_striker_title">YARIN (2. GÜN): ÜCRETSİZ STRIKER DRONE</div>
+            <div id="daily-day2-drone-sub" class="daily-day2-drone-sub" data-i18n="daily_tomorrow_striker_sub">Yarın tekrar giriş yap, lazer destek dronunu ücretsiz kuşan!</div>
+          </div>
+        </div>
+
         <button id="btn-claim-daily" class="neon-btn pulse" style="background: linear-gradient(135deg, #05ffa1, #00b4d8); color: #030816; font-weight: 900; margin-top: 14px; display: flex; align-items: center; justify-content: center; gap: 6px;">
           <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><polygon points="3,2 10,6 3,10" fill="#030816"/></svg>
           REKLAM İZLE & ÖDÜLÜ AL
@@ -870,37 +880,7 @@
       </div>
     </div>
 
-    <!-- Görev Değerlendirmesi & In-App Review Modalı -->
-    <div id="rating-prompt-modal" class="modal-overlay hidden">
-      <div class="modal-card rating-prompt-card" style="max-width: 340px; text-align: center;">
-        <div class="modal-icon" style="margin-bottom: 6px;">
-          <svg class="pixel-icon pixel-icon-xxl" viewBox="0 0 16 16">
-            <polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/>
-          </svg>
-        </div>
-        <h2 class="game-title" style="color: #ffd700; font-size: 1.35rem; margin-bottom: 2px;" data-i18n="rating_title">GÖREV DEĞERLENDİRMESİ</h2>
-        <div style="font-size: 0.8rem; color: #94a3b8; margin-bottom: 12px;" data-i18n="rating_sub">YILDIZ FİLOSU GERİ BİLDİRİMİ</div>
-        <p style="font-size: 0.86rem; color: #f8fafc; line-height: 1.4; margin-bottom: 14px;" data-i18n="rating_msg">
-          Komutan, Neon Space deneyimini nasıl buldun? 5 yıldız vererek filomuzu galakside zirveye taşı!
-        </p>
-
-        <!-- 5 Pixel Stars Interactive Row -->
-        <div class="rating-stars-row" id="rating-stars-container" style="display: flex; justify-content: center; gap: 8px; margin-bottom: 16px;">
-          <button type="button" class="pixel-star-btn active" data-star="1" aria-label="1 Yıldız" style="background:none; border:none; padding:4px; cursor:pointer;"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/></svg></button>
-          <button type="button" class="pixel-star-btn active" data-star="2" aria-label="2 Yıldız" style="background:none; border:none; padding:4px; cursor:pointer;"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/></svg></button>
-          <button type="button" class="pixel-star-btn active" data-star="3" aria-label="3 Yıldız" style="background:none; border:none; padding:4px; cursor:pointer;"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/></svg></button>
-          <button type="button" class="pixel-star-btn active" data-star="4" aria-label="4 Yıldız" style="background:none; border:none; padding:4px; cursor:pointer;"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/></svg></button>
-          <button type="button" class="pixel-star-btn active" data-star="5" aria-label="5 Yıldız" style="background:none; border:none; padding:4px; cursor:pointer;"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><polygon points="8,1 10,6 15,6 11,10 13,15 8,12 3,15 5,10 1,6 6,6" fill="#ffd700"/></svg></button>
-        </div>
-
-        <button id="btn-rating-submit" class="neon-btn pulse" style="width: 100%; margin-bottom: 8px;" type="button" data-i18n="rating_btn_submit">
-          5 YILDIZ VER (PLAY STORE)
-        </button>
-        <button id="btn-rating-later" class="neon-btn-secondary" style="width: 100%;" type="button" data-i18n="rating_btn_later">
-          DAHA SONRA
-        </button>
-      </div>
-    </div>
+    <!-- Google Play In-App Review is invoked directly via native Capacitor InAppReview plugin (no review gating, no crystal incentives) -->
 
 
     <!-- Uygulama Güncelleme (App Update) Modalı -->
