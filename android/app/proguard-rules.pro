@@ -16,3 +16,9 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Keep AdMob Mediation Adapters & suppress optional OkHttp TLS platform warnings
+-keep class com.google.ads.mediation.** { *; }
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**

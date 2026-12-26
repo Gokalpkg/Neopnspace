@@ -1,6 +1,6 @@
 // === DÜŞMANLAR, METEORLAR, XP KRİSTALLERİ & MERMİLER ===
 import { t } from './i18n.js';
-import { gemPool, swarmerPool } from './pool-manager.js';
+import { gemPool, swarmerPool, enemyProjectilePool } from './pool-manager.js';
 import { ENEMY_BASE_HP, BOSS_ROSTER_HP, BOSS_COMBAT_TUNING } from './balance.js';
 import { drawCachedNeonGlow } from './particles.js';
 
@@ -1125,7 +1125,7 @@ export class Enemy {
               if (Array.isArray(enemyProjectiles)) {
                 for (let b = 0; b < 6; b++) {
                   const bAng = b * (Math.PI * 2 / 6) + 0.26;
-                  enemyProjectiles.push(new EnemyProjectile(this.x, this.y, bAng, bossCfg.chargeBurstSpeed, this.type));
+                  enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y, bAng, bossCfg.chargeBurstSpeed, this.type));
                 }
               }
             }
@@ -1152,7 +1152,7 @@ export class Enemy {
             this.bossRecoveryTimer = Math.max(this.bossRecoveryTimer || 0, bossCfg.recoveryAfterRageFrames);
             const aimBase = Math.atan2((playerY || 500) - this.y, (playerX || this.x) - this.x);
             for (let k = -2; k <= 2; k++) {
-              const p = new EnemyProjectile(this.x + k * 12, this.y + 18, aimBase + k * 0.24, bossCfg.rageSalvoSpeed, this.type);
+              const p = EnemyProjectile.spawn(this.x + k * 12, this.y + 18, aimBase + k * 0.24, bossCfg.rageSalvoSpeed, this.type);
               p.isRageSalvo = true;
               enemyProjectiles.push(p);
             }
@@ -1222,14 +1222,14 @@ export class Enemy {
               // Geniş aralıklı 4'lü yavaş spiral halka
               for (let s = 0; s < 4; s++) {
                 const sAng = this.spiralAngle + (s * Math.PI / 2);
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 18, sAng, p2Spd - 0.15, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 18, sAng, p2Spd - 0.15, this.type));
               }
             } else {
               // Geniş kaçış koridorlu 3'lü nişan yayılımı
               for (let offset of [-0.36, 0, 0.36]) {
                 if (offset < 0 && this.leftPodDestroyed) continue;
                 if (offset > 0 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x + offset * 24, this.y + 18, baseAngle + offset, p2Spd, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x + offset * 24, this.y + 18, baseAngle + offset, p2Spd, this.type));
               }
             }
           } else {
@@ -1237,7 +1237,7 @@ export class Enemy {
             // Merkez kaçış boşluklu 2'li veya geniş 3'lü yayılım
             const offsets = this.bossPatternToggle === 0 ? [-0.36, 0, 0.36] : [-0.24, 0.24];
             for (let offset of offsets) {
-              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 18, this.y + 18, baseAngle + offset, p1Spd - 0.1, this.type));
+              enemyProjectiles.push(EnemyProjectile.spawn(this.x + offset * 18, this.y + 18, baseAngle + offset, p1Spd - 0.1, this.type));
             }
           }
         } else if (this.type === 'boss_dreadnought' || this.type === 'boss') {
@@ -1249,13 +1249,13 @@ export class Enemy {
                 const ang = this.spiralAngle + (s * Math.PI * 2 / 5);
                 if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
                 if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, p2Spd - 0.1, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 15, ang, p2Spd - 0.1, this.type));
               }
             } else {
               for (let offset of [-0.38, -0.13, 0.13, 0.38]) {
                 if (offset < 0 && this.leftPodDestroyed) continue;
                 if (offset > 0 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p2Spd, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 20, baseAngle + offset, p2Spd, this.type));
               }
             }
           } else {
@@ -1263,7 +1263,7 @@ export class Enemy {
             for (let offset of [-0.36, 0, 0.36]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p1Spd, this.type));
+              enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 20, baseAngle + offset, p1Spd, this.type));
             }
           }
         } else if (this.type === 'boss_nebula') {
@@ -1275,13 +1275,13 @@ export class Enemy {
                 const ang = this.spiralAngle + (s * Math.PI * 2 / 5);
                 if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
                 if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, p2Spd - 0.05, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 15, ang, p2Spd - 0.05, this.type));
               }
             } else {
               for (let offset of [-0.40, -0.14, 0.14, 0.40]) {
                 if (offset < 0 && this.leftPodDestroyed) continue;
                 if (offset > 0 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x + offset * 20, this.y + 20, baseAngle + offset, p2Spd, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x + offset * 20, this.y + 20, baseAngle + offset, p2Spd, this.type));
               }
             }
           } else {
@@ -1289,7 +1289,7 @@ export class Enemy {
             for (let offset of [-0.42, -0.14, 0.14, 0.42]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.05, this.type));
+              enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.05, this.type));
             }
           }
         } else if (this.type === 'boss_titan') {
@@ -1300,13 +1300,13 @@ export class Enemy {
                 const ang = this.spiralAngle + (s * Math.PI / 3);
                 if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
                 if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, p2Spd, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 15, ang, p2Spd, this.type));
               }
             } else {
               for (let offset of [-0.42, 0, 0.42]) {
                 if (offset < 0 && this.leftPodDestroyed) continue;
                 if (offset > 0 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p2Spd + 0.1, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 20, baseAngle + offset, p2Spd + 0.1, this.type));
               }
             }
           } else {
@@ -1314,7 +1314,7 @@ export class Enemy {
             for (let offset of [-0.38, 0, 0.38]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.1, this.type));
+              enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.1, this.type));
             }
           }
         } else if (this.type === 'boss_chrono') {
@@ -1326,13 +1326,13 @@ export class Enemy {
                 const ang = this.spiralAngle + (s * Math.PI / 3);
                 if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
                 if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, p2Spd + 0.1, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 15, ang, p2Spd + 0.1, this.type));
               }
             } else {
               for (let offset of [-0.44, -0.15, 0.15, 0.44]) {
                 if (offset < 0 && this.leftPodDestroyed) continue;
                 if (offset > 0 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p2Spd + 0.15, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 20, baseAngle + offset, p2Spd + 0.15, this.type));
               }
             }
           } else {
@@ -1340,7 +1340,7 @@ export class Enemy {
             for (let offset of [-0.44, -0.15, 0.15, 0.44]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.15, this.type));
+              enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.15, this.type));
             }
           }
         } else if (this.type === 'boss_apex') {
@@ -1352,13 +1352,13 @@ export class Enemy {
                 const ang = this.spiralAngle + (s * Math.PI / 3);
                 if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
                 if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, p2Spd + 0.2, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 15, ang, p2Spd + 0.2, this.type));
               }
             } else {
               for (let offset of [-0.46, -0.16, 0.16, 0.46]) {
                 if (offset < 0 && this.leftPodDestroyed) continue;
                 if (offset > 0 && this.rightPodDestroyed) continue;
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p2Spd + 0.2, this.type));
+                enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 20, baseAngle + offset, p2Spd + 0.2, this.type));
               }
             }
           } else {
@@ -1366,7 +1366,7 @@ export class Enemy {
             for (let offset of [-0.42, -0.14, 0.14, 0.42]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.2, this.type));
+              enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.2, this.type));
             }
           }
         }
@@ -1409,7 +1409,7 @@ export class Enemy {
             this.shootTimer = 95 + Math.random() * 35; // 1.5 - 2.1 saniye hızlı dolum
             const spd = 3.8 * (this.speedMultiplier || 1.0);
             for (let offset of [-0.28, -0.14, 0, 0.14, 0.28]) {
-              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 18, this.y + 18, this.targetAngle + offset, spd, this.type));
+              enemyProjectiles.push(EnemyProjectile.spawn(this.x + offset * 18, this.y + 18, this.targetAngle + offset, spd, this.type));
             }
           }
         }
@@ -1440,8 +1440,8 @@ export class Enemy {
           } else {
             this.shootTimer = 110 + Math.random() * 30; // 1.8 - 2.3 saniye hızlı dolum
             const spd = 3.6 * (this.speedMultiplier || 1.0);
-            enemyProjectiles.push(new EnemyProjectile(this.x - 10, this.y + 14, this.targetAngle - 0.08, spd, this.type));
-            enemyProjectiles.push(new EnemyProjectile(this.x + 10, this.y + 14, this.targetAngle + 0.08, spd, this.type));
+            enemyProjectiles.push(EnemyProjectile.spawn(this.x - 10, this.y + 14, this.targetAngle - 0.08, spd, this.type));
+            enemyProjectiles.push(EnemyProjectile.spawn(this.x + 10, this.y + 14, this.targetAngle + 0.08, spd, this.type));
           }
         }
       }
@@ -1519,8 +1519,8 @@ export class Enemy {
           } else {
             this.shootTimer = 85 + Math.random() * 30; // 1.4 - 1.9 saniye yeniden dolum
             const spd = 4.2 * (this.speedMultiplier || 1.0);
-            enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 14, this.targetAngle - 0.12, spd, this.type));
-            enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 14, this.targetAngle + 0.12, spd, this.type));
+            enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 14, this.targetAngle - 0.12, spd, this.type));
+            enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 14, this.targetAngle + 0.12, spd, this.type));
           }
         }
       }
@@ -2724,33 +2724,37 @@ export class Enemy {
 
 // === DÜŞMAN MERMİSİ ===
 export class EnemyProjectile {
-  constructor(x, y, angle, speed, sourceType = null) {
-    this.x = x;
-    this.y = y;
-    this.angle = angle;
-    this.vx = Math.cos(angle) * speed;
-    this.vy = Math.sin(angle) * speed;
-    this.radius = 4;
-    this.toRemove = false;
-    this.sourceType = sourceType || 'projectile';
+  constructor(x, y, angle, speed, sourceType = null, isPoolAlloc = false) {
+    if (!isPoolAlloc && enemyProjectilePool && enemyProjectilePool.initialized) {
+      return enemyProjectilePool.acquire(x, y, angle, speed, sourceType);
+    }
+    this.reset(x, y, angle, speed, sourceType);
   }
 
   reset(x, y, angle, speed, sourceType = null) {
     this.x = x;
     this.y = y;
+    this.prevX = x;
+    this.prevY = y;
     this.angle = angle;
     this.vx = Math.cos(angle) * speed;
     this.vy = Math.sin(angle) * speed;
     this.radius = 4;
     this.toRemove = false;
     this.active = true;
+    this.freezeTimer = 0;
+    this.grazed = false;
+    this.isDeflected = false;
     this.sourceType = sourceType || 'projectile';
     this.color = null;
     this.isLaser = false;
     this.isRageSalvo = false;
+    return this;
   }
 
   update(screenWidth, screenHeight, dt = 1.0) {
+    this.prevX = this.x;
+    this.prevY = this.y;
     if (this.freezeTimer > 0) {
       this.freezeTimer -= dt;
       return;
@@ -2903,14 +2907,21 @@ Gem._gemRows = [
   [0, 1, 0]
 ];
 
-// 120 Kapasiteli Gem Havuzunu Başlat
+// 120 Kapasiteli Gem ve EnemyProjectile Havuzlarını Başlat
 gemPool.init(Gem);
 swarmerPool.init(Enemy);
+enemyProjectilePool.init(EnemyProjectile);
 Enemy.spawnSwarmer = function(x, y, waveMult, speedMult) {
   return swarmerPool.acquire(x, y, waveMult, speedMult);
 };
 Enemy.releaseSwarmer = function(e) {
   swarmerPool.release(e);
+};
+EnemyProjectile.spawn = function(x, y, angle, speed, sourceType = null) {
+  return enemyProjectilePool.acquire(x, y, angle, speed, sourceType);
+};
+EnemyProjectile.release = function(ep) {
+  enemyProjectilePool.release(ep);
 };
 Gem.spawn = function(x, y, value = 1) {
   return gemPool.acquire(x, y, value);

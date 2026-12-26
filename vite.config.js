@@ -3,8 +3,8 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 
 function readAppVersionInfo() {
-  let version = '1.8.39';
-  let versionCode = 99;
+  let version = '1.8.40';
+  let versionCode = 100;
   try {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
     if (pkg && pkg.version) version = String(pkg.version);

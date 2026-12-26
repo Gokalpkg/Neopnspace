@@ -2,6 +2,15 @@
 // KURAL 1 (Stil DNA'sı & 60-30-10 Renk Paleti), KURAL 2 (AI Görsel Prompt Şablonları),
 // KURAL 3 (Süre Çapalı Matematiksel Ekonomi & Gemi Al-Ver Dengesi), KURAL 4 (Veri Odaklı Mimari)
 
+import balanceConfig from './balance_config.json' with { type: 'json' };
+
+export const BALANCE_CONFIG = balanceConfig;
+export const HARD_CAPS = balanceConfig.hardCaps;
+export const COMBAT_CONFIG = balanceConfig.combat;
+export const WAVE_DIRECTOR_CONFIG = balanceConfig.waveDirector;
+export const RNG_CONFIG = balanceConfig.rngAndSlots;
+export const JUICE_CONFIG = balanceConfig.juiceAndUx;
+
 export const THEME_PALETTE = {
   // %60 Ana Uzay / Göz Yormayan Koyu Lacivert Zemin (Çiğ siyah #000000 yasak)
   bgDeepSpace: '#070B19',
@@ -90,17 +99,90 @@ export const DIFFICULTY_CURVE = {
   }
 };
 
-export function calcEnemyDamageScale(m) {
-  return 1 + 0.40 * Math.max(0, Number(m) || 0);
+export function calcEnemyDamageScale(elapsedMin = 0, loopCount = 0) {
+  const m = Math.max(0, Number(elapsedMin) || 0);
+  const loops = Math.max(0, Math.floor(Number(loopCount) || 0));
+  const perMin = (WAVE_DIRECTOR_CONFIG && Number.isFinite(WAVE_DIRECTOR_CONFIG.enemyDmgPerMinute))
+    ? WAVE_DIRECTOR_CONFIG.enemyDmgPerMinute
+    : 0.22;
+  const loopAdd = (WAVE_DIRECTOR_CONFIG && Number.isFinite(WAVE_DIRECTOR_CONFIG.endlessLoopDmgAdd))
+    ? WAVE_DIRECTOR_CONFIG.endlessLoopDmgAdd
+    : 0.25;
+  const maxScale = (HARD_CAPS && Number.isFinite(HARD_CAPS.enemyDamageScaleMax))
+    ? HARD_CAPS.enemyDamageScaleMax
+    : 8.0;
+  const raw = (1 + perMin * m) * (1 + loopAdd * loops);
+  return Math.min(maxScale, Math.max(1.0, raw));
+}
+
+// Sert Hasar (Might) Tavan Kelepcesi (11.0x normal / 15.0x Limit Break)
+export function clampDamageMultiplier(val, isLimitBreak = false) {
+  const n = Number(val);
+  const safe = Number.isFinite(n) ? n : 1.0;
+  const cap = isLimitBreak
+    ? ((HARD_CAPS && Number.isFinite(HARD_CAPS.mightLimitBreakMax)) ? HARD_CAPS.mightLimitBreakMax : 15.0)
+    : ((HARD_CAPS && Number.isFinite(HARD_CAPS.mightMax)) ? HARD_CAPS.mightMax : 11.0);
+  return Math.max(0.1, Math.min(cap, safe));
+}
+
+// Sert Alan (Area) Tavan Kelepcesi (3.5x)
+export function clampAreaMultiplier(val) {
+  const n = Number(val);
+  const safe = Number.isFinite(n) ? n : 1.0;
+  const cap = (HARD_CAPS && Number.isFinite(HARD_CAPS.areaMax)) ? HARD_CAPS.areaMax : 3.5;
+  return Math.max(0.5, Math.min(cap, safe));
+}
+
+// Luck Olcekli Kart Nadirligi + 4-Seviye Rare+ Pity Timer
+export function rollCardRarity(luck = 1.0, rarePityCounter = 0, rng = Math.random) {
+  const luckMin = (HARD_CAPS && Number.isFinite(HARD_CAPS.luckMin)) ? HARD_CAPS.luckMin : 0.5;
+  const luckMax = (HARD_CAPS && Number.isFinite(HARD_CAPS.luckMax)) ? HARD_CAPS.luckMax : 3.0;
+  const clampedLuck = Math.max(luckMin, Math.min(luckMax, Number(luck) || 1.0));
+  const luckScale = (RNG_CONFIG && Number.isFinite(RNG_CONFIG.luckRarityScale)) ? RNG_CONFIG.luckRarityScale : 0.45;
+  const pityThreshold = (RNG_CONFIG && Number.isFinite(RNG_CONFIG.rarePityLevels)) ? RNG_CONFIG.rarePityLevels : 4;
+  const luckBoost = 1 + luckScale * Math.max(0, clampedLuck - 1.0);
+
+  const epicChance = Math.min(0.25, CARD_RARITY.epic * luckBoost);
+  const rareChance = Math.min(0.55, CARD_RARITY.rare * luckBoost);
+  const roll = Math.max(0, Math.min(0.999999999, Number(rng())));
+
+  if (roll < epicChance) return 'epic';
+  if (roll < epicChance + rareChance) return 'rare';
+  if ((Number(rarePityCounter) || 0) >= pityThreshold) return 'rare';
+  return 'normal';
+}
+
+// Segment-Cember CCD (Hizli dusman mermilerinin oyuncu hitbox'indan tunellemesini onler)
+export function segmentCircleIntersects(x1, y1, x2, y2, cx, cy, radius) {
+  const r = Math.max(0, Number(radius) || 0);
+  const rSq = r * r;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  let closeX = x2;
+  let closeY = y2;
+  if (lenSq > 0) {
+    let t = ((cx - x1) * dx + (cy - y1) * dy) / lenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    closeX = x1 + t * dx;
+    closeY = y1 + t * dy;
+  }
+  const ox = cx - closeX;
+  const oy = cy - closeY;
+  return (ox * ox + oy * oy) < rSq;
 }
 
 // Brotato Lineer EHP Zirh Formulu: puan basina +%5 EHP, olumsuzluk acigi yok
 export function calcArmorTaken(rawDmg, armor = 0) {
   const raw = Math.max(0, Number(rawDmg) || 0);
   if (raw <= 0) return 0;
-  const a = Number(armor) || 0;
-  const mult = a >= 0 ? (20 / (20 + a)) : (1 + Math.abs(a) * 0.05);
-  return Math.max(1, Math.round(raw * mult));
+  const divisor = (COMBAT_CONFIG && Number.isFinite(COMBAT_CONFIG.armorDivisor)) ? COMBAT_CONFIG.armorDivisor : 20;
+  const armorMax = (HARD_CAPS && Number.isFinite(HARD_CAPS.armorMax)) ? HARD_CAPS.armorMax : 60;
+  const minTaken = (COMBAT_CONFIG && Number.isFinite(COMBAT_CONFIG.minDamageTaken)) ? COMBAT_CONFIG.minDamageTaken : 1;
+  const a = Math.min(armorMax, Number(armor) || 0);
+  const mult = a >= 0 ? (divisor / (divisor + a)) : (1 + Math.abs(a) * 0.05);
+  return Math.max(minTaken, Math.round(raw * mult));
 }
 
 // Vampire Survivors Tarzi Sans Olcekli 1 / 3 / 5 Odullu Sandik Dagitimi

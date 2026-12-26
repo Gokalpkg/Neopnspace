@@ -594,7 +594,7 @@
           </button>
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <button id="btn-settings-privacy" type="button" class="privacy-link" style="padding: 4px 0;" data-i18n="settings_privacy">Gizlilik Politikası</button>
-            <span style="font-size: 0.75rem; color: #64748b;">v1.8.39</span>
+            <span style="font-size: 0.75rem; color: #64748b;">v1.8.40</span>
           </div>
         </div>
 
@@ -2261,9 +2261,11 @@
     // Arka planda yeni reklamı önceden yükle (non-blocking, saf Rewarded veya Standard Interstitial)
     window._preloadChain = Promise.resolve();
     window.preloadRewardVideo = function(adId) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const targetId = adId || window.ADMOB_CONFIG.combatCoreId;
       const slot = getAdSlot(targetId);
       window._preloadChain = window._preloadChain.then(async () => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
         const AdMob = window.Capacitor?.Plugins?.AdMob;
         if (!AdMob || window._adFlight || window._adPrepareUnits[slot]) return;
         if (!window._admobInitialized || window._canRequestAds !== true) return;
@@ -2277,7 +2279,7 @@
           }
           if (!job) return;
           emitAdTelemetry('requested', 'preload', targetId);
-          const status = await settlePrepare(job, targetId, 6000, 'preload');
+          const status = await settlePrepare(job, targetId, 6000, 'preload', true);
           if (status === 'pending' && window._adPrepareJobs[slot]) await window._adPrepareJobs[slot];
           if (window._adReadySlots[slot] && window._adReadySlots[slot].unitId === targetId) {
             console.log('[AdMob Mediation] Reklam onceden hazir ->', targetId);
@@ -2319,7 +2321,7 @@
     }
 
     // Slot bazlı hazırlık yönetimi (Rewarded ve Interstitial ayrı takip edilir)
-    function settlePrepare(preparePromise, unitId, ms, placement = 'rewarded') {
+    function settlePrepare(preparePromise, unitId, ms, placement = 'rewarded', suppressFailTelemetry = false) {
       const slot = getAdSlot(unitId);
       const wrapped = preparePromise.then(
         () => {
@@ -2327,7 +2329,9 @@
           return 'ready';
         },
         (err) => {
-          emitAdTelemetry('failed', placement, unitId, (err && (err.message || err.code)) || 'prepare_failed');
+          if (!suppressFailTelemetry) {
+            emitAdTelemetry('failed', placement, unitId, (err && (err.message || err.code)) || 'prepare_failed');
+          }
           return 'fail';
         }
       );
@@ -2477,8 +2481,8 @@
       return false;
     }
 
-    // Hazır reklam varsa tekrar prepare etme. Yüksek tabanlı birim timeout/fail olursa alt birime düşer.
-    async function tryShowUnit(AdMob, unitId, timeoutMs = 4000, placement = 'rewarded') {
+    // Hazır reklam varsa tekrar prepare etme. Tek tıklamada yalnızca nihai başarısızlıkta ad_failed loglanır.
+    async function tryShowUnit(AdMob, unitId, timeoutMs = 6000, placement = 'rewarded', suppressFailTelemetry = true) {
       if (!unitId) return false;
       const isInterstitial = isStandardInterstitialUnit(unitId);
       const slot = getAdSlot(unitId);
@@ -2495,18 +2499,18 @@
       if (!preparePromise) return false;
 
       emitAdTelemetry('requested', placement, unitId);
-      const status = await settlePrepare(preparePromise, unitId, timeoutMs, placement);
+      const status = await settlePrepare(preparePromise, unitId, timeoutMs, placement, suppressFailTelemetry);
       if (status === 'pending') {
-        emitAdTelemetry('failed', placement, unitId, 'timeout_fallback');
+        if (!suppressFailTelemetry) emitAdTelemetry('failed', placement, unitId, 'timeout_fallback');
         return 'pending';
       }
       if (status !== 'ready') return false;
       return presentPrepared(AdMob, unitId, placement);
     }
 
-    // Saf Ödüllü Video Şelale Yöneticisi (Zero Rewarded Interstitial behind opt-in buttons):
-    // - Combat (Revive, Chest All 3, Level-Up Reroll, Pause Repair): NS_RV_Combat_High -> NS_RV_Combat_Core
-    // - Economy / Menu (2x Rewards, Wheel, Free Crystals, Merchant, Unlocks, Overclock, Missions, Ship Trial): NS_RV_Economy_Menu
+    // Saf Ödüllü Video Şelale Yöneticisi (All-Prices Primary + Zero Rewarded Interstitial behind opt-in buttons):
+    // - Combat (Revive, Chest All 3, Level-Up Reroll, Pause Repair): NS_RV_Combat_Core (All Prices, 6000ms)
+    // - Economy / Menu (2x Rewards, Wheel, Free Crystals, Merchant, Unlocks, Overclock, Missions, Ship Trial): NS_RV_Economy_Menu (All Prices, 6000ms)
     window.showRewardedAd = function(onReward, onError, specificAdUnitId, placementName) {
       if (window._adFlight) return window._adFlight;
 
@@ -2514,9 +2518,15 @@
         const hasAdMob = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AdMob;
         const isCombat = isCombatPlacement(specificAdUnitId, placementName);
         const placement = resolvePlacementName(specificAdUnitId, placementName, isCombat);
+        const primaryUnitId = isCombat ? window.ADMOB_CONFIG.combatCoreId : window.ADMOB_CONFIG.economyMenuId;
 
         if (!hasAdMob) {
-          emitAdTelemetry('failed', placement, specificAdUnitId || '', 'no_plugin');
+          emitAdTelemetry('failed', placement, primaryUnitId, 'no_plugin');
+          if (onError) onError('unavailable');
+          return;
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          emitAdTelemetry('failed', placement, primaryUnitId, 'offline');
           if (onError) onError('unavailable');
           return;
         }
@@ -2525,7 +2535,7 @@
 
         const readyInit = await window.ensureAdMobInitialized();
         if (!readyInit) {
-          emitAdTelemetry('failed', placement, specificAdUnitId || '', 'consent_required');
+          emitAdTelemetry('failed', placement, primaryUnitId, 'consent_required');
           if (onError) onError('consent_required');
           return;
         }
@@ -2538,7 +2548,7 @@
           if (res && res !== 'pending') {
             if (onReward) onReward(res);
             // Warm up next matching All-Prices unit after watch
-            window.preloadRewardVideo(isCombat ? window.ADMOB_CONFIG.combatCoreId : window.ADMOB_CONFIG.economyMenuId);
+            window.preloadRewardVideo(primaryUnitId);
             return true;
           }
           return false;
@@ -2564,29 +2574,20 @@
             if (finishShown(shown)) return;
           }
           if (!parked) {
-            emitAdTelemetry('failed', placement, activeUnit || '', 'in_flight_timeout');
+            emitAdTelemetry('failed', placement, activeUnit || primaryUnitId, 'in_flight_timeout');
             if (onError) onError('loading');
             return;
           }
         }
 
-        // 3. Şelale (Waterfall) Kuyruğu:
-        //    Combat: NS_RV_Combat_High (High Floor) -> NS_RV_Combat_Core (All Prices)
-        //    Economy/Menu: NS_RV_Economy_Menu (All Prices)
-        const waterfallQueue = isCombat
-          ? [
-              [window.ADMOB_CONFIG.combatHighId, 3500],
-              [window.ADMOB_CONFIG.combatCoreId, 6000]
-            ]
-          : [
-              [window.ADMOB_CONFIG.economyMenuId, 6000]
-            ];
+        // 3. Tek Adımlı All-Prices Birincil Kuyruk (3x ad_failed şişirmesini keser; Mediation grupları sunucuda yarışır):
+        const waterfallQueue = [[primaryUnitId, 6000]];
 
         let hadPending = false;
         for (let i = 0; i < waterfallQueue.length; i++) {
           const [unitId, timeoutMs] = waterfallQueue[i];
           console.log(`[AdMob Waterfall] ${isCombat ? 'COMBAT' : 'ECONOMY'} (${placement}) ${i + 1}/${waterfallQueue.length}:`, unitId);
-          const res = await tryShowUnit(AdMob, unitId, timeoutMs, placement);
+          const res = await tryShowUnit(AdMob, unitId, timeoutMs, placement, true);
           if (res === 'pending') {
             hadPending = true;
             continue;
@@ -2594,7 +2595,8 @@
           if (finishShown(res)) return;
         }
 
-        emitAdTelemetry('failed', placement, specificAdUnitId || '', hadPending ? 'waterfall_timeout' : 'waterfall_exhausted');
+        // Tek tıklamada yalnızca 1 kez nihai ad_failed logla
+        emitAdTelemetry('failed', placement, primaryUnitId, hadPending ? 'waterfall_timeout' : 'waterfall_exhausted');
         if (onError) onError(hadPending ? 'loading' : 'unavailable');
       })();
 
@@ -2861,6 +2863,10 @@
       }
 
       const bootAds = async () => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        // Cold-boot FTUE guard (cross-portfolio lesson): never interrupt Flight 0 with a UMP consent modal before the first flight
+        const flights = parseInt(localStorage.getItem('neon_games_played') || '0', 10);
+        if (flights < 1 && localStorage.getItem('neon_tutorial_seen') !== 'true') return;
         const readyInit = await window.ensureAdMobInitialized();
         if (!readyInit) return;
         // Single All-Prices Rewarded preload (protects Match Rate & Show Rate)
