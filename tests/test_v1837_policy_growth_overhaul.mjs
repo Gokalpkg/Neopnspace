@@ -5,6 +5,7 @@ import {
   NotificationManager,
   NOTIFICATION_IDS
 } from '../src/notifications.js';
+import { TRANSLATIONS } from '../src/i18n.js';
 
 describe('v1.8.37 Policy, D1 Retention, Notifications, Analytics & Playable Ad Suite', () => {
   it('P1: Google Play Policy — review gating & crystal reward completely removed', () => {
@@ -86,6 +87,91 @@ describe('v1.8.37 Policy, D1 Retention, Notifications, Analytics & Playable Ad S
     assert.ok(htmlSrc.includes('id="daily-day2-drone-banner"'), 'index.html must include Day-2 Striker Drone banner');
     assert.ok(i18nSrc.includes('YARIN (2. GÜN): ÜCRETSİZ STRIKER DRONE'), 'TR i18n must include Day-2 Striker Drone headline');
     assert.ok(i18nSrc.includes('TOMORROW (DAY 2): FREE STRIKER DRONE'), 'EN i18n must include Day-2 Striker Drone headline');
+
+    // All 9 locales must define both Day-2 banner keys without emojis
+    const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{1F1E0}-\u{1F1FF}]/gu;
+    for (const [locale, dict] of Object.entries(TRANSLATIONS)) {
+      assert.ok(dict.daily_tomorrow_striker_title, `${locale} missing daily_tomorrow_striker_title`);
+      assert.ok(dict.daily_tomorrow_striker_sub, `${locale} missing daily_tomorrow_striker_sub`);
+      assert.strictEqual((dict.daily_tomorrow_striker_title + dict.daily_tomorrow_striker_sub).match(emojiRegex), null, `${locale} Day-2 banner contains emoji`);
+    }
+  });
+
+  it('D2: maybeAutoOpenDailyRewardAfterFirstFlight behaviorally handles Flight 0, welcome defer, Flight 1, Hangar->Flight 2 fallback, and veteran skip', () => {
+    const gameSrc = fs.readFileSync('src/game.js', 'utf8');
+    const match = gameSrc.match(/maybeAutoOpenDailyRewardAfterFirstFlight\(\) \{[\s\S]*?\n  \}/);
+    assert.ok(match, 'maybeAutoOpenDailyRewardAfterFirstFlight must exist');
+
+    const storage = new Map();
+    const origLS = globalThis.localStorage;
+    const origDoc = globalThis.document;
+    let welcomeHidden = true;
+    let openCalls = 0;
+
+    globalThis.localStorage = {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k)
+    };
+    globalThis.document = {
+      getElementById: (id) => id === 'welcome-pilot-modal'
+        ? { classList: { contains: (c) => c === 'hidden' && welcomeHidden } }
+        : null
+    };
+
+    try {
+      const fn = new Function(match[0].replace(/^maybeAutoOpenDailyRewardAfterFirstFlight\(\) \{/, '').replace(/\}$/, ''));
+      const makeCtx = (flights, streakInfo) => ({
+        state: 'MENU',
+        pilotStats: { totalFlights: flights },
+        getDailyStreakInfo: () => streakInfo,
+        openDailyRewardModal: () => { openCalls++; }
+      });
+
+      // Flight 0 (cold boot) -> must NOT open
+      assert.strictEqual(fn.call(makeCtx(0, { streak: 1, canClaim: true })), false);
+      assert.strictEqual(openCalls, 0);
+
+      // Flight 1 with welcome-pilot-modal visible -> must DEFER without setting flag
+      welcomeHidden = false;
+      assert.strictEqual(fn.call(makeCtx(1, { streak: 1, canClaim: true })), false);
+      assert.strictEqual(storage.get('neon_daily_auto_opened_flight1'), undefined);
+
+      // Player launched Flight 2 directly from Hangar -> returns to menu on Flight 2 with Day 1 still unclaimed -> MUST open once
+      welcomeHidden = true;
+      assert.strictEqual(fn.call(makeCtx(2, { streak: 1, canClaim: true })), true);
+      assert.strictEqual(openCalls, 1);
+      assert.strictEqual(storage.get('neon_daily_auto_opened_flight1'), '1');
+
+      // Subsequent return to menu -> idempotent, must NOT reopen
+      assert.strictEqual(fn.call(makeCtx(2, { streak: 1, canClaim: true })), false);
+      assert.strictEqual(openCalls, 1);
+
+      // Veteran on Day 2+ -> must NOT auto-open
+      storage.clear();
+      openCalls = 0;
+      assert.strictEqual(fn.call(makeCtx(10, { streak: 2, canClaim: true })), false);
+      assert.strictEqual(openCalls, 0);
+    } finally {
+      globalThis.localStorage = origLS;
+      globalThis.document = origDoc;
+    }
+  });
+
+  it('D3: Stage 1 victory schedules retention notifications & btnGameOverMenu guards menu interstitial against daily/welcome modals', () => {
+    const gameSrc = fs.readFileSync('src/game.js', 'utf8');
+    const victoryBlock = gameSrc.slice(
+      gameSrc.indexOf('triggerLevelVictory() {'),
+      gameSrc.indexOf('triggerLevelVictory() {') + 4500
+    );
+    assert.ok(!victoryBlock.includes('if (completedLevel >= 2)'), 'Stage 1 victory must not skip retention notification scheduling');
+    assert.ok(victoryBlock.includes('notifications.scheduleRetentionNotifications()'), 'triggerLevelVictory must schedule retention notifications');
+
+    const menuBlock = gameSrc.slice(
+      gameSrc.indexOf('if (btnGameOverMenu) {'),
+      gameSrc.indexOf('if (btnGameOverMenu) {') + 900
+    );
+    assert.ok(menuBlock.includes('if (!openedDaily && !welcomeModalOpen)'), 'btnGameOverMenu must guard maybeOfferMenuInterstitial when daily or welcome modal is open');
   });
 
   it('N1: 24h notification advertises Day-2 Free Striker Drone, FR/DE/ES/PT UTF-8 accents fixed, +48h tier added', () => {
@@ -119,12 +205,17 @@ describe('v1.8.37 Policy, D1 Retention, Notifications, Analytics & Playable Ad S
     assert.ok(pt4.body.includes('quântico') && pt4.body.includes('Não'), 'PT 4h must use proper Portuguese accents');
     assert.ok(pt24.title.includes('grátis') && pt24.largeBody.includes('Baú Cósmico'), 'PT 24h must use proper Portuguese');
 
-    // Verify +48h comeback payload
+    // Verify +48h comeback payload across locales including ZH & JA
     const nowMs = Date.now();
     const comeback = mgr.buildComebackNotificationPayload(nowMs, 'tr-TR');
     assert.strictEqual(comeback.id, NOTIFICATION_IDS.RETENTION_48H);
     assert.strictEqual(comeback.triggerAtMs, nowMs + 48 * 60 * 60 * 1000);
     assert.strictEqual((comeback.title + comeback.body + comeback.largeBody).match(emojiRegex), null);
+
+    const zh48 = mgr.getRetentionHookContent(48, 'zh-CN');
+    const ja48 = mgr.getRetentionHookContent(48, 'ja-JP');
+    assert.ok(zh48.title.includes('舰队'), 'ZH 48h must be localized in Chinese');
+    assert.ok(ja48.title.includes('艦隊'), 'JA 48h must be localized in Japanese');
   });
 
   it('A1: Analytics uses neon_no_ads and More Games links all 3 Kaunos Games sibling apps', () => {
@@ -161,11 +252,13 @@ describe('v1.8.37 Policy, D1 Retention, Notifications, Analytics & Playable Ad S
     const analytics = fs.readFileSync('src/analytics.js', 'utf8');
     const updater = fs.readFileSync('src/update-checker.js', 'utf8');
     const html = fs.readFileSync('index.html', 'utf8');
+    const viteCfg = fs.readFileSync('vite.config.js', 'utf8');
 
     assert.strictEqual(pkg.version, '1.8.37');
     assert.ok(gradle.includes('versionCode 97') && gradle.includes('versionName "1.8.37"'));
     assert.ok(analytics.includes("'1.8.37'") && analytics.includes(': 97'));
     assert.ok(updater.includes("'1.8.37'") && updater.includes(': 97'));
     assert.ok(html.includes('v1.8.37'));
+    assert.ok(viteCfg.includes("'1.8.37'") && viteCfg.includes('versionCode = 97'));
   });
 });

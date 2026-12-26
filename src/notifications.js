@@ -799,6 +799,26 @@ export class NotificationManager {
           actionLabel: 'ZURÜCK INS GEFECHT'
         };
       }
+      if (code.startsWith('zh')) {
+        return {
+          ...visuals48h,
+          title: '[舰队] 指挥官，星区需要你的支援！',
+          body: '离线水晶已积满，新一波外星舰队正在逼近！',
+          largeBody: '你的太空基地已持续产出48小时水晶！立即返回领取离线补给，强化战机并击溃虫群！',
+          summaryText: '回归补给',
+          actionLabel: '重返战场'
+        };
+      }
+      if (code.startsWith('ja')) {
+        return {
+          ...visuals48h,
+          title: '[艦隊] 司令官、セクターがあなたを必要としています！',
+          body: 'オフラインクリスタルが貯まり、新たな敵ウェーブが接近中です！',
+          largeBody: '宇宙基地が48時間クリスタルを生成しました！今すぐ帰還して補給を受け取り、機体を強化しましょう！',
+          summaryText: '復帰補給',
+          actionLabel: '出撃する'
+        };
+      }
       if (code.startsWith('es')) {
         return {
           ...visuals48h,

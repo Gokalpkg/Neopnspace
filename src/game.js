@@ -2542,8 +2542,12 @@ class Game {
         this.checkDailyReward();
         this.updateHighScoreDisplay();
         this.updatePreRunOverclockUI();
-        this.maybeAutoOpenDailyRewardAfterFirstFlight();
-        this.maybeOfferMenuInterstitial();
+        const openedDaily = this.maybeAutoOpenDailyRewardAfterFirstFlight();
+        const welcomeModalEl = document.getElementById('welcome-pilot-modal');
+        const welcomeModalOpen = Boolean(welcomeModalEl && !welcomeModalEl.classList.contains('hidden'));
+        if (!openedDaily && !welcomeModalOpen) {
+          this.maybeOfferMenuInterstitial();
+        }
       });
     }
 
@@ -9747,14 +9751,19 @@ class Game {
     // Tek Ekranlı Zafer Özeti (Kristaller + Günlük Görev İlerlemesi + Kupa İlerlemesi + Lig Rakibi)
     this.renderVictoryDebriefSummary(completedLevel, rewardCrystals);
 
-    // Bildirim motorunu hazırla
-    if (completedLevel >= 2) {
-      try {
-        const flightsCount = (this.pilotStats && this.pilotStats.totalFlights) || 1;
-        notifications.requestPermissionAfterFlight(flightsCount);
-        notifications.scheduleRetentionNotifications();
-      } catch (e) {}
-    }
+    // Bildirim motorunu hazırla (1. uçuş zaferi dahil; cold-boot'ta asla istemez)
+    try {
+      const flightsCount = Math.max(
+        (this.pilotStats && this.pilotStats.totalFlights) || 0,
+        parseInt(localStorage.getItem('neon_games_played') || '0', 10),
+        1
+      );
+      if (parseInt(localStorage.getItem('neon_games_played') || '0', 10) < flightsCount) {
+        localStorage.setItem('neon_games_played', String(flightsCount));
+      }
+      notifications.requestPermissionAfterFlight(flightsCount);
+      notifications.scheduleRetentionNotifications();
+    } catch (e) {}
 
     // Google Play In-App Review: 1. Boss galibiyeti veya 3. uçuş sonrası doğrudan ve ödülsüz çağır
     try {
@@ -10398,14 +10407,14 @@ class Game {
       ? this.pilotStats.totalFlights
       : 0;
     const effectiveFlights = Math.max(gamesPlayed, totalFlights);
-    if (effectiveFlights !== 1) return false;
+    if (effectiveFlights < 1) return false;
 
     // Wait if welcome pilot modal is currently visible on screen
     const welcomeModal = document.getElementById('welcome-pilot-modal');
     if (welcomeModal && !welcomeModal.classList.contains('hidden')) return false;
 
     const info = this.getDailyStreakInfo();
-    if (!info || !info.canClaim) {
+    if (!info || !info.canClaim || info.streak !== 1) {
       localStorage.setItem('neon_daily_auto_opened_flight1', '1');
       return false;
     }
