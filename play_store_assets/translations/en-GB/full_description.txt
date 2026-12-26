@@ -1,13 +1,32 @@
-Neon Space Survivor combines classic arcade action with modern rogue-lite mechanics in a neon-lit cosmic survival experience.
+NO PILOT HAS EVER SURVIVED SECTOR 4...
 
-Take control of a lone starfighter deep in uncharted space, facing relentless enemy armadas and colossal flagships. Collect cosmic energy crystals to level up during each run, tailoring your build with plasma lasers, guided micro-missiles, EMP shockwaves, and energy shields. Push your weapons to their limits to unlock devastating legendary evolutions.
+Prepare for an electrifying retro-futuristic cosmic battle in Neon Space: Galaxy Survivor!
 
-Key Features:
-- Smooth and responsive touch drag controls
-- Deep weapon synergies and evolving attack systems
-- Intense boss encounters requiring swift reflexes
-- Permanent hangar upgrades for ship hull, shield, and stats
-- Lucky space chests packed with rare cosmic loot
-- Immersive synthwave atmosphere and retro-futuristic visuals
+Deep within uncharted nebulae, relentless alien swarms and colossal dreadnought commanders are laying siege to your sector. Ignite your starship's quantum reactor, forge 10 devastating weapon evolutions, skim millimeters past lethal bullet hell barrages to trigger instant Overdrive counter-attacks, and conquer the endless cosmic abyss!
 
-Choose your starfighter, ignite your thrusters, and prove how long you can survive the endless neon void.
+Fusing classic arcade shoot 'em up intensity with deep roguelite survivor mechanics, Neon Space delivers pure adrenaline-fueled space action in the palm of your hand.
+
+KEY GAME FEATURES:
+
+- 10 MYTHIC WEAPON EVOLUTIONS
+Combine cutting-edge space armaments into screen-clearing fusions: Hyper Plasma, Supernova Barrage, Tesla Chain, Void Singularity, Nano Bastion, and Quantum Overdrive! Level up your base weapons to unlock cinematic fusions that disintegrate hostile alien armadas in seconds.
+
+- MASSIVE NEON SWARMS & 3-CARD ROGUELITE UPGRADES
+Battle relentless waves of 45 to 60 simultaneous alien raiders, elites, and explosive asteroids. Collect energy crystals, level up mid-combat, and pick tactical 3-card upgrade builds every run.
+
+- TACTICAL BULLET GRAZE & OVERDRIVE
+Skim millimeters past enemy projectiles without taking damage to charge your Graze meter. Trigger instant Overdrive to multiply your fire rate, critical strike chance, and turn the tide of combat.
+
+- COLOSSAL DREADNOUGHT BOSS BATTLES
+Test your reflexes against intimidating flagships including Vanguard, Dreadnought, Nebula, Titan, and Chrono Apex. Decipher complex bullet hell patterns and shatter their shield generators.
+
+- STARSHIP HANGAR & PERMANENT UPGRADES
+Unlock and ascend distinct starship classes: Cyber Striker, Solar Storm, Void Warden, Glitch, Phantom, and Chrono Apex. Permanently upgrade hull armor, shields, thrusters, and infinite Quantum Overclocking.
+
+- DAILY MUTATOR ANOMALIES & GLOBAL LEADERBOARDS
+Take on procedural space anomalies rotated every 24 hours with unique rule modifiers. Compete with global pilots on Storm and Campaign leaderboards and unlock 32 Google Play Games achievements.
+
+- 100% OFFLINE PLAY SUPPORT
+Enjoy uninterrupted, high-octane space battles anywhere without requiring Wi-Fi or mobile data.
+
+Can you survive the cosmic deep? Download Neon Space: Galaxy Survivor now, engage your thrusters, and rule the stars!

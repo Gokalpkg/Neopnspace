@@ -452,4 +452,6 @@ console.log('='.repeat(78));
 
 if (failed > 0) {
   process.exit(1);
+} else {
+  process.exit(0);
 }

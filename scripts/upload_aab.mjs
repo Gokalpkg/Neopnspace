@@ -50,7 +50,7 @@ async function main() {
         id: 3,
         method: 'DOM.setFileInputFiles',
         params: {
-          files: ['C:\\Users\\USER\\Desktop\\NEON_SPACE_SURVIVOR_v1.7.8.aab'],
+          files: ['C:\\Users\\USER\\Desktop\\YEPİSYENİ\\play_store_assets\\app-release.aab'],
           nodeId: msg.result.nodeId
         }
       }));

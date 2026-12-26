@@ -23,9 +23,9 @@ export async function runTier1Tests() {
   const game = getGame();
 
   // --------------------------------------------------------------------------
-  // Feature 1: Flight 0 Hyper-Start Overdrive (12s = 720 frames)
+  // Feature 1: Flight 0 Hyper-Start Overdrive (4s = 240 frames)
   // --------------------------------------------------------------------------
-  test('T1.1: Flight 0 detection initiates 12s (720 frames) Overdrive', () => {
+  test('T1.1: Flight 0 detection initiates 4s (240 frames) Overdrive', () => {
     resetLocalStorage({
       neon_pilot_stats: { totalFlights: 0, totalKills: 0, totalGraze: 0 },
       neon_games_played: '0'
@@ -33,19 +33,12 @@ export async function runTier1Tests() {
     game.pilotStats = game.loadPilotStats();
     assert.equal(game.pilotStats.totalFlights, 0, 'Initial flight count should be 0');
 
-    // Simulate run start setup for flight 0
-    const flightCount = (game.pilotStats && game.pilotStats.totalFlights) || 0;
-    if (flightCount === 0) {
-      game.player.overchargeTimer = 720;
-    }
-    assert.equal(game.player.overchargeTimer, 720, 'Flight 0 must trigger exactly 720 frames (12 seconds at 60 FPS) of Overdrive');
+    game.startNewGame();
+    assert.equal(game.player.overchargeTimer, 240, 'Flight 0 must trigger exactly 240 frames (4 seconds at 60 FPS) of Overdrive');
 
     // For veteran pilots (flightCount > 0), FTUE Overdrive should not trigger automatically
-    game.player.overchargeTimer = 0;
-    const veteranFlightCount = 5;
-    if (veteranFlightCount === 0) {
-      game.player.overchargeTimer = 720;
-    }
+    game.pilotStats.totalFlights = 5;
+    game.startNewGame();
     assert.equal(game.player.overchargeTimer, 0, 'Veteran pilots must not receive automatic FTUE Overdrive');
 
     // Verify FTUE overdrive translation exists
@@ -53,17 +46,17 @@ export async function runTier1Tests() {
   });
 
   // --------------------------------------------------------------------------
-  // Feature 2: Quadratic XP Progression Pacing (Level 1=14, Level 2=28, Level 3=50 XP)
+  // Feature 2: Quadratic XP Progression Pacing (Level 1=20, Level 2=45, Level 3=75 XP)
   // --------------------------------------------------------------------------
-  test('T1.2: XP Pacing Calibration matches requirements (14 / 28 / 50 XP)', () => {
+  test('T1.2: XP Pacing Calibration matches requirements (20 / 45 / 75 XP)', () => {
     assert.equal(typeof game.getNextLevelXp, 'function', 'game.getNextLevelXp must be a function');
     const xpLvl1 = game.getNextLevelXp(1);
     const xpLvl2 = game.getNextLevelXp(2);
     const xpLvl3 = game.getNextLevelXp(3);
 
-    assert.equal(xpLvl1, 14, `Level 1 XP threshold must be 14 XP (got ${xpLvl1})`);
-    assert.equal(xpLvl2, 28, `Level 2 XP threshold must be 28 XP (got ${xpLvl2})`);
-    assert.equal(xpLvl3, 50, `Level 3 XP threshold must be 50 XP (got ${xpLvl3})`);
+    assert.equal(xpLvl1, 20, `Level 1 XP threshold must be 20 XP (got ${xpLvl1})`);
+    assert.equal(xpLvl2, 45, `Level 2 XP threshold must be 45 XP (got ${xpLvl2})`);
+    assert.equal(xpLvl3, 75, `Level 3 XP threshold must be 75 XP (got ${xpLvl3})`);
   });
 
   // --------------------------------------------------------------------------

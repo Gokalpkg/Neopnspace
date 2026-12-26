@@ -1,5 +1,6 @@
 package com.kaunos.neonspace;
 
+import android.content.Intent;
 import android.os.Bundle;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -9,8 +10,19 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(InAppReviewPlugin.class);
+        registerPlugin(RichNotificationPlugin.class);
+        registerPlugin(PlayGamesPlugin.class);
         super.onCreate(savedInstanceState);
+        RichNotificationPlugin.handleNotificationIntent(this, getIntent());
         hideSystemBars();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        RichNotificationPlugin.handleNotificationIntent(this, intent);
     }
 
     @Override

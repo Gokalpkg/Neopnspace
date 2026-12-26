@@ -1,7 +1,7 @@
 // === DÜŞMANLAR, METEORLAR, XP KRİSTALLERİ & MERMİLER ===
 import { t } from './i18n.js';
 import { gemPool, swarmerPool } from './pool-manager.js';
-import { ENEMY_BASE_HP, BOSS_ROSTER_HP } from './balance.js';
+import { ENEMY_BASE_HP, BOSS_ROSTER_HP, BOSS_COMBAT_TUNING } from './balance.js';
 import { drawCachedNeonGlow } from './particles.js';
 
 export const BOSS_ROSTER = {
@@ -391,16 +391,22 @@ export class Enemy {
     };
   }
 
-  constructor(x, y, type, waveMultiplier = 1, speedMultiplier = 1, sector = null) {
+  constructor(x, y, type, waveMultiplier = 1, speedMultiplier = 1, sector = null, affix = null) {
     this.x = x;
     this.y = y;
     this.type = type; // 'asteroid_l', 'asteroid_m', 'asteroid_s', 'scout', 'cruiser', 'boss_*'
     this.sector = sector || Enemy.currentSector || 'void';
     this.speedMultiplier = speedMultiplier || 1.0;
     this.cryoSlowTimer = 0;
+    this.cryoSlowRatio = 0.35;
     this.toRemove = false;
     this.isBoss = type === 'boss' || type.startsWith('boss_');
     this.hitFlash = 0;
+    this.kbVx = 0;
+    this.kbVy = 0;
+    this.knockX = 0;
+    this.knockY = 0;
+    this.hitTremor = 0;
 
     // Tip özelliklerine göre başlat
     switch (type) {
@@ -527,17 +533,19 @@ export class Enemy {
         this.speedX = info.speedX * (speedMultiplier || 1.0);
         this.score = info.score;
         this.color = info.color;
-        this.shootTimer = 32;
+        this.shootTimer = 54;
         this.dirX = 1;
         this.phase = 1;
         this.isEnraged = false;
         this.justEnraged = false;
         this.enrageShieldTimer = 0;
+        this.bossRecoveryTimer = 0;
+        this.bossPatternToggle = 0;
         this.maxDamagePerHitRatio = 0.18; // Tek vuruşta makul tavan (Kritik, nükleer ve ağır darbeler ödüllendirilir)
         this.shieldPlateAngle = 0;
         this.spiralAngle = 0;
         this.bossAttackTick = 0;
-        this.laserCooldown = 190; // İlk ağır lazer saldırısına kalan kare
+        this.laserCooldown = BOSS_COMBAT_TUNING.laserCooldownPhase1; // İlk ağır lazer saldırısına kalan kare
         this.laserChargeTimer = 0; // 72 kare = 1.2s kırmızı telegraf uyarı süresi
         this.laserActiveTimer = 0; // 45 kare = 0.75s aktif ölüm ışını süresi
         this.laserTargetX = x;
@@ -729,22 +737,16 @@ export class Enemy {
         break;
     }
 
-    // Mini-Elit Şampiyon Düşman Sistemi (Arena İçi Özel Güçlü Düşmanlar)
+    // Mini-Elit Şampiyon Düşman Sistemi (Arena İçi Özel Güçlü Düşmanlar: [Armored], [Blink/Teleport], [Cluster Swarm])
     this.isChampion = false;
     this.affix = null;
-    if (!this.isBoss && !this.shape && !this.isSwarmer && this.type !== 'asteroid_s' && this.type !== 'asteroid_m' && this.type !== 'asteroid_l' && waveMultiplier >= 1.15) {
-      if (Math.random() < 0.14) {
-        this.isChampion = true;
-        this.radius = Math.round(this.radius * 1.25);
-        this.hp = Math.round(this.hp * 2.3);
-        this.maxHp = this.hp;
-        this.score = Math.round(this.score * 2.8);
-        const affixes = ['swift', 'shielded', 'split', 'teleporter'];
-        this.affix = affixes[Math.floor(Math.random() * affixes.length)];
-        if (this.affix === 'swift') {
-          this.speedY *= 1.35;
-          if (this.speedX) this.speedX *= 1.35;
-        }
+    const isStage1Classic = typeof window !== 'undefined' && window.game && window.game.currentMode === 'classic' && (window.game.selectedLevel || 1) === 1;
+    if (affix) {
+      this.applyAffix(affix);
+    } else if (!isStage1Classic && !this.isBoss && !this.shape && !this.isSwarmer && this.type !== 'asteroid_s' && this.type !== 'asteroid_m' && this.type !== 'asteroid_l' && waveMultiplier >= 1.15) {
+      if (Math.random() < 0.16) {
+        const affixes = ['armored', 'blink', 'cluster_swarm'];
+        this.applyAffix(affixes[Math.floor(Math.random() * affixes.length)]);
       }
     }
 
@@ -758,6 +760,40 @@ export class Enemy {
         this.color = this.type === 'asteroid_s' ? '#e879f9' : (this.type === 'asteroid_m' ? '#c084fc' : '#a855f7');
       }
     }
+  }
+
+  applyAffix(affixType) {
+    if (!affixType || this.isBoss) return this;
+    const norm = affixType === 'teleporter' ? 'blink' : (affixType === 'split' ? 'cluster_swarm' : affixType);
+    if (!this.isChampion) {
+      this.isChampion = true;
+      this.isElite = true;
+      this.radius = Math.round(this.radius * 1.25);
+      this.hp = Math.round(this.hp * 2.2);
+      this.maxHp = this.hp;
+      this.score = Math.round((this.score || 50) * 2.8);
+    }
+    this.affix = norm;
+    if (norm === 'armored') {
+      this.armorReduction = 0.35; // 35% damage reduction
+      this.armorPlates = 2;
+      this.hp = Math.round(this.hp * 1.45);
+      this.maxHp = this.hp;
+    } else if (norm === 'blink') {
+      this.teleportInterval = 110;
+      this.teleportTimer = 0;
+      this.blinkCount = 0;
+      this.justBlinked = false;
+    } else if (norm === 'cluster_swarm') {
+      this.clusterCount = 3;
+      this.spawnsClusterOnDeath = true;
+    } else if (norm === 'swift') {
+      this.speedY *= 1.35;
+      if (this.speedX) this.speedX *= 1.35;
+    } else if (norm === 'shielded') {
+      this.hasFrontShield = true;
+    }
+    return this;
   }
 
   generatePolygon(points, baseRadius) {
@@ -777,6 +813,27 @@ export class Enemy {
     if (this.hitTremor > 0) {
       this.hitTremor = Math.max(0, this.hitTremor - 0.75 * dt);
     }
+    if (this.bossHitRecoilY > 0) {
+      this.bossHitRecoilY = Math.max(0, this.bossHitRecoilY - 0.45 * dt);
+    }
+    if (this._bossHitRipples && this._bossHitRipples.length > 0) {
+      for (let rIdx = this._bossHitRipples.length - 1; rIdx >= 0; rIdx--) {
+        const rip = this._bossHitRipples[rIdx];
+        rip.life -= 0.085 * dt;
+        if (rip.life <= 0) this._bossHitRipples.splice(rIdx, 1);
+      }
+    }
+    const hadKnockback = !!(this.kbVx || this.kbVy || this.knockX || this.knockY);
+    const prevY = this.y;
+    if (this.kbVx || this.kbVy) {
+      this.x += (this.kbVx || 0) * dt;
+      this.y += (this.kbVy || 0) * dt;
+      const damp = Math.pow(0.78, dt);
+      this.kbVx *= damp;
+      this.kbVy *= damp;
+      if (Math.abs(this.kbVx) < 0.05) this.kbVx = 0;
+      if (Math.abs(this.kbVy) < 0.05) this.kbVy = 0;
+    }
     if (this.knockX || this.knockY) {
       this.x += (this.knockX || 0) * dt;
       this.y += (this.knockY || 0) * dt;
@@ -785,17 +842,44 @@ export class Enemy {
       if (Math.abs(this.knockX) < 0.04) this.knockX = 0;
       if (Math.abs(this.knockY) < 0.04) this.knockY = 0;
     }
+    if (hadKnockback && !this.isRetreating && !this.isBoss && screenWidth > 0) {
+      const margin = Math.max(14, this.radius || 12);
+      if (this.x < margin) {
+        this.x = margin;
+        if (this.kbVx < 0) this.kbVx = 0;
+      } else if (this.x > screenWidth - margin) {
+        this.x = screenWidth - margin;
+        if (this.kbVx > 0) this.kbVx = 0;
+      }
+      const topMin = Math.max(16, this.radius || 12);
+      if (this.y < topMin) {
+        if (prevY >= topMin) {
+          this.y = topMin;
+          if (this.kbVy < 0) this.kbVy = 0;
+        } else if (this.y < prevY) {
+          this.y = prevY;
+          if (this.kbVy < 0) this.kbVy = 0;
+        }
+      }
+      if (screenHeight > 0 && this.y > screenHeight - margin && this.kbVy > 0) {
+        this.y = screenHeight - margin;
+        this.kbVy = 0;
+      }
+    }
     if (this.freezeTimer > 0) {
       this.freezeTimer -= dt;
       return;
     }
     if (this.slowTimer > 0) {
       this.slowTimer -= dt;
-      dt *= 0.4;
+      const sRatio = (typeof this.slowRatio === 'number') ? this.slowRatio : 0.6;
+      dt *= Math.max(0.15, 1 - sRatio);
+      if (this.slowTimer <= 0) this.slowRatio = null;
     }
     if (this.cryoSlowTimer > 0) {
       this.cryoSlowTimer -= dt;
-      dt *= 0.70; // %30 yavaşlatma (Kriyo-Çekirdek)
+      const slowRatio = this.cryoSlowRatio || 0.35;
+      dt *= Math.max(0.2, 1 - slowRatio); // %35 yavaşlatma (Kriyo Parçacıkları) veya %50 (Tipi Salvosu)
     }
     if (this.isPrimedForDomino) {
       this.x += (Math.random() - 0.5) * 3.2 * dt;
@@ -819,11 +903,74 @@ export class Enemy {
       }
     }
 
+    if (this.isRetreating) {
+      this.y -= 6.8 * dt;
+      this.x += (this.retreatDirX || (this.x < screenWidth * 0.5 ? -1 : 1)) * 2.8 * dt;
+      if (this.y < -80 || this.x < -90 || this.x > screenWidth + 90) {
+        this.toRemove = true;
+      }
+      return;
+    }
+
     if (this.isSwarmer || this.type === 'cosmic_swarmer') {
       this.time = (this.time || 0) + dt;
+      this.lifeTimer = (this.lifeTimer || 0) + dt;
+      const scrW = screenWidth || 420;
+      const scrH = screenHeight || 760;
+
+      if (this.hordeFormation === 'pincer') {
+        // Çift Taraflı Kıskaç: Ekran dışından pürüzsüz giriş -> merkeze kavis -> oyuncu koridoruna iniş (asla karşı kenardan boşuna kaybolmaz)
+        if (!this.enteredScreen) {
+          this.x += (this.speedX || 0) * dt;
+          this.y += (this.speedY || 1.8) * 0.12 * dt;
+          if (this.x >= 18 && this.x <= scrW - 18) {
+            this.enteredScreen = true;
+            this.pincerAge = 0;
+            if (!this.pincerMaxSpeedY) {
+              this.pincerMaxSpeedY = Math.min(3.35, Math.max(2.15, (this.speedY || 1.9) * 1.18));
+            }
+          }
+        } else {
+          this.pincerAge = (this.pincerAge || 0) + dt;
+          // Merkeze/oyuncu koridoruna doğru kavis alıp yatay hızı sönümler, ardından aşağıya doğru sürüyü indirir
+          const curveTargetX = (playerX !== undefined)
+            ? Math.max(36, Math.min(scrW - 36, playerX * 0.55 + (this.pincerCurveX || scrW * 0.5) * 0.45))
+            : (this.pincerCurveX || scrW * 0.5);
+          const toTargetX = curveTargetX - this.x;
+          const desiredVx = Math.max(-1.35, Math.min(1.35, toTargetX * 0.018));
+          const blend = Math.min(1, 0.055 * dt);
+          this.speedX = (this.speedX || 0) * (1 - blend) + desiredVx * blend;
+
+          const maxDiveY = this.pincerMaxSpeedY || Math.min(3.35, Math.max(2.15, (this.speedY || 1.9) * 1.18));
+          this.pincerMaxSpeedY = maxDiveY;
+          this.speedY = Math.min(maxDiveY, (this.speedY || 1.8) + 0.025 * dt);
+
+          const weave = Math.sin(this.time * (this.sineFreq || 0.06)) * (this.sineAmp || 0.7);
+          this.x += (this.speedX + weave) * dt;
+          this.y += this.speedY * dt;
+
+          // Arenaya giren kıskaç sürüleri yatay sınırlarda kalır, oyuncunun savaş alanından geçer
+          const margin = Math.max(14, this.radius || 9);
+          if (this.x < margin) {
+            this.x = margin;
+            if (this.speedX < 0) this.speedX = Math.abs(this.speedX) * 0.6;
+          } else if (this.x > scrW - margin) {
+            this.x = scrW - margin;
+            if (this.speedX > 0) this.speedX = -Math.abs(this.speedX) * 0.6;
+          }
+        }
+        if (this.y > scrH + 45 || this.lifeTimer > 900) {
+          this.toRemove = true;
+        }
+        return;
+      }
+
+      if (!this.enteredScreen && this.x >= 0 && this.x <= scrW && this.y >= 0 && this.y <= scrH) {
+        this.enteredScreen = true;
+      }
       this.x += (Math.sin(this.time * (this.sineFreq || 0.08)) * (this.sineAmp || 2.4) + (this.speedX || 0)) * dt;
       this.y += (this.speedY || 2.5) * dt;
-      if (this.y > screenHeight + 40 || this.x < -60 || this.x > screenWidth + 60) {
+      if (this.y > scrH + 45 || this.lifeTimer > 900 || (this.enteredScreen && (this.x < -70 || this.x > scrW + 70))) {
         this.toRemove = true;
       }
       return;
@@ -831,19 +978,42 @@ export class Enemy {
 
     if (this.type === 'scout') {
       this.time += dt;
-      // Oyuncuya doğru hafif yönelme (Aggressive tracking)
-      const targetDx = playerX - this.x;
-      this.x += Math.sin(this.time * this.sineFreq) * this.sineAmp * dt + Math.sign(targetDx) * Math.min(Math.abs(targetDx) * 0.02, 0.9) * dt;
-      this.y += this.speedY * dt;
+      if (this.isSideFlanker && !this.enteredScreen) {
+        this.x += (this.speedX || 0) * dt;
+        this.y += (this.speedY || 0.6) * dt;
+      } else {
+        // Oyuncuya doğru hafif yönelme (Aggressive tracking)
+        const targetDx = playerX - this.x;
+        this.x += Math.sin(this.time * this.sineFreq) * this.sineAmp * dt + Math.sign(targetDx) * Math.min(Math.abs(targetDx) * 0.02, 0.9) * dt;
+        this.y += this.speedY * dt;
+      }
 
       // Filo üyesi veya devriye avcısı üst-orta savaş alanında kalarak oyuncuyu zorlar
       const maxScoutY = this.isFleetMember ? screenHeight * 0.45 : screenHeight - 95;
       if (this.y > maxScoutY && this.speedY > 0) {
-        this.speedY = -Math.abs(this.speedY);
+        if (this.isFleetMember) {
+          this.fleetBounces = (this.fleetBounces || 0) + 1;
+          if (this.fleetBounces >= 3) {
+            this.isFleetMember = false;
+            this.speedY = Math.abs(this.speedY) * 1.25;
+          } else {
+            this.speedY = -Math.abs(this.speedY);
+          }
+        } else {
+          this.speedY = -Math.abs(this.speedY);
+        }
       } else if (this.y < 70 && this.speedY < 0) {
         this.speedY = Math.abs(this.speedY);
       }
-      // DİKKAT: Standart avcılar (scout) mermi atmaz; yalnızca sürü baskısı ve manevra sıkıştırması yapar.
+      // Avcı gemileri üst-orta bölgede okunaklı, kaçılabilir plazma mermisi ateşler
+      if (this.y > 42 && this.y < screenHeight * 0.52 && !this.isRetreating) {
+        this.shootTimer = (this.shootTimer === undefined ? (85 + Math.random() * 55) : this.shootTimer) - dt;
+        if (this.shootTimer <= 0 && typeof onEnemyShoot === 'function') {
+          this.shootTimer = 125 + Math.random() * 55;
+          const aimAng = Math.atan2(playerY - this.y, playerX - this.x);
+          onEnemyShoot(this.x, this.y + this.radius * 0.7, aimAng, 2.75, '#ff4d79', false);
+        }
+      }
     } else if (this.type === 'kamikaze') {
       this.lifeTimer = (this.lifeTimer || 0) + dt;
       if (!this.charging) {
@@ -868,79 +1038,99 @@ export class Enemy {
       }
     } else if (this.isBoss) {
       const info = Enemy.getBossInfo(this.type);
-      const enrageThreshold = 0.45;
+      const enrageThreshold = 0.50;
+      const bossCfg = BOSS_COMBAT_TUNING;
 
       if (this.enrageShieldTimer > 0) {
         this.enrageShieldTimer -= dt;
       }
+      if (this.bossRecoveryTimer > 0) {
+        this.bossRecoveryTimer = Math.max(0, this.bossRecoveryTimer - dt);
+      }
 
-      // 2. Faz (Öfke Modu) Kontrolü (%45 Can Barında Acil Durum Dönüşümü)
+      // 2. Faz (Öfke Modu / Rage Mode) Kontrolü (<= %50 Can Barında Zırh Kırılması & Dönüşüm)
       if (this.phase === 1 && this.hp <= this.maxHp * enrageThreshold) {
         this.phase = 2;
         this.isEnraged = true;
         this.justEnraged = true;
+        this.armorBroken = true;
+        this.rageAuraActive = true;
+        this.tempoMultiplier = 1.45;
+        this.secondaryPatternActive = true;
         this.enrageShieldTimer = 45; // Faz geçişinde kısa zırh koruması
-        this.hp = Math.max(this.hp, Math.round(this.maxHp * enrageThreshold));
-        this.speedX = info.speedX * 1.45;
+        this.hp = Math.max(this.hp, Math.round(this.maxHp * 0.40));
+        this.speedX = info.speedX * 1.22;
         this.color = info.enragedColor;
       }
 
-      // Boss ekranın üst yarısında süzülür (Dinamik dikey salınım, swoop dalışları ve taktiksel manevralar)
-      const targetHoverY = this.type === 'boss_apex' ? 135 : 120;
+      const isLaserLocked = (this.laserActiveTimer > 0) || (this.laserChargeTimer > 0 && this.laserChargeTimer <= bossCfg.laserLockFrames);
+
+      // Boss ekranın üst yarısında süzülür (Lazer kilitlenmesinde ve ateşlemesinde pozisyon sabitlenir -> dürüst kaçış koridoru!)
+      const targetHoverY = this.type === 'boss_apex' ? 132 : 118;
       if (this.y < targetHoverY) {
         this.y += Math.max(0.85, this.speedY * 2.2) * dt;
-      } else {
-        this.bossAttackTick = (this.bossAttackTick || 0) + (this.phase === 2 ? 0.036 : 0.024) * dt;
-        // Çift frekanslı dikey undülasyon ve 2. fazda agresif taktiksel dalışlar (swoop)
-        const verticalWave = Math.sin(this.bossAttackTick) * 20 + Math.cos(this.bossAttackTick * 1.7) * 10;
-        const phaseSwoop = this.phase === 2 ? Math.max(0, Math.sin(this.bossAttackTick * 0.75)) * 34 : 0;
+      } else if (!this.chargeRushActive && !isLaserLocked) {
+        this.bossAttackTick = (this.bossAttackTick || 0) + (this.phase === 2 ? 0.028 : 0.020) * dt;
+        const verticalWave = Math.sin(this.bossAttackTick) * 16 + Math.cos(this.bossAttackTick * 1.5) * 8;
+        const phaseSwoop = this.phase === 2 ? Math.max(0, Math.sin(this.bossAttackTick * 0.65)) * 20 : 0;
         this.y = targetHoverY + verticalWave + phaseSwoop;
       }
-      const speedMod = 1.0 + 0.22 * Math.sin((this.bossAttackTick || 0) * 1.4);
-      this.x += this.speedX * this.dirX * speedMod * dt;
-      if (this.x > screenWidth - this.radius - 12) {
-        this.dirX = -1;
-      } else if (this.x < this.radius + 12) {
-        this.dirX = 1;
+
+      if (!this.chargeRushActive && !isLaserLocked) {
+        const speedMod = 1.0 + 0.16 * Math.sin((this.bossAttackTick || 0) * 1.2);
+        this.x += this.speedX * this.dirX * speedMod * dt;
+        if (this.x > screenWidth - this.radius - 16) {
+          this.dirX = -1;
+        } else if (this.x < this.radius + 16) {
+          this.dirX = 1;
+        }
       }
 
-      // === FAZ 2 YÜKSEK YOĞUNLUKLU PATTERNLER (MID-SCREEN CHARGE & ROTATING DUAL LASERS) ===
       if (this.leftPodDestroyed || this.rightPodDestroyed) {
         this.coreExposed = true;
       }
-      if (this.phase === 2) {
+
+      const isLaserBusyNow = (this.laserChargeTimer > 0 || this.laserActiveTimer > 0);
+      const bossEnteredArena = this.y >= targetHoverY - 25;
+
+      // === FAZ 2 ÖZEL SALDIRILAR (KARŞILIKLI DIŞLAMALI — ASLA LAZER / DÜZ VURUŞLA ÜST ÜSTE BİNMEZ) ===
+      if (this.phase === 2 && bossEnteredArena) {
         // 1. Ekran Ortası Şarj Hücumu (Mid-Screen Charging Rush)
-        this.chargeRushTimer = (this.chargeRushTimer || 0) + dt;
-        if (!this.chargeRushActive && this.chargeRushTimer >= 260) {
-          this.chargeRushActive = true;
-          this.chargeRushPhase = 'windup';
-          this.chargeRushStep = 0;
-          this.chargeRushTargetX = playerX !== undefined ? playerX : this.x;
-          this.chargeRushTargetY = Math.min((screenHeight || 700) * 0.52, 280);
-          this.justStartedChargeRush = true;
+        if (!this.chargeRushActive && !isLaserBusyNow && (this.bossRecoveryTimer || 0) <= 0) {
+          this.chargeRushTimer = (this.chargeRushTimer || 0) + dt;
+          if (this.chargeRushTimer >= bossCfg.chargeRushCooldown) {
+            this.chargeRushActive = true;
+            this.chargeRushPhase = 'windup';
+            this.chargeRushStep = 0;
+            this.chargeRushTargetX = playerX !== undefined ? Math.max(this.radius + 24, Math.min((screenWidth || 420) - this.radius - 24, playerX)) : this.x;
+            this.chargeRushTargetY = Math.min((screenHeight || 700) * 0.42, 240);
+            this.justStartedChargeRush = true;
+          }
         }
 
         if (this.chargeRushActive) {
           this.chargeRushStep += dt;
           if (this.chargeRushPhase === 'windup') {
             this.hitTremor = 3.5;
-            if (this.chargeRushStep >= 30) {
+            if (this.chargeRushStep >= bossCfg.chargeRushWindup) {
               this.chargeRushPhase = 'rush';
               this.chargeRushStep = 0;
             }
           } else if (this.chargeRushPhase === 'rush') {
-            this.y += (this.chargeRushTargetY - this.y) * 0.16 * dt;
-            this.x += (this.chargeRushTargetX - this.x) * 0.12 * dt;
-            if (Math.abs(this.y - this.chargeRushTargetY) < 10 || this.chargeRushStep >= 40) {
+            this.y += (this.chargeRushTargetY - this.y) * 0.14 * dt;
+            this.x += (this.chargeRushTargetX - this.x) * 0.10 * dt;
+            if (Math.abs(this.y - this.chargeRushTargetY) < 12 || this.chargeRushStep >= 42) {
               this.chargeRushPhase = 'burst';
               this.chargeRushStep = 0;
-              for (let b = 0; b < 8; b++) {
-                const bAng = b * (Math.PI * 2 / 8);
-                enemyProjectiles.push(new EnemyProjectile(this.x, this.y, bAng, 3.4, this.type));
+              if (Array.isArray(enemyProjectiles)) {
+                for (let b = 0; b < 6; b++) {
+                  const bAng = b * (Math.PI * 2 / 6) + 0.26;
+                  enemyProjectiles.push(new EnemyProjectile(this.x, this.y, bAng, bossCfg.chargeBurstSpeed, this.type));
+                }
               }
             }
           } else if (this.chargeRushPhase === 'burst') {
-            if (this.chargeRushStep >= 18) {
+            if (this.chargeRushStep >= 20) {
               this.chargeRushPhase = 'return';
             }
           } else if (this.chargeRushPhase === 'return') {
@@ -948,18 +1138,24 @@ export class Enemy {
             if (Math.abs(this.y - targetHoverY) < 15 || this.chargeRushStep >= 55) {
               this.chargeRushActive = false;
               this.chargeRushTimer = 0;
+              this.bossRecoveryTimer = Math.max(this.bossRecoveryTimer || 0, bossCfg.recoveryAfterChargeFrames);
             }
           }
         }
 
-        // 2. Dönen Çift Lazer Süpürmesi (Rotating Dual Laser Sweeps)
-        this.dualLaserAngle = (this.dualLaserAngle || 0) + 0.032 * dt;
-        this.dualLaserTimer = (this.dualLaserTimer || 0) + dt;
-        if (this.dualLaserTimer >= 180) {
-          this.dualLaserActive = true;
-          if (this.dualLaserTimer >= 250) {
-            this.dualLaserActive = false;
-            this.dualLaserTimer = 0;
+        // 2. Faz 2 İkincil Öfke Salvosu (Secondary Rage Attack Pattern - geniş kaçış aralıklı, düz vuruşla çakışmaz)
+        if (!isLaserBusyNow && !this.chargeRushActive && (this.bossRecoveryTimer || 0) <= 0) {
+          this.secondaryAttackTimer = (this.secondaryAttackTimer || 0) + dt;
+          if (this.secondaryAttackTimer >= 85 && Array.isArray(enemyProjectiles)) {
+            this.secondaryAttackTimer = bossCfg.rageSalvoResetValue;
+            this.secondaryAttackCount = (this.secondaryAttackCount || 0) + 1;
+            this.bossRecoveryTimer = Math.max(this.bossRecoveryTimer || 0, bossCfg.recoveryAfterRageFrames);
+            const aimBase = Math.atan2((playerY || 500) - this.y, (playerX || this.x) - this.x);
+            for (let k = -2; k <= 2; k++) {
+              const p = new EnemyProjectile(this.x + k * 12, this.y + 18, aimBase + k * 0.24, bossCfg.rageSalvoSpeed, this.type);
+              p.isRageSalvo = true;
+              enemyProjectiles.push(p);
+            }
           }
         }
       }
@@ -968,152 +1164,209 @@ export class Enemy {
         this.shieldPlateAngle += 0.04 * dt;
       }
 
-      // === BOSS 1.2 SN LAZER TELEGRAFI & AKTİF ÖLÜM IŞINI DÖNGÜSÜ ===
+      // === BOSS 1.2 SN LAZER TELEGRAFI & AKTİF ÖLÜM IŞINI DÖNGÜSÜ (NAMLU UCUNA KİLİTLİ) ===
+      const muzzleY = this.y + this.radius * 0.65;
       if (this.laserActiveTimer > 0) {
         this.laserActiveTimer = Math.max(0, this.laserActiveTimer - dt);
-        if (this.laserLockOffset !== undefined) {
-          this.laserTargetX = this.x + this.laserLockOffset;
+        const lockedAng = this.laserAimAngle !== undefined ? this.laserAimAngle : (Math.PI / 2);
+        this.laserTargetX = this.x + Math.cos(lockedAng) * 750;
+        if (this.laserActiveTimer <= 0) {
+          this.bossRecoveryTimer = Math.max(this.bossRecoveryTimer || 0, bossCfg.recoveryAfterLaserFrames);
         }
       } else if (this.laserChargeTimer > 0) {
         this.laserChargeTimer = Math.max(0, this.laserChargeTimer - dt);
-        // İlk 0.7 saniye oyuncuyu yavaşça takip eder, son 0.5 saniye kilitlenir (adil kaçış penceresi)
-        if (this.laserChargeTimer > 30 && playerX !== undefined) {
-          this.laserTargetX += (playerX - this.laserTargetX) * 0.12 * dt;
+        // İlk 0.67 saniye oyuncuyu yumuşakça takip eder, son 0.53 saniye açıyı VE boss konumunu kilitler (adil kaçış penceresi)
+        if (this.laserChargeTimer > bossCfg.laserLockFrames && playerX !== undefined && playerY !== undefined) {
+          const desiredAngle = Math.max(Math.PI * 0.30, Math.min(Math.PI * 0.70, Math.atan2(Math.max(80, playerY - muzzleY), playerX - this.x)));
+          if (this.laserAimAngle === undefined) this.laserAimAngle = desiredAngle;
+          else this.laserAimAngle += (desiredAngle - this.laserAimAngle) * 0.10 * dt;
+          this.laserTargetX = this.x + Math.cos(this.laserAimAngle) * 750;
         }
         if (this.laserChargeTimer <= 0) {
           this.laserActiveTimer = 45; // 0.75s aktif lazer ateşlemesi
-          this.laserLockOffset = (this.laserTargetX !== undefined) ? (this.laserTargetX - this.x) : 0;
+          if (this.laserAimAngle === undefined) this.laserAimAngle = Math.PI / 2;
           this.justFiredBossLaser = true;
         }
-      } else {
-        this.laserCooldown = (this.laserCooldown === undefined ? 180 : this.laserCooldown) - dt;
+      } else if (!this.chargeRushActive && (this.bossRecoveryTimer || 0) <= 0) {
+        this.laserCooldown = (this.laserCooldown === undefined ? bossCfg.laserCooldownPhase1 : this.laserCooldown) - dt;
         if (this.laserCooldown <= 0 && this.y >= targetHoverY - 15) {
           this.laserChargeTimer = 72; // Tam 1.2 saniye (72 kare @ 60fps) kırmızı telegraf uyarısı!
           this.laserMaxCharge = 72;
-          this.laserTargetX = playerX !== undefined ? playerX : this.x;
-          this.laserCooldown = this.phase === 2 ? 185 : 240;
+          const initAng = (playerX !== undefined && playerY !== undefined)
+            ? Math.max(Math.PI * 0.30, Math.min(Math.PI * 0.70, Math.atan2(Math.max(80, playerY - muzzleY), playerX - this.x)))
+            : (Math.PI / 2);
+          this.laserAimAngle = initAng;
+          this.laserTargetX = this.x + Math.cos(initAng) * 750;
+          this.laserCooldown = this.phase === 2 ? bossCfg.laserCooldownPhase2 : bossCfg.laserCooldownPhase1;
           this.justStartedLaserCharge = true;
         }
       }
 
-      // Boss Özel Ateş Mekanikleri (Spiral Mermi Cehennemi + Radyal Yaylım)
-      this.shootTimer -= dt;
-      if (this.shootTimer <= 0) {
+      // === BOSS ANA SİLAH ATEŞLEMESİ (ÖZEL SALDIRI / LAZER / TOPARLANMA / GİRİŞ SIRASINDA KESİNLİKLE DURAKLAR) ===
+      const preLaserHold = bossEnteredArena && !isLaserBusyNow && this.laserCooldown !== undefined && this.laserCooldown <= (bossCfg.preLaserHoldFrames || 40);
+      const bossSpecialBusy = !bossEnteredArena || preLaserHold || (this.laserChargeTimer > 0) || (this.laserActiveTimer > 0) || this.chargeRushActive || ((this.bossRecoveryTimer || 0) > 0);
+      if (!bossSpecialBusy) {
+        this.shootTimer -= dt;
+      }
+      if (!bossSpecialBusy && this.shootTimer <= 0 && Array.isArray(enemyProjectiles)) {
         const baseAngle = Math.atan2(playerY - this.y, playerX - this.x);
-        this.spiralAngle = (this.spiralAngle || 0) + (this.phase === 2 ? 0.36 : 0.24);
+        this.spiralAngle = (this.spiralAngle || 0) + (this.phase === 2 ? 0.34 : 0.22);
+        this.bossPatternToggle = ((this.bossPatternToggle || 0) + 1) % 2;
+        const p1Spd = bossCfg.bulletSpeedPhase1;
+        const p2Spd = bossCfg.bulletSpeedPhase2;
 
         if (this.type === 'boss_vanguard') {
           if (this.phase === 2) {
-            this.shootTimer = 35; // was 54
-            for (let s = 0; s < 4; s++) {
-              const sAng = this.spiralAngle + (s * Math.PI / 2);
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 18, sAng, 4.4, this.type));
-            }
-            for (let offset of [-0.28, 0, 0.28]) {
-              if (offset < 0 && this.leftPodDestroyed) continue;
-              if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 28, this.y + 18, baseAngle + offset, 4.8, this.type));
+            this.shootTimer = 64;
+            if (this.bossPatternToggle === 0) {
+              // Geniş aralıklı 4'lü yavaş spiral halka
+              for (let s = 0; s < 4; s++) {
+                const sAng = this.spiralAngle + (s * Math.PI / 2);
+                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 18, sAng, p2Spd - 0.15, this.type));
+              }
+            } else {
+              // Geniş kaçış koridorlu 3'lü nişan yayılımı
+              for (let offset of [-0.36, 0, 0.36]) {
+                if (offset < 0 && this.leftPodDestroyed) continue;
+                if (offset > 0 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x + offset * 24, this.y + 18, baseAngle + offset, p2Spd, this.type));
+              }
             }
           } else {
-            this.shootTimer = 42; // was 66
-            for (let offset of [-0.22, 0, 0.22]) {
-              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 18, this.y + 18, baseAngle + offset + Math.sin(this.spiralAngle) * 0.08, 4.2, this.type));
+            this.shootTimer = 74;
+            // Merkez kaçış boşluklu 2'li veya geniş 3'lü yayılım
+            const offsets = this.bossPatternToggle === 0 ? [-0.36, 0, 0.36] : [-0.24, 0.24];
+            for (let offset of offsets) {
+              enemyProjectiles.push(new EnemyProjectile(this.x + offset * 18, this.y + 18, baseAngle + offset, p1Spd - 0.1, this.type));
             }
           }
         } else if (this.type === 'boss_dreadnought' || this.type === 'boss') {
           if (this.phase === 2) {
-            this.shootTimer = 35; // was 54
-            this.spiralAngle += 0.38;
-            for (let s = 0; s < 5; s++) {
-              const ang = this.spiralAngle + (s * Math.PI * 2 / 5);
-              if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
-              if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 4.6, this.type));
+            this.shootTimer = 62;
+            if (this.bossPatternToggle === 0) {
+              this.spiralAngle += 0.32;
+              for (let s = 0; s < 5; s++) {
+                const ang = this.spiralAngle + (s * Math.PI * 2 / 5);
+                if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
+                if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, p2Spd - 0.1, this.type));
+              }
+            } else {
+              for (let offset of [-0.38, -0.13, 0.13, 0.38]) {
+                if (offset < 0 && this.leftPodDestroyed) continue;
+                if (offset > 0 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p2Spd, this.type));
+              }
             }
-            enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 22, baseAngle, 4.8, this.type));
           } else {
-            this.shootTimer = 42; // was 65
-            for (let offset of [-0.24, 0, 0.24]) {
+            this.shootTimer = 70;
+            for (let offset of [-0.36, 0, 0.36]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 4.4, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p1Spd, this.type));
             }
           }
         } else if (this.type === 'boss_nebula') {
           if (this.phase === 2) {
-            this.shootTimer = 34; // was 52
-            this.spiralAngle += 0.45;
-            for (let s = 0; s < 6; s++) {
-              const ang = this.spiralAngle + (s * Math.PI / 3);
-              if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
-              if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 4.6, this.type));
-            }
-            if (!this.leftPodDestroyed) {
-              enemyProjectiles.push(new EnemyProjectile(this.x - 15, this.y + 20, baseAngle - 0.08, 5.0, this.type));
-            }
-            if (!this.rightPodDestroyed) {
-              enemyProjectiles.push(new EnemyProjectile(this.x + 15, this.y + 20, baseAngle + 0.08, 5.0, this.type));
+            this.shootTimer = 60;
+            if (this.bossPatternToggle === 0) {
+              this.spiralAngle += 0.38;
+              for (let s = 0; s < 5; s++) {
+                const ang = this.spiralAngle + (s * Math.PI * 2 / 5);
+                if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
+                if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, p2Spd - 0.05, this.type));
+              }
+            } else {
+              for (let offset of [-0.40, -0.14, 0.14, 0.40]) {
+                if (offset < 0 && this.leftPodDestroyed) continue;
+                if (offset > 0 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x + offset * 20, this.y + 20, baseAngle + offset, p2Spd, this.type));
+              }
             }
           } else {
-            this.shootTimer = 42; // was 66
-            for (let offset of [-0.3, -0.1, 0.1, 0.3]) {
+            this.shootTimer = 68;
+            for (let offset of [-0.42, -0.14, 0.14, 0.42]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 4.4, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.05, this.type));
             }
           }
         } else if (this.type === 'boss_titan') {
           if (this.phase === 2) {
-            this.shootTimer = 32; // was 50
-            for (let s = 0; s < 8; s++) {
-              const ang = (s * Math.PI / 4) + (Math.random() * 0.1);
-              if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
-              if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 4.5, this.type));
+            this.shootTimer = 58;
+            if (this.bossPatternToggle === 0) {
+              for (let s = 0; s < 6; s++) {
+                const ang = this.spiralAngle + (s * Math.PI / 3);
+                if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
+                if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, p2Spd, this.type));
+              }
+            } else {
+              for (let offset of [-0.42, 0, 0.42]) {
+                if (offset < 0 && this.leftPodDestroyed) continue;
+                if (offset > 0 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p2Spd + 0.1, this.type));
+              }
             }
           } else {
-            this.shootTimer = 42; // was 64
-            for (let offset of [-0.35, 0, 0.35]) {
+            this.shootTimer = 66;
+            for (let offset of [-0.38, 0, 0.38]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 4.4, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.1, this.type));
             }
           }
         } else if (this.type === 'boss_chrono') {
           if (this.phase === 2) {
-            this.shootTimer = 30; // was 48
-            this.spiralAngle += 0.52;
-            for (let s = 0; s < 8; s++) {
-              const ang = this.spiralAngle + (s * Math.PI / 4);
-              if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
-              if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 4.8, this.type));
+            this.shootTimer = 56;
+            if (this.bossPatternToggle === 0) {
+              this.spiralAngle += 0.42;
+              for (let s = 0; s < 6; s++) {
+                const ang = this.spiralAngle + (s * Math.PI / 3);
+                if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
+                if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, p2Spd + 0.1, this.type));
+              }
+            } else {
+              for (let offset of [-0.44, -0.15, 0.15, 0.44]) {
+                if (offset < 0 && this.leftPodDestroyed) continue;
+                if (offset > 0 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p2Spd + 0.15, this.type));
+              }
             }
           } else {
-            this.shootTimer = 40; // was 62
-            for (let offset of [-0.36, -0.18, 0, 0.18, 0.36]) {
+            this.shootTimer = 64;
+            for (let offset of [-0.44, -0.15, 0.15, 0.44]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 4.5, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.15, this.type));
             }
           }
         } else if (this.type === 'boss_apex') {
           if (this.phase === 2) {
-            this.shootTimer = 28; // was 46
-            this.spiralAngle += 0.42;
-            for (let s = 0; s < 9; s++) {
-              const ang = this.spiralAngle + (s * Math.PI * 2 / 9);
-              if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
-              if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, 5.0, this.type));
+            this.shootTimer = 54;
+            if (this.bossPatternToggle === 0) {
+              this.spiralAngle += 0.36;
+              for (let s = 0; s < 6; s++) {
+                const ang = this.spiralAngle + (s * Math.PI / 3);
+                if (Math.cos(ang) < -0.2 && this.leftPodDestroyed) continue;
+                if (Math.cos(ang) > 0.2 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 15, ang, p2Spd + 0.2, this.type));
+              }
+            } else {
+              for (let offset of [-0.46, -0.16, 0.16, 0.46]) {
+                if (offset < 0 && this.leftPodDestroyed) continue;
+                if (offset > 0 && this.rightPodDestroyed) continue;
+                enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p2Spd + 0.2, this.type));
+              }
             }
           } else {
-            this.shootTimer = 38; // was 60
-            for (let offset of [-0.28, -0.1, 0.1, 0.28]) {
+            this.shootTimer = 62;
+            for (let offset of [-0.42, -0.14, 0.14, 0.42]) {
               if (offset < 0 && this.leftPodDestroyed) continue;
               if (offset > 0 && this.rightPodDestroyed) continue;
-              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, 4.6, this.type));
+              enemyProjectiles.push(new EnemyProjectile(this.x, this.y + 20, baseAngle + offset, p1Spd + 0.2, this.type));
             }
           }
         }
@@ -1134,7 +1387,13 @@ export class Enemy {
 
       // Kruvazör: Üst-orta savaş bölgesinde kalır, manevra yapar ve oyuncuya telgraflı plazma yaylım ateşi açar
       if (this.y > screenHeight * 0.44 && this.speedY > 0) {
-        this.speedY = -Math.abs(this.speedY);
+        this.bounceCount = (this.bounceCount || 0) + 1;
+        if (this.bounceCount >= 3) {
+          this.isFleetMember = false;
+          this.speedY = Math.abs(this.speedY) * 1.15;
+        } else {
+          this.speedY = -Math.abs(this.speedY);
+        }
       } else if (this.y < 75 && this.speedY < 0) {
         this.speedY = Math.abs(this.speedY);
       }
@@ -1160,7 +1419,13 @@ export class Enemy {
       this.x += this.speedX * dt;
       if (this.isFleetMember) {
         if (this.y > screenHeight * 0.48 && this.speedY > 0) {
-          this.speedY = -Math.abs(this.speedY);
+          this.fleetBounces = (this.fleetBounces || 0) + 1;
+          if (this.fleetBounces >= 3) {
+            this.isFleetMember = false;
+            this.speedY = Math.abs(this.speedY) * 1.15;
+          } else {
+            this.speedY = -Math.abs(this.speedY);
+          }
         } else if (this.y < 80 && this.speedY < 0) {
           this.speedY = Math.abs(this.speedY);
         }
@@ -1229,7 +1494,17 @@ export class Enemy {
 
       const maxEliteY = this.isFleetMember ? screenHeight * 0.42 : screenHeight - 80;
       if (this.y > maxEliteY && this.speedY > 0) {
-        this.speedY = -Math.abs(this.speedY);
+        if (this.isFleetMember) {
+          this.fleetBounces = (this.fleetBounces || 0) + 1;
+          if (this.fleetBounces >= 3) {
+            this.isFleetMember = false;
+            this.speedY = Math.abs(this.speedY) * 1.15;
+          } else {
+            this.speedY = -Math.abs(this.speedY);
+          }
+        } else {
+          this.speedY = -Math.abs(this.speedY);
+        }
       } else if (this.y < 65 && this.speedY < 0) {
         this.speedY = Math.abs(this.speedY);
       }
@@ -1260,19 +1535,32 @@ export class Enemy {
       this.x += this.speedX * dt;
     }
 
-    if (this.affix === 'teleporter') {
+    if (this.affix === 'blink' || this.affix === 'teleporter') {
       this.teleportTimer = (this.teleportTimer || 0) + dt;
-      if (this.teleportTimer >= 180) {
+      const interval = this.teleportInterval || 110;
+      const lowHpTrigger = (this.hp < this.maxHp * 0.65 && !this._emergencyBlinked);
+      if (this.teleportTimer >= interval || lowHpTrigger) {
+        if (lowHpTrigger) this._emergencyBlinked = true;
         this.teleportTimer = 0;
-        this.x = 30 + Math.random() * (screenWidth - 60);
+        this.prevBlinkX = this.x;
+        this.prevBlinkY = this.y;
+        const w = screenWidth || 400;
+        let nextX = 36 + Math.random() * Math.max(40, w - 72);
+        if (Math.abs(nextX - this.x) < 40) {
+          nextX = (this.x < w / 2) ? Math.min(w - 36, this.x + 80) : Math.max(36, this.x - 80);
+        }
+        this.x = nextX;
+        this.blinkCount = (this.blinkCount || 0) + 1;
+        this.justBlinked = true;
       }
     }
 
-    // Düşmanların ve meteorların sağa sola kaçmasını engelle! (Arena Sınırları - Dalış yapan avcılar hariç)
+    // Düşmanların ve meteorların sağa sola kaçmasını engelle! (Arena Sınırları - Dalış yapan avcılar ve henüz ekrana girmemiş yan kanatçılar hariç)
     const isDiver = this.type === 'dive_bomber' || this.type === 'kamikaze';
-    if (!isDiver) {
-      const minX = this.radius + 8;
-      const maxX = screenWidth - this.radius - 8;
+    const isEnteringFlanker = this.isSideFlanker && !this.enteredScreen;
+    const minX = this.radius + 8;
+    const maxX = screenWidth - this.radius - 8;
+    if (!isDiver && !isEnteringFlanker) {
       if (this.x < minX) {
         this.x = minX;
         if (this.speedX) this.speedX = Math.abs(this.speedX);
@@ -1283,7 +1571,7 @@ export class Enemy {
     }
  
     if (this.isSideFlanker) {
-      if (this.x >= 0 && this.x <= screenWidth) {
+      if (this.x >= minX && this.x <= maxX) {
         this.enteredScreen = true;
       }
       if (this.enteredScreen && (this.x < -60 || this.x > screenWidth + 60)) {
@@ -1308,8 +1596,62 @@ export class Enemy {
   }
 
   draw(ctx) {
+    if (!ctx) return;
+    // Viewport Culling: Skip completely offscreen enemies
+    const scrW = (typeof window !== 'undefined' ? window.innerWidth : 800);
+    const scrH = (typeof window !== 'undefined' ? window.innerHeight : 1200);
+    if (this.y < -70 || this.y > scrH + 70 || this.x < -70 || this.x > scrW + 70) {
+      return;
+    }
+
+    // Fast-path for cosmic swarmers ("balık" / mini sürü - Sıfır gereksiz state değişimi, 60fps)
+    if (this.isSwarmer || this.type === 'cosmic_swarmer') {
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      if (this.hitTremor > 0) {
+        ctx.translate((Math.random() - 0.5) * this.hitTremor, (Math.random() - 0.5) * this.hitTremor);
+      }
+      const moveX = (this.vx || (this.speedX ? this.speedX * (this.dirX || 1) : 0) || 0);
+      const targetBank = Math.max(-0.24, Math.min(0.24, moveX * 0.08));
+      this.bankAngle = (this.bankAngle || 0) * 0.84 + targetBank * 0.16;
+      ctx.rotate(this.bankAngle);
+
+      const flutter = Math.sin((this.time || 0) * 0.45) * 0.4;
+      const r = this.radius || 9;
+      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : 'rgba(255, 0, 119, 0.75)';
+      if (typeof ctx.ellipse === 'function') {
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.7, 0, r * 0.65, Math.max(1, r * 0.35 + flutter * 2), -0.4, 0, Math.PI * 2);
+        ctx.ellipse(r * 0.7, 0, r * 0.65, Math.max(1, r * 0.35 - flutter * 2), 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(-r * 0.7, 0, Math.max(1, r * 0.5), 0, Math.PI * 2);
+        ctx.arc(r * 0.7, 0, Math.max(1, r * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#ff1744';
+      ctx.beginPath();
+      ctx.moveTo(0, r * 1.1);
+      ctx.lineTo(r * 0.65, -r * 0.3);
+      ctx.lineTo(0, -r * 1.0);
+      ctx.lineTo(-r * 0.65, -r * 0.3);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#00f0ff';
+      ctx.beginPath();
+      ctx.arc(0, r * 0.2, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+      return;
+    }
+
     ctx.save();
-    ctx.translate(this.x, this.y);
+    const bossRecoilOffset = (this.isBoss || (this.type && this.type.startsWith('boss'))) ? -(this.bossHitRecoilY || 0) : 0;
+    ctx.translate(this.x, this.y + bossRecoilOffset);
     if (this.hitTremor > 0) {
       const sx = (Math.random() - 0.5) * this.hitTremor;
       const sy = (Math.random() - 0.5) * this.hitTremor;
@@ -1352,16 +1694,31 @@ export class Enemy {
       ctx.restore();
     }
 
-    // Mini-Elit Şampiyon Aurası
-    if (this.isChampion) {
+    // Mini-Elit Şampiyon Aurası & Elit Affix Göstergesi
+    if (this.isChampion || this.affix) {
       ctx.save();
-      const auraColor = this.affix === 'swift' ? '#ffbe0b' : (this.affix === 'shielded' ? '#00f0ff' : '#bf5af2');
+      const auraColor = (this.affix === 'swift' || this.affix === 'armored')
+        ? '#ffbe0b'
+        : ((this.affix === 'shielded' || this.affix === 'blink' || this.affix === 'teleporter')
+          ? '#00f0ff'
+          : (this.affix === 'cluster_swarm' || this.affix === 'split' ? '#05ffa1' : '#bf5af2'));
       ctx.strokeStyle = auraColor;
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = this.affix === 'armored' ? 3.2 : 2.2;
+      if (this.affix !== 'armored' && ctx.setLineDash) ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.arc(0, 0, this.radius * 1.35, 0, Math.PI * 2);
       ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      if (this.affix && ctx.fillText) {
+        const affixKey = this.affix === 'teleporter' ? 'affix_blink' : (this.affix === 'split' ? 'affix_cluster_swarm' : `affix_${this.affix}`);
+        const affixLabel = t(affixKey);
+        if (affixLabel && affixLabel !== affixKey) {
+          ctx.fillStyle = auraColor;
+          ctx.font = 'bold 9px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(affixLabel, 0, -this.radius * 1.55);
+        }
+      }
       ctx.restore();
     }
 
@@ -1448,44 +1805,6 @@ export class Enemy {
         ctx.closePath();
         ctx.fill();
       }
-      ctx.restore();
-      return;
-    }
-
-    if (this.isSwarmer || this.type === 'cosmic_swarmer') {
-      const flutter = Math.sin((this.time || 0) * 0.45) * 0.4;
-      const r = this.radius || 9;
-      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : 'rgba(255, 0, 119, 0.75)';
-      if (typeof ctx.ellipse === 'function') {
-        ctx.beginPath();
-        ctx.ellipse(-r * 0.7, 0, r * 0.65, Math.max(1, r * 0.35 + flutter * 2), -0.4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.ellipse(r * 0.7, 0, r * 0.65, Math.max(1, r * 0.35 - flutter * 2), 0.4, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.arc(-r * 0.7, 0, Math.max(1, r * 0.5), 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(r * 0.7, 0, Math.max(1, r * 0.5), 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#ff1744';
-      ctx.beginPath();
-      ctx.moveTo(0, r * 1.1);
-      ctx.lineTo(r * 0.65, -r * 0.3);
-      ctx.lineTo(0, -r * 1.0);
-      ctx.lineTo(-r * 0.65, -r * 0.3);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#00f0ff';
-      ctx.beginPath();
-      ctx.arc(0, r * 0.2, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-
       ctx.restore();
       return;
     }
@@ -1829,51 +2148,180 @@ export class Enemy {
 
   
   drawPixelShip(ctx, spriteKey) {
-    const sprite = PIXEL_SHIPS[spriteKey];
-    if (!sprite) return;
-    const p = sprite.p;
-    const rows = sprite.rows;
-    const h = rows.length;
-    const offsetY = -(h * p) / 2;
+    const r = this.radius || 18;
+    const isHit = this.hitFlash > 0;
+    const primary = isHit ? '#ffffff' : (this.color || '#00f0ff');
+    const tNow = (this.aliveTime || 0) * 0.25;
+    const thrusterLen = r * (0.48 + Math.sin(tNow) * 0.16);
 
     ctx.save();
 
-    for (let y = 0; y < h; y++) {
-      const row = rows[y];
-      const py = offsetY + y * p;
-      for (let x = 0; x < row.length; x++) {
-        const val = row[x];
-        if (val === 0) continue;
-        let col = sprite.palette[val];
-        if (this.hitFlash > 0) {
-          col = '#ffffff';
-        } else {
-          if (val === 2) col = this.color || col;
-          if (val === 6 && Math.random() < 0.3) col = '#ffffff';
-        }
-
-        ctx.fillStyle = col;
-        // Sağ yarı
-        ctx.fillRect(x * p, py, p, p);
-        // Sol yarı (simetrik yansıma)
-        if (x > 0) {
-          ctx.fillRect(-x * p, py, p, p);
-        }
+    // 1. Arka İkiz Motor Plazma Alevleri (Gemi aşağı baktığı için motorlar üst/arka kısımdadır)
+    if (!isHit) {
+      const thrustCol = spriteKey === 'elite_scout' ? '#ff9500' : (spriteKey === 'dive_bomber' ? '#ff0055' : '#00f0ff');
+      const engineOffset = spriteKey === 'cruiser' ? r * 0.42 : r * 0.28;
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = thrustCol;
+        ctx.globalAlpha = 0.78;
+        ctx.beginPath();
+        ctx.moveTo(side * engineOffset - 3.2, -r * 0.62);
+        ctx.lineTo(side * engineOffset, -r * 0.62 - thrusterLen);
+        ctx.lineTo(side * engineOffset + 3.2, -r * 0.62);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(side * engineOffset - 1.4, -r * 0.62);
+        ctx.lineTo(side * engineOffset, -r * 0.62 - thrusterLen * 0.52);
+        ctx.lineTo(side * engineOffset + 1.4, -r * 0.62);
+        ctx.closePath();
+        ctx.fill();
       }
+      ctx.globalAlpha = 1.0;
     }
 
-    // Organik Biyo-Plazma Yüzgeç / Egzoz Dalgalanması (Bio-Fin Flutter - Canlı Hissi)
-    const finFlutter = Math.sin((this.aliveTime || 0) * 0.22) * 2.5;
-    const finLen = 8 + Math.sin((this.aliveTime || 0) * 0.15) * 3;
-    ctx.fillStyle = this.color || '#00f0ff';
-    ctx.globalAlpha = 0.7;
-    ctx.beginPath();
-    ctx.moveTo(-3, offsetY + h * p);
-    ctx.lineTo(finFlutter, offsetY + h * p + finLen);
-    ctx.lineTo(3, offsetY + h * p);
-    ctx.closePath();
-    ctx.fill();
-    ctx.globalAlpha = 1.0;
+    // 2. Yüksek Detaylı Metalik Bilimkurgu Gövdeler (Özellikle Altın/Sarı Elit Avcı ve Tüm Dronlar)
+    if (spriteKey === 'elite_scout') {
+      // Altın Zırhlı Elit Önleyici (Sarı Sahte Piksel Yerine Gerçekçi Zırhlı Kanat & Obsidyen Gövde)
+      ctx.fillStyle = isHit ? '#ffffff' : '#1f1608';
+      ctx.strokeStyle = isHit ? '#ffffff' : '#ffbe0b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, r * 1.08);
+      ctx.lineTo(r * 0.42, r * 0.35);
+      ctx.lineTo(r * 1.08, -r * 0.22);
+      ctx.lineTo(r * 0.88, -r * 0.72);
+      ctx.lineTo(r * 0.32, -r * 0.48);
+      ctx.lineTo(0, -r * 0.78);
+      ctx.lineTo(-r * 0.32, -r * 0.48);
+      ctx.lineTo(-r * 0.88, -r * 0.72);
+      ctx.lineTo(-r * 1.08, -r * 0.22);
+      ctx.lineTo(-r * 0.42, r * 0.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      if (!isHit) {
+        // Altın zırh plakaları
+        ctx.fillStyle = '#d97706';
+        ctx.beginPath();
+        ctx.moveTo(0, r * 0.78);
+        ctx.lineTo(r * 0.68, -r * 0.25);
+        ctx.lineTo(r * 0.32, -r * 0.38);
+        ctx.lineTo(0, r * 0.15);
+        ctx.lineTo(-r * 0.32, -r * 0.38);
+        ctx.lineTo(-r * 0.68, -r * 0.25);
+        ctx.closePath();
+        ctx.fill();
+
+        // Parlayan Siber-Cam Kokpit
+        ctx.fillStyle = '#00f0ff';
+        ctx.beginPath();
+        ctx.ellipse(0, r * 0.16, r * 0.18, r * 0.32, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-1.5, r * 0.02, 3, r * 0.18);
+
+        // Kanat ucu enerji nodları
+        ctx.fillStyle = '#ff5500';
+        ctx.fillRect(-r * 0.96, -r * 0.34, 3.5, 5);
+        ctx.fillRect(r * 0.96 - 3.5, -r * 0.34, 3.5, 5);
+      }
+    } else if (spriteKey === 'cruiser') {
+      // Ağır Zırhlı Kruvazör
+      ctx.fillStyle = isHit ? '#ffffff' : '#12182b';
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, r * 1.05);
+      ctx.lineTo(r * 0.55, r * 0.55);
+      ctx.lineTo(r * 0.98, 0);
+      ctx.lineTo(r * 0.82, -r * 0.75);
+      ctx.lineTo(r * 0.35, -r * 0.62);
+      ctx.lineTo(-r * 0.35, -r * 0.62);
+      ctx.lineTo(-r * 0.82, -r * 0.75);
+      ctx.lineTo(-r * 0.98, 0);
+      ctx.lineTo(-r * 0.55, r * 0.55);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      if (!isHit) {
+        ctx.fillStyle = primary;
+        ctx.globalAlpha = 0.28;
+        ctx.fillRect(-r * 0.45, -r * 0.45, r * 0.9, r * 0.85);
+        ctx.globalAlpha = 1.0;
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(0, r * 0.55);
+        ctx.lineTo(r * 0.22, r * 0.05);
+        ctx.lineTo(-r * 0.22, r * 0.05);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-2, r * 0.15, 4, r * 0.22);
+      }
+    } else if (spriteKey === 'dive_bomber') {
+      // İleri Açılı Ok-Kanat Kamikaze / Dalış Bombacısı
+      ctx.fillStyle = isHit ? '#ffffff' : '#240b18';
+      ctx.strokeStyle = isHit ? '#ffffff' : '#ff0055';
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(0, r * 1.12);
+      ctx.lineTo(r * 0.35, r * 0.1);
+      ctx.lineTo(r * 0.95, r * 0.42);
+      ctx.lineTo(r * 0.65, -r * 0.68);
+      ctx.lineTo(0, -r * 0.42);
+      ctx.lineTo(-r * 0.65, -r * 0.68);
+      ctx.lineTo(-r * 0.95, r * 0.42);
+      ctx.lineTo(-r * 0.35, r * 0.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (!isHit) {
+        ctx.fillStyle = '#ffbe0b';
+        ctx.beginPath();
+        ctx.arc(0, r * 0.22, r * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, r * 0.22, r * 0.09, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // Keskin Hatlı Avcı / Dron (scout, escort_fighter, interceptor)
+      ctx.fillStyle = isHit ? '#ffffff' : '#0f172a';
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(0, r * 1.05);
+      ctx.lineTo(r * 0.42, r * 0.2);
+      ctx.lineTo(r * 0.95, -r * 0.35);
+      ctx.lineTo(r * 0.55, -r * 0.72);
+      ctx.lineTo(0, -r * 0.45);
+      ctx.lineTo(-r * 0.55, -r * 0.72);
+      ctx.lineTo(-r * 0.95, -r * 0.35);
+      ctx.lineTo(-r * 0.42, r * 0.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (!isHit) {
+        ctx.fillStyle = primary;
+        ctx.globalAlpha = 0.32;
+        ctx.beginPath();
+        ctx.moveTo(0, r * 0.75);
+        ctx.lineTo(r * 0.55, -r * 0.25);
+        ctx.lineTo(-r * 0.55, -r * 0.25);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1.0;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(0, r * 0.18, r * 0.14, r * 0.26, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     ctx.restore();
   }
@@ -1988,8 +2436,20 @@ export class Enemy {
       ctx.stroke();
     }
 
-    // 3. Öfke Modu (Phase 2) Elektrik Kıvılcımları
+    // 3. Öfke Modu (Phase 2) Elektrik Kıvılcımları & Kırmızı/Neon Öfke Aurası
     if (isEnraged) {
+      ctx.save();
+      const ragePulse = 0.45 + Math.sin(Date.now() * 0.012) * 0.25;
+      ctx.strokeStyle = info.enragedColor || '#ff1744';
+      ctx.globalAlpha = ragePulse;
+      ctx.lineWidth = 2.8;
+      if (ctx.setLineDash) ctx.setLineDash([8, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius * 1.42, 0, Math.PI * 2);
+      ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      ctx.restore();
+
       ctx.strokeStyle = '#ff1744';
       ctx.lineWidth = 1.5;
       for (let k = 0; k < 3; k++) {
@@ -2038,29 +2498,7 @@ export class Enemy {
       this.coreExposed = false;
     }
 
-    // 4.6. Dönen Çift Lazer Süpürmesi (Rotating Dual Laser Sweeps)
-    if (this.dualLaserActive) {
-      const sw1 = -0.42 + Math.sin(this.dualLaserAngle || 0) * 0.35;
-      const sw2 = 0.42 - Math.sin(this.dualLaserAngle || 0) * 0.35;
-      for (const ang of [sw1, sw2]) {
-        ctx.save();
-        ctx.strokeStyle = '#ff0055';
-        ctx.lineWidth = 3.5;
-        ctx.beginPath();
-        ctx.moveTo(0, 10);
-        ctx.lineTo(Math.sin(ang) * 850, Math.cos(ang) * 850);
-        ctx.stroke();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(0, 10);
-        ctx.lineTo(Math.sin(ang) * 850, Math.cos(ang) * 850);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-
-    // 4.7. Şarj Hücumu Uyarısı (Mid-Screen Charging Telegraph)
+    // 4.6. Şarj Hücumu Uyarısı (Mid-Screen Charging Telegraph)
     if (this.chargeRushActive && this.chargeRushPhase === 'windup') {
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 190, 11, 0.7)';
@@ -2074,54 +2512,72 @@ export class Enemy {
       ctx.restore();
     }
 
-    // 5. Boss Saldırı Nişanlama Telegrafı (1.2s Kırmızı Lazer Telegraf Hattı & Aktif Ölüm Işını)
+    // 5. Boss Saldırı Nişanlama Telegrafı & Aktif Ölüm Işını (HER ZAMAN NAMLU UCUNDAN VE CANLI TAKİPLİ)
+    const aimAngle = this.laserAimAngle !== undefined ? this.laserAimAngle : (Math.PI / 2);
     if (this.laserChargeTimer > 0) {
       const maxC = this.laserMaxCharge || 72;
       const prog = 1 - (this.laserChargeTimer / maxC); // 0 -> 1
       const pulse = 0.55 + Math.sin(Date.now() * 0.035) * 0.45;
-      const coneHalfWidth = Math.max(4, (1 - prog) * 38);
-      const targetOffX = (this.laserTargetX !== undefined) ? (this.laserTargetX - this.x) : 0;
+      const coneHalfWidth = Math.max(4, (1 - prog) * 36);
       ctx.save();
-      // Daralan kırmızı tehdit konisi
-      ctx.fillStyle = `rgba(255, 0, 85, ${0.08 + prog * 0.18})`;
+      ctx.translate(0, this.radius * 0.65);
+      ctx.rotate(aimAngle - Math.PI / 2);
+
+      // Daralan kırmızı tehdit konisi (tam namlu ucundan)
+      ctx.fillStyle = `rgba(255, 0, 85, ${0.08 + prog * 0.2})`;
       ctx.beginPath();
-      ctx.moveTo(0, this.radius * 0.65);
-      ctx.lineTo(targetOffX - coneHalfWidth, 820);
-      ctx.lineTo(targetOffX + coneHalfWidth, 820);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-coneHalfWidth, 880);
+      ctx.lineTo(coneHalfWidth, 880);
       ctx.closePath();
       ctx.fill();
 
       // Kesikli parlak kırmızı/altın kilitlenme kılavuz çizgisi
-      ctx.strokeStyle = prog > 0.72 ? '#ffbe0b' : `rgba(255, 0, 85, ${0.5 + pulse * 0.5})`;
-      ctx.lineWidth = 1.8 + prog * 2.2;
-      if (ctx.setLineDash) ctx.setLineDash([10, 6]);
+      ctx.strokeStyle = prog > 0.65 ? '#ffbe0b' : `rgba(255, 0, 85, ${0.55 + pulse * 0.45})`;
+      ctx.lineWidth = 2 + prog * 2.2;
+      if (ctx.setLineDash) ctx.setLineDash([12, 6]);
       ctx.beginPath();
-      ctx.moveTo(0, this.radius * 0.65);
-      ctx.lineTo(targetOffX, 820);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, 880);
       ctx.stroke();
       if (ctx.setLineDash) ctx.setLineDash([]);
 
       // Namlu ucunda büyüyen enerji çekirdeği
       ctx.fillStyle = '#ff0055';
       ctx.beginPath();
-      ctx.arc(0, this.radius * 0.65, 5 + prog * 9, 0, Math.PI * 2);
+      ctx.arc(0, 0, 6 + prog * 10, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(0, this.radius * 0.65, 2.5 + prog * 4, 0, Math.PI * 2);
+      ctx.arc(0, 0, 3 + prog * 4.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     } else if (this.laserActiveTimer > 0) {
-      // Aktif Boss Ölüm Lazeri (0.75s Boyunca Ekranı Boydan Boya Kesen Kızıl/Beyaz Sütun)
-      const targetOffX = (this.laserTargetX !== undefined) ? (this.laserTargetX - this.x) : 0;
-      const beamW = 28 + Math.sin(Date.now() * 0.06) * 5;
+      // Aktif Boss Ölüm Lazeri: Her karede boss'un gerçek namlusundan (0, radius*0.65) ateşler
+      const beamW = 24 + Math.sin(Date.now() * 0.06) * 4;
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 0, 85, 0.38)';
-      ctx.fillRect(targetOffX - beamW, this.radius * 0.6, beamW * 2, 840);
+      ctx.translate(0, this.radius * 0.65);
+      ctx.rotate(aimAngle - Math.PI / 2);
+
+      // Dış kızıl plazma halesi
+      ctx.fillStyle = 'rgba(255, 0, 85, 0.36)';
+      ctx.fillRect(-beamW, 0, beamW * 2, 920);
+      // Orta sıcak enerji katmanı
       ctx.fillStyle = '#ff0055';
-      ctx.fillRect(targetOffX - beamW * 0.55, this.radius * 0.6, beamW * 1.1, 840);
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(targetOffX - beamW * 0.25, this.radius * 0.6, beamW * 0.5, 840);
+      ctx.fillRect(-beamW * 0.55, 0, beamW * 1.1, 920);
+      // İç kör edici beyaz çekirdek
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-beamW * 0.24, 0, beamW * 0.48, 920);
+
+      // Namlu patlama parlaması (Muzzle flare)
+      ctx.fillStyle = 'rgba(255, 0, 85, 0.7)';
+      ctx.beginPath();
+      ctx.arc(0, 0, beamW * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, beamW * 0.55, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     } else if (this.shootTimer <= 12 && this.shootTimer > 0) {
       const alpha = (1 - this.shootTimer / 12) * 0.75;
@@ -2142,8 +2598,112 @@ export class Enemy {
       ctx.restore();
     }
 
-    // Hit-Flash: Güçlü, tok beyaz parıltı ve neon parlama katmanı
-    if (this.hitFlash > 0) {
+    // 5.5. Kırılabilir Kanat Taretleri (Wing Pods) Görünür Can Barları
+    if (this.leftPodMaxHp > 0 && !this.leftPodDestroyed && this.leftPodHp > 0) {
+      const lRatio = Math.max(0, Math.min(1, this.leftPodHp / this.leftPodMaxHp));
+      ctx.fillStyle = 'rgba(0,0,0,0.72)';
+      ctx.fillRect(-this.radius * 0.95, -this.radius * 0.62, 22, 4);
+      ctx.fillStyle = lRatio > 0.4 ? '#ffbe0b' : '#ff0055';
+      ctx.fillRect(-this.radius * 0.95, -this.radius * 0.62, 22 * lRatio, 4);
+    }
+    if (this.rightPodMaxHp > 0 && !this.rightPodDestroyed && this.rightPodHp > 0) {
+      const rRatio = Math.max(0, Math.min(1, this.rightPodHp / this.rightPodMaxHp));
+      ctx.fillStyle = 'rgba(0,0,0,0.72)';
+      ctx.fillRect(this.radius * 0.95 - 22, -this.radius * 0.62, 22, 4);
+      ctx.fillStyle = rRatio > 0.4 ? '#ffbe0b' : '#ff0055';
+      ctx.fillRect(this.radius * 0.95 - 22, -this.radius * 0.62, 22 * rRatio, 4);
+    }
+
+    // Hit-Flash: Bosslarda düz beyaz daire yerine zırh enerji dalgası + darbe noktası parlaması
+    const isBossEntity = !!(this.isBoss || (this.type && this.type.startsWith('boss')));
+    if (isBossEntity) {
+      if (this.hitFlash > 0) {
+        const flashNorm = Math.min(1, this.hitFlash / 5);
+        ctx.save();
+        // Zırh enerji kalkanı kenar parlaması (boss detaylarını örtmeden net darbe hissi)
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = 0.25 + flashNorm * 0.55;
+        ctx.lineWidth = 2.4 + flashNorm * 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius * 1.04, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // İnce iç enerji çemberi
+        ctx.strokeStyle = this.color || '#00f0ff';
+        ctx.globalAlpha = 0.22 + flashNorm * 0.45;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius * 0.88, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Darbe noktası enerji dalgaları ve kıvılcım parlaması (localized armor impact ripples)
+      if (this._bossHitRipples && this._bossHitRipples.length > 0) {
+        ctx.save();
+        for (let rIdx = 0; rIdx < this._bossHitRipples.length; rIdx++) {
+          const rip = this._bossHitRipples[rIdx];
+          const prog = 1 - Math.max(0, Math.min(1, rip.life));
+          const rad = 5 + prog * rip.maxRadius;
+          const alpha = Math.max(0, rip.life);
+
+          // Genişleyen altıgen/enerji şok halkası
+          ctx.strokeStyle = rip.color || '#00f0ff';
+          ctx.globalAlpha = alpha * 0.85;
+          ctx.lineWidth = (rip.isHeavy ? 3.0 : 2.0) * (1 - prog * 0.55);
+          ctx.beginPath();
+          for (let h = 0; h < 6; h++) {
+            const ang = (h * Math.PI) / 3 + prog * 0.45;
+            const px = rip.rx + Math.cos(ang) * rad;
+            const py = rip.ry + Math.sin(ang) * rad;
+            if (h === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.stroke();
+
+          // Merkezde sıcak beyaz darbe flaşı ve yıldız çaprazı
+          if (alpha > 0.35) {
+            const flareLen = (rip.isHeavy ? 18 : 11) * alpha;
+            ctx.strokeStyle = '#ffffff';
+            ctx.globalAlpha = alpha;
+            ctx.lineWidth = rip.isHeavy ? 2.4 : 1.6;
+            ctx.beginPath();
+            ctx.moveTo(rip.rx - flareLen, rip.ry);
+            ctx.lineTo(rip.rx + flareLen, rip.ry);
+            ctx.moveTo(rip.rx, rip.ry - flareLen);
+            ctx.lineTo(rip.rx, rip.ry + flareLen);
+            ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(rip.rx, rip.ry, (rip.isHeavy ? 6.5 : 4.2) * alpha, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      // Boss kritik hasar gövde elektrik kıvılcımları (<%45 HP)
+      if (this.maxHp > 0 && (this.hp / this.maxHp) < 0.45 && Math.random() < ((this.hp / this.maxHp) < 0.22 ? 0.38 : 0.16)) {
+        ctx.save();
+        const a1 = Math.random() * Math.PI * 2;
+        const r1 = this.radius * (0.35 + Math.random() * 0.55);
+        const x1 = Math.cos(a1) * r1;
+        const y1 = Math.sin(a1) * r1;
+        const x2 = x1 + (Math.random() - 0.5) * 18;
+        const y2 = y1 + (Math.random() - 0.5) * 18;
+        ctx.strokeStyle = (this.hp / this.maxHp) < 0.22 ? '#ff3d00' : '#ffbe0b';
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo((x1 + x2) * 0.5 + (Math.random() - 0.5) * 6, (y1 + y2) * 0.5 + (Math.random() - 0.5) * 6);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (this.hitFlash > 0) {
       ctx.save();
       ctx.globalAlpha = Math.min(0.92, this.hitFlash * 0.28);
       ctx.fillStyle = '#ffffff';
@@ -2175,6 +2735,21 @@ export class EnemyProjectile {
     this.sourceType = sourceType || 'projectile';
   }
 
+  reset(x, y, angle, speed, sourceType = null) {
+    this.x = x;
+    this.y = y;
+    this.angle = angle;
+    this.vx = Math.cos(angle) * speed;
+    this.vy = Math.sin(angle) * speed;
+    this.radius = 4;
+    this.toRemove = false;
+    this.active = true;
+    this.sourceType = sourceType || 'projectile';
+    this.color = null;
+    this.isLaser = false;
+    this.isRageSalvo = false;
+  }
+
   update(screenWidth, screenHeight, dt = 1.0) {
     if (this.freezeTimer > 0) {
       this.freezeTimer -= dt;
@@ -2192,11 +2767,14 @@ export class EnemyProjectile {
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
 
-    // Yüksek Görünürlüklü Neon Magenta Mermisi (14x7 px, sarı XP kristallerinden net ayrışır)
-    ctx.fillStyle = '#ff0055';
+    // L4 Yüksek Kontrastlı Düşman Mermisi: #070B19 koyu çerçeve + #FF0055 gövde + #FFFFFF çekirdek
+    ctx.fillStyle = '#070B19';
+    ctx.fillRect(-8.5, -5, 17, 10);
+
+    ctx.fillStyle = '#FF0055';
     ctx.fillRect(-7, -3.5, 14, 7);
 
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(-4, -1.5, 8, 3);
 
     ctx.restore();
@@ -2225,6 +2803,9 @@ export class Gem {
     this.speedY = 0.55 + Math.random() * 0.3; // Arka planla birlikte yavaş ve akıcı süzülme
     this.vx = 0;
     this.vy = 0;
+    this.isVacuumPulled = false;
+    this.isHyperCrystal = false;
+    this.vacuumSwirlDir = Math.random() < 0.5 ? -1 : 1;
     return this;
   }
 
@@ -2237,12 +2818,26 @@ export class Gem {
     // Mıknatıs Reformu: Ekran tabanına yaklaşan (y > height - 120) kristaller toplanmadan silinmek yerine oyuncuya doğru süzülür
     const h = screenHeight || (typeof window !== 'undefined' && window.game ? window.game.height : 800);
     const isNearFloor = this.y > h - 120;
+    const isFullVacuum = !!(this.isVacuumPulled || magnetDistance >= 9000);
 
-    if (dist < magnetDistance || isNearFloor) {
-      const effectiveRange = isNearFloor ? Math.max(magnetDistance, 320) : magnetDistance;
-      const pull = Math.min(10, Math.max(2.5, (effectiveRange - dist) * 0.08 + 2.4));
-      this.vx = (this.vx || 0) * 0.82 + (dx / (dist || 1)) * pull * 0.55;
-      this.vy = (this.vy || 0) * 0.82 + (dy / (dist || 1)) * pull * 0.55;
+    if (isFullVacuum || dist < magnetDistance || isNearFloor) {
+      const safeDist = dist || 1;
+      const nx = dx / safeDist;
+      const ny = dy / safeDist;
+      if (isFullVacuum) {
+        // Kavisli vakum şelalesi (Curving cascade toward player)
+        const pull = Math.min(14.5, Math.max(5.5, 6.0 + safeDist * 0.014));
+        const swirlFactor = safeDist > 55 ? Math.min(0.45, (safeDist - 55) / 420) * (this.vacuumSwirlDir || 1) : 0;
+        const dirX = nx - ny * swirlFactor;
+        const dirY = ny + nx * swirlFactor;
+        this.vx = (this.vx || 0) * 0.78 + dirX * pull * 0.42;
+        this.vy = (this.vy || 0) * 0.78 + dirY * pull * 0.42;
+      } else {
+        const effectiveRange = isNearFloor ? Math.max(magnetDistance, 320) : magnetDistance;
+        const pull = Math.min(10, Math.max(2.5, (effectiveRange - dist) * 0.08 + 2.4));
+        this.vx = (this.vx || 0) * 0.82 + nx * pull * 0.55;
+        this.vy = (this.vy || 0) * 0.82 + ny * pull * 0.55;
+      }
       this.x += this.vx * dt;
       this.y += this.vy * dt;
     } else {
@@ -2259,22 +2854,29 @@ export class Gem {
     const pulseOffset = Math.sin(this.pulse) * 0.4;
     const p = (this.value >= 15 ? 2.8 : (this.value >= 8 ? 2.3 : (this.value >= 3 ? 1.8 : 1.3))) + pulseOffset * 0.2;
 
-    // Yüksek Değerli Kristaller İçin Parlayan Neon Parıltı Halesi
-    if (this.value >= 8) {
+    // Yüksek Değerli Kristaller & Birleştirilmiş Hiper-Kristal İçin Parlayan Neon Hale
+    if (this.isHyperCrystal) {
+      const pulseR = Math.sin(this.pulse * 2.0) * 2.0;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius + 5.5 + pulseR, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(191, 90, 242, 0.28)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius + 2.5 + pulseR * 0.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 190, 11, 0.42)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffbe0b';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    } else if (this.value >= 8) {
       ctx.beginPath();
       ctx.arc(0, 0, this.radius + 2 + Math.sin(this.pulse * 1.5) * 1.5, 0, Math.PI * 2);
       ctx.fillStyle = this.value >= 15 ? 'rgba(191, 90, 242, 0.24)' : 'rgba(255, 190, 11, 0.22)';
       ctx.fill();
     }
 
-    // 8-bit Retro Piksel Kristal Deseni
-    const gemRows = [
-      [0, 1, 0],
-      [1, 2, 1],
-      [1, 3, 2],
-      [1, 2, 1],
-      [0, 1, 0]
-    ];
+    // 8-bit Retro Piksel Kristal Deseni (Static array - 0 allocations)
+    const gemRows = Gem._gemRows;
     const gh = gemRows.length;
     const gOffsetY = -(gh * p) / 2;
 
@@ -2292,6 +2894,14 @@ export class Gem {
     ctx.restore();
   }
 }
+
+Gem._gemRows = [
+  [0, 1, 0],
+  [1, 2, 1],
+  [1, 3, 2],
+  [1, 2, 1],
+  [0, 1, 0]
+];
 
 // 120 Kapasiteli Gem Havuzunu Başlat
 gemPool.init(Gem);
@@ -2342,6 +2952,12 @@ export class PowerUp {
         this.icon = 'nuke';
         this.name = t('pickup_nuke');
         break;
+      case 'nano_repair':
+      default:
+        this.color = '#05ffa1';
+        this.icon = 'nano_repair';
+        this.name = t('pickup_nano_repair') || 'NANO TAMİR';
+        break;
     }
   }
 
@@ -2364,13 +2980,17 @@ export class PowerUp {
       return;
     }
 
+    const color = this.color || '#05ffa1';
     const scale = 1 + Math.sin(this.pulse) * 0.08;
     ctx.scale(scale, scale);
 
+    // Dış parlak neon hale (Siyah arka planda asla kaybolmaz!)
+    drawCachedNeonGlow(ctx, 0, 0, this.radius * 1.65, color, 0.55);
+
     // Dış Neon Altıgen Halka
-    ctx.strokeStyle = this.color;
-    ctx.fillStyle = 'rgba(10, 15, 30, 0.88)';
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = 'rgba(12, 24, 46, 0.92)';
+    ctx.lineWidth = 2.6;
 
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
@@ -2384,27 +3004,24 @@ export class PowerUp {
     ctx.fill();
     ctx.stroke();
 
-    // 8-bit Retro-Pixel Güçlendirme Sembolleri (Sıfır Emoji!)
+    // Güçlendirme Sembolleri (Sıfır Emoji!)
     if (this.type === 'overcharge') {
-      // 8-bit Pixel Şimşek
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(-1, -7, 4, 3);
       ctx.fillRect(-3, -4, 5, 4);
       ctx.fillRect(-1, 0, 4, 3);
       ctx.fillRect(0, 3, 2, 4);
     } else if (this.type === 'shield') {
-      // 8-bit Pixel Kalkan
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(-5, -6, 10, 2);
       ctx.fillRect(-6, -4, 12, 5);
       ctx.fillRect(-4, 1, 8, 3);
       ctx.fillRect(-2, 4, 4, 2);
-      ctx.fillStyle = this.color;
+      ctx.fillStyle = color;
       ctx.fillRect(-3, -3, 6, 4);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(-1, -1, 2, 2);
     } else if (this.type === 'magnet') {
-      // 8-bit Pixel Mıknatıs
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(-5, -6, 3, 8);
       ctx.fillRect(2, -6, 3, 8);
@@ -2414,7 +3031,6 @@ export class PowerUp {
       ctx.fillStyle = '#00f0ff';
       ctx.fillRect(2, -6, 3, 3);
     } else if (this.type === 'nuke') {
-      // 8-bit Pixel EMP Sismik Nükleer Çekirdek
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(-2, -6, 4, 2);
       ctx.fillRect(-4, -4, 8, 8);
@@ -2424,7 +3040,26 @@ export class PowerUp {
       ctx.fillRect(-3, -1, 6, 2);
       ctx.fillStyle = '#ffbe0b';
       ctx.fillRect(-1, -1, 2, 2);
+    } else {
+      // Nano Tamir (Parlak Zümrüt Yeşili + Beyaz Tıbbi Artı)
+      ctx.fillStyle = color;
+      ctx.fillRect(-3, -8, 6, 16);
+      ctx.fillRect(-8, -3, 16, 6);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-1.5, -6, 3, 12);
+      ctx.fillRect(-6, -1.5, 12, 3);
     }
+
+    // Altında ne olduğu anlaşılsın diye net mini etiket
+    const shortTag = this.type === 'overcharge' ? 'ŞARJ'
+      : this.type === 'shield' ? 'KALKAN'
+      : this.type === 'magnet' ? 'MIKNATIS'
+      : this.type === 'nuke' ? 'BOMBA'
+      : 'TAMİR';
+    ctx.font = 'bold 8px Rajdhani, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = color;
+    ctx.fillText(shortTag, 0, this.radius + 10);
 
     ctx.restore();
   }

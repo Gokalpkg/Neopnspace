@@ -38,6 +38,7 @@ const game = getGame();
 test('P1.1: Escaped enemies despawn and inflict barrier leak damage & halve combo multiplier', () => {
   resetLocalStorage();
   game.startNewGame();
+  game.selectedLevel = 4;
   game.player.hp = 100;
   game.player.shield = 50;
   game.player.maxHp = 100;
@@ -54,8 +55,15 @@ test('P1.1: Escaped enemies despawn and inflict barrier leak damage & halve comb
 
   assert.equal(enemy.toRemove, true, 'Escaped enemy must be flagged for removal');
   assert.equal(game.player.hp, 100, 'Player HP must NOT decrease when shield absorbs leak');
-  assert.equal(game.player.shield, 44, 'Player Shield must decrease by 6 leak damage');
+  assert.equal(game.player.shield, 44, 'Player Shield must decrease by 6 leak damage in Level 4+');
   assert.equal(game.comboCount, 7, 'Combo count must be halved on escape');
+
+  // Verify Level 1-3 has 0 barrier leak damage
+  game.selectedLevel = 1;
+  game.player.shield = 50;
+  const rock = new Enemy(200, game.height + 10, 'scout', 1.0, 1.0);
+  game.handleEnemyEscaped(rock);
+  assert.equal(game.player.shield, 50, 'Level 1-3 must NOT take barrier leak damage');
 });
 
 test('P1.2: Escaped enemies despawn even when player is invulnerable or in phase', () => {
@@ -90,25 +98,24 @@ test('P1.3: Base magnet range is 130px from PLAYER_BASE_CONFIG and floor magneti
   assert.ok(gem.y < initialY, `Gem y must move upward toward player (was ${initialY}, now ${gem.y})`);
 });
 
-test('P1.4: Primary fire baseInterval is 17 frames (~3.5 shots/sec) and Lvl 1 bullets are 8x22', () => {
+test('P1.4: Primary fire baseInterval is 28 frames (~2.14 shots/sec) and Lvl 1 bullets are 7-8x22', () => {
   resetLocalStorage();
   game.currentSkinId = 'cyberpunk';
   game.startNewGame();
   game.playerBullets = [];
-  game.player.shootTimer = 0;
+  game.player.shootCooldown = 100;
 
-  // Verify baseInterval logic
-  const baseInterval = game.player.isFever ? 10 : 17;
-  assert.equal(baseInterval, 17, 'Base fire interval must be 17 frames');
+  // Verify baseInterval logic (28 non-fever / 14 fever)
+  const baseInterval = game.player.isFever ? 14 : 28;
+  assert.equal(baseInterval, 28, 'Base fire interval must be 28 frames');
 
   // Fire weapons in rear combat zone
   game.player.combatZone = 'rear';
-  game.player.shootTimer = 0;
   game.updateWeapons(1.0);
 
-  assert.ok(game.playerBullets.length >= 2, 'Gatling cannon must fire bullets');
+  assert.ok(game.playerBullets.length >= 1, 'Gatling cannon must fire bullets');
   const leadBullet = game.playerBullets[0];
-  assert.equal(leadBullet.w, 8, 'Level 1 bullet width must be 8px');
+  assert.ok(leadBullet.w === 7 || leadBullet.w === 8, 'Level 1 bullet width must be 7-8px');
   assert.equal(leadBullet.h, 22, 'Level 1 bullet height must be 22px');
 });
 
@@ -158,19 +165,13 @@ test('P2.2: Progressive disclosure unlocking chain across flights and levels', (
   assert.equal(btnMissions.style.display, 'none', 'Missions still hidden before Level 1 clear');
   assert.equal(btnDaily.style.display, 'none', 'Daily still hidden before Level 1 clear');
 
-  // Step 2: Level 1 cleared (maxStage >= 2)
+  // Step 2: Level 1 cleared (maxStage >= 2) -> Unlocks Missions, Daily, Storm, and Leaderboard
   game.unlockedLevel = 2;
   game.applyMenuProgression();
   assert.equal(btnMissions.style.display, '', 'Missions revealed after Level 1 clear');
   assert.equal(btnDaily.style.display, '', 'Daily supply revealed after Level 1 clear');
-  assert.equal(btnLeaderboard.style.display, 'none', 'Leaderboard still hidden before Level 3 clear');
-  assert.ok(modeStorm.classList.contains('feature-locked'), 'Storm mode still locked before Level 3 clear');
-
-  // Step 3: Level 3 cleared (maxStage >= 4)
-  game.unlockedLevel = 4;
-  game.applyMenuProgression();
-  assert.equal(btnLeaderboard.style.display, '', 'Leaderboard revealed after Level 3 clear');
-  assert.ok(!modeStorm.classList.contains('feature-locked'), 'Storm mode unlocked after Level 3 clear');
+  assert.equal(btnLeaderboard.style.display, '', 'Leaderboard revealed after Level 1 clear');
+  assert.ok(!modeStorm.classList.contains('feature-locked'), 'Storm mode unlocked after Level 1 clear');
 });
 
 test('P2.3: goToMenuTab blocks navigation into locked tabs', () => {
@@ -196,34 +197,26 @@ test('P2.3: goToMenuTab blocks navigation into locked tabs', () => {
   assert.ok(toastShown, 'Toast must trigger on locked missions tab click');
 });
 
-test('P2.4: Flight 0 completion triggers celebratory welcome modal awarding +500 crystals', () => {
+test('P2.4: Flight 0 completion directly awards +500 welcome crystals', () => {
   resetLocalStorage({ neon_total_crystals: 100, neon_welcome_claimed: '' });
   game.totalCrystals = 100;
   game.pilotStats = { totalFlights: 1 };
 
-  const modal = document.getElementById('welcome-pilot-modal');
-  assert.ok(modal.classList.contains('hidden'), 'Welcome modal initially hidden');
-
   game.checkFirstTimeWelcome();
-  assert.ok(!modal.classList.contains('hidden'), 'Welcome modal shown after flight 0');
 
-  const startBtn = document.getElementById('btn-start-ftue');
-  startBtn.click();
-
-  assert.equal(game.totalCrystals, 600, '+500 crystals awarded (100 -> 600)');
+  assert.equal(game.totalCrystals, 600, '+500 crystals awarded directly to wallet (100 -> 600)');
   assert.equal(localStorage.getItem('neon_welcome_claimed'), 'true', 'welcome claimed flag saved');
-  assert.ok(modal.classList.contains('hidden'), 'Welcome modal closed after claim');
 });
 
 // ==============================================================================
 // FAZ 3: Economy & D1/D7 Retention Reform
 // ==============================================================================
 test('P3.1: Ship prices match exact revised economy tiers', () => {
-  assert.equal(SHIP_BALANCE.solar.cost, 550, 'Solar Phoenix cost must be 550 CR');
-  assert.equal(SHIP_BALANCE.toxic.cost, 1200, 'Toxic cost must be 1200 CR');
-  assert.equal(SHIP_BALANCE.vortex.cost, 2400, 'Vortex cost must be 2400 CR');
-  assert.equal(SHIP_BALANCE.phantom.cost, 4200, 'Phantom cost must be 4200 CR');
-  assert.equal(SHIP_BALANCE.chrono.cost, 6800, 'Chrono Apex cost must be 6800 CR');
+  assert.equal(SHIP_BALANCE.solar.cost, 350, 'Solar Phoenix cost must be 350 CR');
+  assert.equal(SHIP_BALANCE.toxic.cost, 750, 'Toxic cost must be 750 CR');
+  assert.equal(SHIP_BALANCE.vortex.cost, 1350, 'Vortex cost must be 1350 CR');
+  assert.equal(SHIP_BALANCE.phantom.cost, 2200, 'Phantom cost must be 2200 CR');
+  assert.equal(SHIP_BALANCE.chrono.cost, 3500, 'Chrono Apex cost must be 3500 CR');
 });
 
 test('P3.2: Striker Drone cost is 250 CR and Ship Starup tiers match [0, 150, 350, 750, 1500]', () => {
@@ -235,7 +228,7 @@ test('P3.2: Striker Drone cost is 250 CR and Ship Starup tiers match [0, 150, 35
 });
 
 test('P3.3: First-Clear Level Bonuses grant +350 CR for Level 1 and +500 CR for Level 2', () => {
-  resetLocalStorage({ neon_total_crystals: 0, neon_level_stars: '{}' });
+  resetLocalStorage({ neon_total_crystals: 0, neon_level_stars: '{}', neon_welcome_claimed: 'true' });
   game.totalCrystals = 0;
   game.levelStars = {};
   game.selectedLevel = 1;

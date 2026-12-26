@@ -686,7 +686,7 @@
 
         <!-- RIGHT: SOUND & INSTALL -->
         <div class="hud-right-cluster">
-          <button id="sound-toggle-btn" class="hud-action-btn" aria-label="Mute">🔊</button>
+          <button id="sound-toggle-btn" class="hud-action-btn" aria-label="Mute"></button>
           <button id="top-cta-btn" class="install-pill-btn">OYNA</button>
         </div>
       </div>
@@ -717,7 +717,7 @@
     <!-- LEVEL UP / SUPER WEAPON MODAL -->
     <div id="level-modal" class="modal-backdrop hidden">
       <div class="modal-card">
-        <div class="modal-header-tag">⚡ SEVİYE ATLAMA!</div>
+        <div class="modal-header-tag"> SEVİYE ATLAMA!</div>
         <div class="modal-title">SÜPER SİLAHINI SEÇ</div>
         <div id="upgrade-cards" class="upgrade-cards-list"></div>
       </div>
@@ -726,7 +726,7 @@
     <!-- VICTORY / END-CARD MODAL -->
     <div id="victory-modal" class="modal-backdrop hidden">
       <div class="modal-card">
-        <div class="endcard-badge">🏆 GÖREV TAMAMLANDI</div>
+        <div class="endcard-badge"> GÖREV TAMAMLANDI</div>
         <div class="endcard-title">DEMİR TİTAN İMHA EDİLDİ!</div>
         <div class="endcard-stats-box">
           <div class="stat-node">
@@ -745,7 +745,7 @@
     <!-- DEFEAT / RAGE HOOK MODAL -->
     <div id="defeat-modal" class="modal-backdrop hidden">
       <div class="modal-card defeat-card">
-        <div class="defeat-badge">💀 GEMİ İMHA EDİLDİ</div>
+        <div class="defeat-badge"> GEMİ İMHA EDİLDİ</div>
         <div class="defeat-title">BOSSA YENİLDİN!</div>
         <p class="defeat-subtitle">Demir Titan'ın ölümcül lazerine yakalandın! Reflekslerine güveniyor musun?</p>
         <div class="endcard-stats-box">
@@ -758,7 +758,7 @@
             <span id="defeat-boss-hp" class="stat-val">%45</span>
           </div>
         </div>
-        <button id="defeat-cta-btn" class="defeat-cta-btn">🔥 İNTİKAMINI AL & ŞİMDİ İNDİR</button>
+        <button id="defeat-cta-btn" class="defeat-cta-btn"> İNTİKAMINI AL & ŞİMDİ İNDİR</button>
       </div>
     </div>
   </div>
@@ -1299,7 +1299,7 @@
         document.getElementById('sound-toggle-btn').addEventListener('click', (e) => {
           e.stopPropagation();
           const muted = this.sound.toggleMute();
-          e.currentTarget.textContent = muted ? '🔇' : '🔊';
+          e.currentTarget.textContent = muted ? '' : '';
         });
       }
 
@@ -1386,7 +1386,7 @@
         };
 
         document.getElementById('boss-bar-container').classList.remove('hidden');
-        this.addFloatingText(this.width * 0.5, this.height * 0.34, '⚠️ TEHLİKE: DEMİR TİTAN GELİYOR!', '#ff0055', 20);
+        this.addFloatingText(this.width * 0.5, this.height * 0.34, 'TEHLİKE: DEMİR TİTAN GELİYOR!', '#ff0055', 20);
       }
 
       addLightningArc(x1, y1, x2, y2, color = '#f0abfc') {
@@ -1419,8 +1419,8 @@
         this.addShockwave(sourceX, sourceY, '#f0abfc', 130);
         this.addShockwave(sourceX, sourceY, '#00f0ff', 260);
 
-        this.addFloatingText(sourceX, sourceY - 20, '💥 KOZMİK MOR METEOR İNFİLAKI! 💥', '#f0abfc', 19);
-        this.addFloatingText(this.width * 0.5, this.height * 0.44, '⚡ CHAIN REACTION x5! ⚡', '#00f0ff', 16);
+        this.addFloatingText(sourceX, sourceY - 20, ' KOZMİK MOR METEOR İNFİLAKI! ', '#f0abfc', 19);
+        this.addFloatingText(this.width * 0.5, this.height * 0.44, ' CHAIN REACTION x5! ', '#00f0ff', 16);
 
         // Merkez infilak parçacık tufanı
         for (let i = 0; i < 35; i++) {
@@ -1584,7 +1584,7 @@
         comboEl.textContent = `COMBO x${this.combo}`;
         if (this.combo >= 4) {
           comboEl.classList.add('fever');
-          comboEl.textContent = `🔥 FEVER x${this.combo}!`;
+          comboEl.textContent = ` FEVER x${this.combo}!`;
         } else {
           comboEl.classList.remove('fever');
         }
@@ -1851,7 +1851,7 @@
             b.vx = (b.vx > 0 ? 1 : -1) * 110;
             this.triggerShake(20, 0.8);
             this.sound.playExplosion(true);
-            this.addFloatingText(b.x, b.y - 15, '🔥 DEMİR TİTAN: ÖFKE MODU!', '#ff0055', 20);
+            this.addFloatingText(b.x, b.y - 15, ' DEMİR TİTAN: ÖFKE MODU!', '#ff0055', 20);
             this.addShockwave(b.x, b.y, '#ff0055', 180);
             this.addShockwave(b.x, b.y, '#ffbe0b', 120);
             for (let k = 0; k < 20; k++) {
@@ -1880,7 +1880,7 @@
               b.laserLocked = false;
               b.beamGrazed = false;
               this.sound.playBeamCharge();
-              this.addFloatingText(b.x, b.y + 40, '⚠️ [DİKKAT] ÖLÜMCÜL IŞIN!', '#ff0055', 15);
+              this.addFloatingText(b.x, b.y + 40, '[DİKKAT] ÖLÜMCÜL IŞIN!', '#ff0055', 15);
             }
           } else if (b.laserState === 'TELEGRAPH') {
             if (b.laserTimer > 0.35) {
@@ -1938,7 +1938,7 @@
                 b.beamGrazed = true;
                 this.score += 250;
                 this.sound.playGraze();
-                this.addFloatingText(p.x, p.y - 25, '⚡ BEAM GRAZE! +250', '#00f0ff', 13);
+                this.addFloatingText(p.x, p.y - 25, ' BEAM GRAZE! +250', '#00f0ff', 13);
                 this.addShockwave(p.x, p.y, '#00f0ff', 50);
               }
             }
@@ -2090,7 +2090,7 @@
         }
 
         this.addShockwave(b.x, b.y, '#ffd700', 260);
-        this.addFloatingText(b.x, b.y - 20, '🏆 DEMİR TİTAN YOK EDİLDİ!', '#ffd700', 22);
+        this.addFloatingText(b.x, b.y - 20, ' DEMİR TİTAN YOK EDİLDİ!', '#ffd700', 22);
         this.score += 5000;
         this.boss = null;
         this.bossBullets = [];
@@ -2115,7 +2115,7 @@
         this.addExplosion(p.x, p.y, '#ff0055', 28);
         this.addShockwave(p.x, p.y, '#ff0055', 180);
         this.addShockwave(p.x, p.y, '#ffd700', 120);
-        this.addFloatingText(p.x, p.y - 30, '💥 ' + reason, '#ff0055', 20);
+        this.addFloatingText(p.x, p.y - 30, ' ' + reason, '#ff0055', 20);
 
         const bossPct = this.boss ? Math.max(1, Math.round((this.boss.hp / this.boss.maxHp) * 100)) : 45;
         setTimeout(() => {
@@ -2265,10 +2265,10 @@
             ctx.textAlign = 'center';
             if (isLocked) {
               ctx.fillStyle = '#ffbe0b';
-              ctx.fillText('⚠️ KİLİTLENDİ! KAÇ!', targetX, this.height * 0.54);
+              ctx.fillText('KİLİTLENDİ! KAÇ!', targetX, this.height * 0.54);
             } else {
               ctx.fillStyle = `rgba(255, 0, 85, ${alpha})`;
-              ctx.fillText('⚠️ ÖLÜMCÜL IŞIN HATTI!', targetX, this.height * 0.54);
+              ctx.fillText('ÖLÜMCÜL IŞIN HATTI!', targetX, this.height * 0.54);
             }
 
             ctx.restore();
@@ -2474,7 +2474,7 @@
           ctx.font = '900 11px "Rajdhani", sans-serif';
           ctx.textAlign = 'center';
           ctx.fillStyle = `rgba(240, 171, 252, ${tagAlpha})`;
-          ctx.fillText('⚡ MOR METEOR (VUR!)', e.x, e.y - e.radius - 8);
+          ctx.fillText(' MOR METEOR (VUR!)', e.x, e.y - e.radius - 8);
           ctx.restore();
         }
       }

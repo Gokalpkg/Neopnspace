@@ -59,10 +59,10 @@ assert(
   "getNextLevelXp delegates to canonical XP_CURVE.calcLevelXp"
 );
 
-// Flight 0 Overdrive
+// Flight 0 Overdrive (4s intro burst)
 assert(
-  gameJs.includes('this.player.overchargeTimer = 720;'),
-  "Flight 0 sets overchargeTimer to 720 (12s)"
+  gameJs.includes('this.player.overchargeTimer = 240;'),
+  "Flight 0 sets overchargeTimer to 240 (4s)"
 );
 assert(
   /sounds\.playWarpDrive\(\);[\s\S]*?vibrate\.heavy\(\);[\s\S]*?spawnFloatingText\([\s\S]*?ftue_overdrive_active/.test(gameJs),

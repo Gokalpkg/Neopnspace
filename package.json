@@ -1,7 +1,7 @@
 {
   "name": "neon-space-survivor",
   "private": true,
-  "version": "1.8.7",
+  "version": "1.8.36",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
@@ -17,14 +17,17 @@
   "dependencies": {
     "@capacitor-community/admob": "^7.0.0",
     "@capacitor-firebase/analytics": "^7.5.0",
+    "@capacitor-firebase/crashlytics": "^7.5.0",
     "@capacitor/android": "^7.0.1",
     "@capacitor/cli": "^7.0.1",
     "@capacitor/core": "^7.0.1",
     "@capacitor/haptics": "^7.0.0",
     "@capacitor/ios": "^7.6.10",
     "@capacitor/local-notifications": "^7.0.7",
+    "@capgo/native-purchases": "^7.19.3",
     "@fontsource/outfit": "^5.2.8",
     "@fontsource/rajdhani": "^5.2.7",
-    "firebase": "^11.10.0"
+    "firebase": "^11.10.0",
+    "ws": "^8.22.2"
   }
 }

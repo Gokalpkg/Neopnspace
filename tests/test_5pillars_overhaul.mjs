@@ -89,13 +89,13 @@ runTest('S1.4: index.html İçinde #relic-modal ve #hud-relics-strip DOM Elemanl
   assert.ok(html.includes('id="hud-relics-strip"'), 'id="hud-relics-strip" bulunmalı');
 });
 
-runTest('S1.5: src/game.js İçinde Relic Drafting ve Tetikleyicileri Entegre', () => {
+runTest('S1.5: src/game.js İçinde Kozmik Eserler Tek Birleşik LEVEL_UP Kanalına Entegre', () => {
   const gameSrc = fs.readFileSync('src/game.js', 'utf8');
-  assert.ok(gameSrc.includes('triggerRelicDraft()'), 'triggerRelicDraft() tanımlı olmalı');
   assert.ok(gameSrc.includes('acquireRelic(relic)'), 'acquireRelic() tanımlı olmalı');
   assert.ok(gameSrc.includes('updateRelicsHUD()'), 'updateRelicsHUD() tanımlı olmalı');
   assert.ok(gameSrc.includes('spawnGrazeMines('), 'spawnGrazeMines() tanımlı olmalı');
-  assert.ok(gameSrc.includes('this.triggerRelicDraft();'), 'Boss ve elit zaferlerinde draft tetiklenmeli');
+  assert.ok(gameSrc.includes('getRandomRelicChoices(this.player.activeRelics || {}, 1)'), 'Kozmik Eserler LEVEL_UP kart havuzuna entegre olmalı');
+  assert.ok(gameSrc.includes("id.startsWith('relic_')"), 'applyUpgradeEffect relic_ kartlarını uygulamalı');
 });
 
 console.log('\n>>> [SÜTUN 2] Boss Phase 2 Yıkım & Kırılabilir Zırh / Açık Çekirdek (2.5x Crit)');
@@ -209,4 +209,5 @@ if (failedCount > 0) {
   process.exit(1);
 } else {
   console.log('SUCCESS: All 5 Pillars overhaul tests passed flawlessly!');
+  process.exit(0);
 }

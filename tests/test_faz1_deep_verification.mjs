@@ -79,6 +79,7 @@ test('FAZ 1.1.1: Tether drone laser hit inflicts damage, knockback, and sets 16-
 
 test('FAZ 1.1.2: Tether cooldown decrements by exactly 1 per frame (not 2 from double decrement)', () => {
   game.startNewGame();
+  game.player.shield = 0;
   game.player.tetherHitCooldown = 16;
   const initialHp = game.player.hp;
 

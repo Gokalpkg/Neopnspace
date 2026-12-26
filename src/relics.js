@@ -194,7 +194,32 @@ export function getRandomRelicChoices(activeRelics = {}, count = 3) {
   const available = COSMIC_RELICS.filter(r => !activeRelics[r.id]);
   if (available.length <= count) return [...available];
 
-  // Weighted shuffle based on rarity
-  const pool = [...available].sort(() => Math.random() - 0.5);
-  return pool.slice(0, count);
+  // Weighted Fisher-Yates / sampling without replacement based on rarityScore
+  // Higher rarityScore (e.g. cosmic=90-95) gets lower draw weight than rare (60-70)
+  const pool = available.map(relic => ({
+    relic,
+    weight: Math.max(5, 115 - (Number(relic.rarityScore) || 65))
+  }));
+  const picked = [];
+  for (let i = 0; i < count && pool.length > 0; i++) {
+    let totalWeight = 0;
+    for (let j = 0; j < pool.length; j++) {
+      totalWeight += pool[j].weight;
+    }
+    let roll = Math.random() * totalWeight;
+    let chosenIdx = pool.length - 1;
+    for (let j = 0; j < pool.length; j++) {
+      roll -= pool[j].weight;
+      if (roll <= 0) {
+        chosenIdx = j;
+        break;
+      }
+    }
+    picked.push(pool[chosenIdx].relic);
+    // Swap-remove (Fisher-Yates O(1) removal)
+    const lastIdx = pool.length - 1;
+    pool[chosenIdx] = pool[lastIdx];
+    pool.pop();
+  }
+  return picked;
 }

@@ -4,24 +4,35 @@ import { COSMIC_RELICS, RELIC_TIERS, getRandomRelicChoices } from './relics.js';
 import { vibrate } from './vibration.js';
 import { ParticleSystem } from './particles.js';
 import { Enemy, EnemyProjectile, Gem, PowerUp, LuckyChest } from './enemies.js';
-import { gemPool, swarmerPool, PoolManager } from './pool-manager.js';
+import { gemPool, swarmerPool, PoolManager, playerBulletPool, enemyProjectilePool, SpatialHashGrid } from './pool-manager.js';
 import { t, getCurrentLanguage, setLanguage, SUPPORTED_LANGUAGES, applyTranslationsToDOM } from './i18n.js';
+
+function tSafe(key, vars) {
+  if (!key) return null;
+  const val = t(key, vars);
+  return (val && val !== key) ? val : null;
+}
 import { analytics } from './analytics.js';
-import { THEME_PALETTE, SHIP_BALANCE, TECH_WORKSHOP_CONFIG, SPAWN_PACING, ECONOMY_FORMULAS, ART_BIBLE_PROMPT_TEMPLATE, PLAYER_BASE_CONFIG, DROP_RATES, HYPER_MODE_CONFIG, XP_CURVE, DIFFICULTY_CURVE, CARD_RARITY, ENEMY_BASE_HP, BOSS_ROSTER_HP, SHIP_AUGMENTS } from './balance.js';
+import { THEME_PALETTE, SHIP_BALANCE, PILOT_BALANCE, TECH_WORKSHOP_CONFIG, SPAWN_PACING, ECONOMY_FORMULAS, ART_BIBLE_PROMPT_TEMPLATE, PLAYER_BASE_CONFIG, DROP_RATES, HYPER_MODE_CONFIG, XP_CURVE, DIFFICULTY_CURVE, CARD_RARITY, ENEMY_BASE_HP, BOSS_ROSTER_HP, BOSS_COMBAT_TUNING, SHIP_AUGMENTS, WEAPON_ARCHETYPES, BRANCHING_EVOLUTIONS, UPGRADE_BALANCE_TUNING, HORDE_WAVE_CONFIG, KNOCKBACK_CONFIG, calcArmorTaken, rollChestItemCount, sampleWeightedWithoutReplacement, fisherYatesShuffle, LIMIT_BREAK_CARDS } from './balance.js';
 import { EventBus } from './events.js';
 import { ChestVfxController, LegendaryChestOverlay, CHEST_TIERS } from './chest-vfx-controller.js';
 import { notifications } from './notifications.js';
-import { initLeaderboard, submitScoreToFirestore, fetchTopScoresFromFirestore, updatePlayerProfileInFirestore, PGS_CONFIG, getPlayerUid, unlockPlayGamesAchievement, incrementPlayGamesAchievement, showPlayGamesAchievements } from './leaderboard.js';
+import { initLeaderboard, submitScoreToFirestore, fetchTopScoresFromFirestore, updatePlayerProfileInFirestore, PGS_CONFIG, getPlayerUid, unlockPlayGamesAchievement, incrementPlayGamesAchievement, showPlayGamesAchievements, submitPlayGamesScore, isPlayGamesAvailable, autoSaveBackupToCloud, autoRestoreBackupFromCloud, inferDefaultCountry, sanitizeCallsign, getCurrentSeasonId, getSeasonCountdownInfo } from './leaderboard.js';
+import { NativePurchases, PURCHASE_TYPE } from '@capgo/native-purchases';
 import { checkAppUpdate, showUpdateModal } from './update-checker.js';
 
 if (typeof window !== 'undefined') {
   window.BalanceConfig = {
     THEME_PALETTE,
     SHIP_BALANCE,
+    PILOT_BALANCE,
     TECH_WORKSHOP_CONFIG,
     SPAWN_PACING,
     ECONOMY_FORMULAS,
-    ART_BIBLE_PROMPT_TEMPLATE
+    ART_BIBLE_PROMPT_TEMPLATE,
+    UPGRADE_BALANCE_TUNING,
+    WEAPON_ARCHETYPES,
+    BRANCHING_EVOLUTIONS
   };
 }
 
@@ -38,14 +49,359 @@ function noteAdMiss(game, err) {
 }
 
 function trophyGoal(def) {
-  const customDesc = t('trophy_' + def.id + '_desc');
-  if (customDesc && customDesc !== 'trophy_' + def.id + '_desc') return customDesc;
   const key = 'trophy_goal_' + def.stat;
   const v = t(key, { n: Number(def.target).toLocaleString() });
   return v && v !== key ? v : def.desc;
 }
 
+export function openKaunosAppUrl(targetUri, fallbackUrl, gameInstance) {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (sounds && sounds.playCardSelect) sounds.playCardSelect();
+    if (vibrate && vibrate.light) vibrate.light();
+    if (gameInstance && typeof gameInstance.showToast === 'function') {
+      gameInstance.showToast(t('more_games_offline') || 'Magazaya erismek icin internet baglantisi gereklidir.', '#ff0055');
+    }
+    return;
+  }
+
+  const isNative = typeof window !== 'undefined' && window.Capacitor && window.Capacitor.isNativePlatform;
+  if (isNative && targetUri) {
+    try {
+      window.open(targetUri, '_system');
+      return;
+    } catch (e) {
+      console.warn('[MoreGames] Native market intent failed, using fallback:', e);
+    }
+  }
+
+  const url = fallbackUrl || targetUri;
+  if (url && typeof window !== 'undefined') {
+    try {
+      window.open(url, '_system');
+    } catch (e) {
+      window.open(url, '_blank');
+    }
+  }
+}
+
+// === GOOGLE PLAY IAP & BILLING BRIDGE (NO-ADS + STARTER PACK) ===
+export class BillingManager {
+  constructor(gameInstance = null) {
+    this.game = gameInstance;
+    this.products = {
+      neon_no_ads: {
+        id: 'neon_no_ads',
+        type: 'NON_CONSUMABLE',
+        crystalBonusMult: 1.20
+      },
+      neon_starter_pack: {
+        id: 'neon_starter_pack',
+        type: 'NON_CONSUMABLE',
+        crystals: 1500,
+        reviveTokens: 3,
+        grantsNoAds: true,
+        oneTime: true
+      }
+    };
+    this.lastPurchaseResult = null;
+    this.lastNativeCall = null;
+    this._purchaseInFlight = null;
+  }
+
+  getNativeBridge() {
+    if (typeof window === 'undefined') return null;
+    if (window.PlayBilling) return { type: 'PlayBilling', api: window.PlayBilling };
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativePurchases) {
+      return { type: 'NativePurchases', api: window.Capacitor.Plugins.NativePurchases };
+    }
+    if (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform() && NativePurchases) {
+      return { type: 'NativePurchases', api: NativePurchases };
+    }
+    if (window.CdvPurchase && window.CdvPurchase.store) {
+      return { type: 'CdvPurchase', api: window.CdvPurchase.store };
+    }
+    return null;
+  }
+
+  isNoAdsActive() {
+    return localStorage.getItem('neon_no_ads') === 'true';
+  }
+
+  isStarterPackPurchased() {
+    return localStorage.getItem('neon_starter_pack_purchased') === 'true';
+  }
+
+  getCrystalBonusMultiplier() {
+    return this.isNoAdsActive() ? 1.20 : 1.0;
+  }
+
+  isBillingAvailable() {
+    return !!this.getNativeBridge();
+  }
+
+  async purchase(productId) {
+    if (this._purchaseInFlight) {
+      return { success: false, inFlight: true, error: 'purchase_in_flight', productId };
+    }
+    if (sounds && sounds.playCardSelect) sounds.playCardSelect();
+
+    if (productId === 'neon_starter_pack' && this.isStarterPackPurchased()) {
+      if (this.game && typeof this.game.showToast === 'function') {
+        this.game.showToast(t('toast_starter_pack_already_owned'), '#ffbe0b');
+      }
+      const res = { success: false, alreadyOwned: true, productId: 'neon_starter_pack' };
+      this.lastPurchaseResult = res;
+      return res;
+    }
+
+    if (productId === 'neon_no_ads' && this.isNoAdsActive()) {
+      if (this.game && typeof this.game.showToast === 'function') {
+        this.game.showToast(t('toast_no_ads_success'), '#05ffa1');
+      }
+      const res = { success: true, alreadyActive: true, productId: 'neon_no_ads', crystalBonusMult: 1.20 };
+      this.lastPurchaseResult = res;
+      return res;
+    }
+
+    const bridge = this.getNativeBridge();
+    if (!bridge || !bridge.api) {
+      // Google Play Payments Policy compliance: never fulfill paid SKUs without a verified native billing bridge
+      if (this.game && typeof this.game.showToast === 'function') {
+        this.game.showToast(t('toast_billing_unavailable'), '#ffbe0b');
+      }
+      const res = { success: false, unavailable: true, error: 'billing_unavailable', productId };
+      this.lastPurchaseResult = res;
+      return res;
+    }
+
+    this._purchaseInFlight = productId;
+    this.lastNativeCall = { bridge: bridge.type, method: 'purchase', productId };
+    try {
+      let nativeRes = null;
+      if (typeof bridge.api.purchaseProduct === 'function') {
+        nativeRes = await bridge.api.purchaseProduct({
+          productIdentifier: productId,
+          productId,
+          productType: (typeof PURCHASE_TYPE !== 'undefined' && PURCHASE_TYPE.INAPP) ? PURCHASE_TYPE.INAPP : 'inapp',
+          isConsumable: false
+        });
+      } else if (typeof bridge.api.purchase === 'function') {
+        nativeRes = await bridge.api.purchase(productId);
+      } else if (typeof bridge.api.order === 'function') {
+        nativeRes = await bridge.api.order(productId);
+      } else {
+        const res = { success: false, unavailable: true, error: 'billing_method_missing', productId };
+        this.lastPurchaseResult = res;
+        return res;
+      }
+
+      const isVerified = !!(
+        nativeRes &&
+        nativeRes.success !== false &&
+        !nativeRes.cancelled &&
+        !nativeRes.error &&
+        (
+          nativeRes.success === true ||
+          nativeRes.transactionId ||
+          nativeRes.purchaseToken ||
+          nativeRes.orderId ||
+          nativeRes.receipt
+        )
+      );
+
+      if (!isVerified) {
+        const res = {
+          success: false,
+          cancelled: !!(nativeRes && nativeRes.cancelled),
+          error: (nativeRes && nativeRes.error) || 'purchase_not_verified',
+          productId
+        };
+        this.lastPurchaseResult = res;
+        return res;
+      }
+
+      return this.fulfillProduct(productId);
+    } catch (e) {
+      console.warn('[BillingManager] Native bridge purchase call error:', e);
+      const msg = (e && e.message) || 'billing_error';
+      const cancelled = /cancel/i.test(msg);
+      const res = { success: false, cancelled, error: msg, productId };
+      this.lastPurchaseResult = res;
+      return res;
+    } finally {
+      this._purchaseInFlight = null;
+    }
+  }
+
+  _applyNoAdsCrystalBonusOnce(wasAlreadyNoAds) {
+    if (!this.game || !this.game.player) return;
+    if (wasAlreadyNoAds || this.game.player._noAdsCrystalBonusApplied) return;
+    this.game.player.crystalMultiplier = Number(((this.game.player.crystalMultiplier || 1.0) * 1.20).toFixed(4));
+    this.game.player._noAdsCrystalBonusApplied = true;
+  }
+
+  fulfillProduct(productId) {
+    if (productId === 'neon_no_ads') {
+      const wasAlreadyNoAds = this.isNoAdsActive();
+      localStorage.setItem('neon_no_ads_purchased', 'true');
+      localStorage.setItem('neon_no_ads', 'true');
+      try {
+        analytics.logNoAdsPurchased();
+      } catch (e) {}
+      if (this.game) {
+        if (this.game.updateNoAdsUI) this.game.updateNoAdsUI();
+        this._applyNoAdsCrystalBonusOnce(wasAlreadyNoAds);
+        if (this.game.showToast) {
+          this.game.showToast(t('toast_no_ads_success'), '#05ffa1');
+        }
+      }
+      if (sounds && sounds.playPowerup) sounds.playPowerup();
+      if (vibrate && vibrate.success) vibrate.success();
+      const res = {
+        success: true,
+        productId: 'neon_no_ads',
+        noAds: true,
+        crystalBonusMult: 1.20
+      };
+      this.lastPurchaseResult = res;
+      return res;
+    }
+
+    if (productId === 'neon_starter_pack') {
+      if (this.isStarterPackPurchased()) {
+        const res = { success: false, alreadyOwned: true, productId: 'neon_starter_pack' };
+        this.lastPurchaseResult = res;
+        return res;
+      }
+
+      const wasAlreadyNoAds = this.isNoAdsActive();
+      const crystalsGranted = 1500;
+      const revivesGranted = 3;
+      localStorage.setItem('neon_starter_pack_purchased', 'true');
+      localStorage.setItem('neon_no_ads_purchased', 'true');
+      localStorage.setItem('neon_no_ads', 'true');
+
+      const prevRevives = parseInt(localStorage.getItem('neon_bonus_revives') || '0', 10);
+      const nextRevives = prevRevives + revivesGranted;
+      localStorage.setItem('neon_bonus_revives', nextRevives.toString());
+
+      if (this.game) {
+        this.game.totalCrystals = (this.game.totalCrystals || 0) + crystalsGranted;
+        localStorage.setItem('neon_total_crystals', this.game.totalCrystals.toString());
+        if (this.game.pilotStats) {
+          this.game.pilotStats.lifetimeCrystals = (this.game.pilotStats.lifetimeCrystals || 0) + crystalsGranted;
+          if (this.game.savePilotStats) this.game.savePilotStats();
+        }
+        this._applyNoAdsCrystalBonusOnce(wasAlreadyNoAds);
+        if (this.game.updateCrystalsDisplay) this.game.updateCrystalsDisplay();
+        if (this.game.updateNoAdsUI) this.game.updateNoAdsUI();
+        if (this.game.updateStarterPackUI) this.game.updateStarterPackUI();
+        if (this.game.showToast) {
+          this.game.showToast(t('toast_starter_pack_success'), '#ffd700');
+        }
+      } else {
+        const curCrystals = parseInt(localStorage.getItem('neon_total_crystals') || '0', 10) + crystalsGranted;
+        localStorage.setItem('neon_total_crystals', curCrystals.toString());
+      }
+
+      try {
+        analytics.logNoAdsPurchased();
+      } catch (e) {}
+      if (sounds && sounds.playLevelUp) sounds.playLevelUp();
+      if (vibrate && vibrate.success) vibrate.success();
+
+      const res = {
+        success: true,
+        productId: 'neon_starter_pack',
+        crystalsGranted,
+        revivesGranted,
+        noAds: true,
+        crystalBonusMult: 1.20
+      };
+      this.lastPurchaseResult = res;
+      return res;
+    }
+
+    return { success: false, productId };
+  }
+
+  async restorePurchases() {
+    if (sounds && sounds.playCardSelect) sounds.playCardSelect();
+    const bridge = this.getNativeBridge();
+    let nativeRestoredNoAds = false;
+    let nativeRestoredStarter = false;
+
+    if (bridge && bridge.api) {
+      this.lastNativeCall = { bridge: bridge.type, method: 'restorePurchases' };
+      try {
+        let nativeResult = null;
+        if (typeof bridge.api.getPurchases === 'function') {
+          nativeResult = await bridge.api.getPurchases({
+            productType: (typeof PURCHASE_TYPE !== 'undefined' && PURCHASE_TYPE.INAPP) ? PURCHASE_TYPE.INAPP : 'inapp'
+          });
+        } else if (typeof bridge.api.restorePurchases === 'function') {
+          nativeResult = await bridge.api.restorePurchases();
+        }
+        const list = Array.isArray(nativeResult)
+          ? nativeResult
+          : (nativeResult && (nativeResult.purchases || nativeResult.transactions || nativeResult.products)) || [];
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            const sku = typeof item === 'string' ? item : (item && (item.productIdentifier || item.productId || item.sku || item.id));
+            if (sku === 'neon_no_ads') nativeRestoredNoAds = true;
+            if (sku === 'neon_starter_pack') {
+              nativeRestoredStarter = true;
+              nativeRestoredNoAds = true;
+            }
+          }
+        } else if (nativeResult && nativeResult.restored) {
+          if (nativeResult.noAds) nativeRestoredNoAds = true;
+          if (nativeResult.starterPack) {
+            nativeRestoredStarter = true;
+            nativeRestoredNoAds = true;
+          }
+        }
+      } catch (e) {
+        console.warn('[BillingManager] Native restorePurchases error:', e);
+      }
+    }
+
+    const wasAlreadyNoAds = this.isNoAdsActive();
+    const hasStarter = nativeRestoredStarter || localStorage.getItem('neon_starter_pack_purchased') === 'true';
+    const hasNoAds = nativeRestoredNoAds || hasStarter || localStorage.getItem('neon_no_ads_purchased') === 'true';
+
+    if (hasStarter) {
+      localStorage.setItem('neon_starter_pack_purchased', 'true');
+    }
+
+    if (hasNoAds) {
+      localStorage.setItem('neon_no_ads_purchased', 'true');
+      localStorage.setItem('neon_no_ads', 'true');
+      if (this.game) {
+        this._applyNoAdsCrystalBonusOnce(wasAlreadyNoAds);
+        if (this.game.updateNoAdsUI) this.game.updateNoAdsUI();
+        if (this.game.updateStarterPackUI) this.game.updateStarterPackUI();
+        if (this.game.showToast) this.game.showToast(t('toast_restore_success'), '#05ffa1');
+      }
+      if (vibrate && vibrate.success) vibrate.success();
+      return { restored: true, noAds: true, starterPack: hasStarter };
+    }
+
+    if (this.game && this.game.showToast) {
+      this.game.showToast(t('toast_restore_not_found'), '#ff5500');
+    }
+    if (vibrate && vibrate.medium) vibrate.medium();
+    return { restored: false, noAds: false, starterPack: false };
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.BillingManager = BillingManager;
+}
+
+
 // DOM Elemanları
+
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
 const hud = document.getElementById('hud');
@@ -604,6 +960,10 @@ class Game {
     this.updateHighScoreDisplay();
 
     this.screenShake = 0;
+    this.shakeTrauma = 0;
+    this.touchNudgeRemaining = 0;
+    this.banishModeActive = false;
+    this.enemySpatialGrid = new SpatialHashGrid(this.width || 390, this.height || 844, 48, 512);
     this.barrierFlash = 0;
     this.grazePulse = 0;
     this._lastGrazeCalloutTime = 0;
@@ -628,8 +988,13 @@ class Game {
       tilt: 0,
       maxHp: 100,
       hp: 100,
-      shield: 0,
+      shield: 40,
       maxShield: 40,
+      armor: 0,
+      luck: 1.0,
+      areaMultiplier: 1.0,
+      banishCharges: 2,
+      banishedUpgrades: new Set(),
       shieldRegenTimer: 0,
       speed: 12,
       level: 1,
@@ -661,7 +1026,11 @@ class Game {
         shield: 1,     // Kalkan kapasitesi
         magnet: 1,     // Kristal çekim gücü
         tesla: 0,      // Zincirleme yıldırım arkları
-        hull: 0        // Gövde nanobot onarımı
+        hull: 0,       // Gövde nanobot onarımı
+        plasmaSaw: 0,      // Yörünge Plazma Testeresi
+        proximityMines: 0, // Kuantum Yakınlık Mayınları
+        thermalBeam: 0,    // Termal Odak Işını
+        cryoShards: 0      // Kriyo Parçacıkları
       },
       evolutions: {
         vortexLaser: false,
@@ -673,8 +1042,17 @@ class Game {
         supernova: false,
         doomsdayMatrix: false,
         hyperSaber: false,
-        voidDrones: false
+        voidDrones: false,
+        voidSaw: false,
+        solarVortexSaw: false,
+        singularityMine: false,
+        nanoClusterMine: false,
+        infernoRay: false,
+        plasmaPrism: false,
+        absoluteZero: false,
+        blizzardVolley: false
       },
+
       ionStormTimer: 0,
       dashCooldown: 0,
       isDashing: false,
@@ -691,13 +1069,21 @@ class Game {
     this.currentAnomaly = null;
     this.currentMiniQuest = null;
     this.nextMiniQuestTimer = 8;
+    this.isCriticalBreach = false;
+
 
     // Listeler & Efektler
     this.playerBullets = [];
     this.homingMissiles = [];
     this.enemies = [];
     if (swarmerPool) swarmerPool.releaseAll();
-    this.nextSwarmTime = 18 + Math.random() * 6;
+    this.sideEntryTelegraphs = [];
+    this.nextSwarmTime = HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
+    this.nextStormSwarmTime = HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
+    this.hordeFormationIndex = 0;
+    this.arenaObjects = [];
+    this.nextBarrelTime = 14 + Math.random() * 5;
+    this.nextMagnetOrbTime = 24 + Math.random() * 6;
     this.dominoQueue = [];
     this.enemyProjectiles = [];
     this.gems = [];
@@ -713,6 +1099,13 @@ class Game {
     this.telegraphs = [];
     this.vortices = [];
     this.fireZones = [];
+    this.proximityMines = [];
+    this.mineDeployTimer = 0;
+    this.cryoShardTimer = 0;
+    this.activeThermalBeam = null;
+    this.thermalLockTarget = null;
+    this.thermalLockTicks = 0;
+
     this.currentBoss = null;
     this.introBossDefeated = false;
     this.introBossWarningTriggered = false;
@@ -725,7 +1118,9 @@ class Game {
       swarmStrike: false,
       cruiserRaid: false,
       hazardCore: false,
-      eliteDuel: false
+      eliteDuel: false,
+      stage1MiniBoss: false,
+      midStageChestDropped: false
     };
     this.slowMoTimer = 0;
     this.whiteFlash = 0;
@@ -871,8 +1266,8 @@ class Game {
     this.skins = {
       cyberpunk: {
         id: 'cyberpunk',
-        name: 'SİBERPUNK',
-        title: 'Dengeli Saldırı Jeti',
+        name: SHIP_BALANCE.cyberpunk.name,
+        title: SHIP_BALANCE.cyberpunk.title,
         primary: '#00f0ff', secondary: '#ff0077', cockpit: '#ff007f', flame: '#00f0ff',
         cost: SHIP_BALANCE.cyberpunk.cost,
         stats: { ...SHIP_BALANCE.cyberpunk.stats },
@@ -880,13 +1275,13 @@ class Game {
         shieldMult: SHIP_BALANCE.cyberpunk.shieldMult,
         speedMult: SHIP_BALANCE.cyberpunk.speedMult,
         magnetMult: SHIP_BALANCE.cyberpunk.magnetMult,
-        perkTitle: 'AŞIRI İTKİ',
-        perk: 'Mermi sıyırmada (graze) 2 sn boyunca +%25 seri atış hızı ve +%20 manevra kazanır.'
+        perkTitle: SHIP_BALANCE.cyberpunk.perkTitle,
+        perk: SHIP_BALANCE.cyberpunk.perk
       },
       solar: {
         id: 'solar',
-        name: 'GÜNEŞ FIRTINASI',
-        title: 'Ağır Taarruz Jeti',
+        name: SHIP_BALANCE.solar.name,
+        title: SHIP_BALANCE.solar.title,
         primary: '#ffbe0b', secondary: '#ff5722', cockpit: '#ff9100', flame: '#ff3d00',
         cost: SHIP_BALANCE.solar.cost,
         stats: { ...SHIP_BALANCE.solar.stats },
@@ -894,13 +1289,13 @@ class Game {
         shieldMult: SHIP_BALANCE.solar.shieldMult,
         speedMult: SHIP_BALANCE.solar.speedMult,
         magnetMult: SHIP_BALANCE.solar.magnetMult,
-        perkTitle: 'GÜNEŞ PATLAMASI',
-        perk: 'Her 8 atışta bir alanı yakan ağır plazma bombası fırlatır.'
+        perkTitle: SHIP_BALANCE.solar.perkTitle,
+        perk: SHIP_BALANCE.solar.perk
       },
       toxic: {
         id: 'toxic',
-        name: 'ZEHİR NEON',
-        title: 'Gözcü & Hasatçı',
+        name: SHIP_BALANCE.toxic.name,
+        title: SHIP_BALANCE.toxic.title,
         primary: '#05ffa1', secondary: '#7209b7', cockpit: '#b5179e', flame: '#05ffa1',
         cost: SHIP_BALANCE.toxic.cost,
         stats: { ...SHIP_BALANCE.toxic.stats },
@@ -908,13 +1303,13 @@ class Game {
         shieldMult: SHIP_BALANCE.toxic.shieldMult,
         speedMult: SHIP_BALANCE.toxic.speedMult,
         magnetMult: SHIP_BALANCE.toxic.magnetMult,
-        perkTitle: 'KOROZİF BİYO-KONİ',
-        perk: '+%65 kristal çekim menzili ve önünde düşmanları eriten korozif biyo-asit konisi saçar.'
+        perkTitle: SHIP_BALANCE.toxic.perkTitle,
+        perk: SHIP_BALANCE.toxic.perk
       },
       phantom: {
         id: 'phantom',
-        name: 'HAYALET PLAZMA',
-        title: 'Kuantum Savunma Jeti',
+        name: SHIP_BALANCE.phantom.name,
+        title: SHIP_BALANCE.phantom.title,
         primary: '#e0f7fa', secondary: '#00e5ff', cockpit: '#80deea', flame: '#00e5ff',
         cost: SHIP_BALANCE.phantom.cost,
         stats: { ...SHIP_BALANCE.phantom.stats },
@@ -922,13 +1317,13 @@ class Game {
         shieldMult: SHIP_BALANCE.phantom.shieldMult,
         speedMult: SHIP_BALANCE.phantom.speedMult,
         magnetMult: SHIP_BALANCE.phantom.magnetMult,
-        perkTitle: 'FAZ KALKANI',
-        perk: 'Darbe aldığında 1.1 sn kuantum fazına geçerek mutlak hasarsızlık kazanır (12 sn dolum).'
+        perkTitle: SHIP_BALANCE.phantom.perkTitle,
+        perk: SHIP_BALANCE.phantom.perk
       },
       vortex: {
         id: 'vortex',
-        name: 'VORTEX NEBULA',
-        title: 'Kozmik Girdap Avcısı',
+        name: SHIP_BALANCE.vortex.name,
+        title: SHIP_BALANCE.vortex.title,
         primary: '#bf5af2', secondary: '#38bdf8', cockpit: '#f0abfc', flame: '#c084fc',
         cost: SHIP_BALANCE.vortex.cost,
         stats: { ...SHIP_BALANCE.vortex.stats },
@@ -936,13 +1331,13 @@ class Game {
         shieldMult: SHIP_BALANCE.vortex.shieldMult,
         speedMult: SHIP_BALANCE.vortex.speedMult,
         magnetMult: SHIP_BALANCE.vortex.magnetMult,
-        perkTitle: 'GİRDAP ÇEKİMİ',
-        perk: 'Her 7.5 sn düşmanları ve kristalleri merkeze çeken yerçekimi tekilliği açar.'
+        perkTitle: SHIP_BALANCE.vortex.perkTitle,
+        perk: SHIP_BALANCE.vortex.perk
       },
       chrono: {
         id: 'chrono',
-        name: 'CHRONO APEX',
-        title: 'Altın Zaman Kruvazörü',
+        name: SHIP_BALANCE.chrono.name,
+        title: SHIP_BALANCE.chrono.title,
         primary: '#ffd700', secondary: '#ffffff', cockpit: '#fef08a', flame: '#ffbe0b',
         cost: SHIP_BALANCE.chrono.cost,
         stats: { ...SHIP_BALANCE.chrono.stats },
@@ -950,11 +1345,26 @@ class Game {
         shieldMult: SHIP_BALANCE.chrono.shieldMult,
         speedMult: SHIP_BALANCE.chrono.speedMult,
         magnetMult: SHIP_BALANCE.chrono.magnetMult,
-        perkTitle: 'KRONO SÜPERNOVA (APEX)',
-        perk: '+%55 Üstün Hasar! Sekmeli 3 altın testere çakramı atar ve her 8 sn tüm sahayı 1.3 sn dondurur.'
+        perkTitle: SHIP_BALANCE.chrono.perkTitle,
+        perk: SHIP_BALANCE.chrono.perk
+      },
+      nexus: {
+        id: 'nexus',
+        name: SHIP_BALANCE.nexus.name,
+        title: SHIP_BALANCE.nexus.title,
+        primary: SHIP_BALANCE.nexus.primary, secondary: SHIP_BALANCE.nexus.secondary, cockpit: SHIP_BALANCE.nexus.cockpit, flame: SHIP_BALANCE.nexus.flame,
+        cost: SHIP_BALANCE.nexus.cost,
+        unpurchasable: SHIP_BALANCE.nexus.unpurchasable,
+        stats: { ...SHIP_BALANCE.nexus.stats },
+        dmgMult: SHIP_BALANCE.nexus.dmgMult,
+        shieldMult: SHIP_BALANCE.nexus.shieldMult,
+        speedMult: SHIP_BALANCE.nexus.speedMult,
+        magnetMult: SHIP_BALANCE.nexus.magnetMult,
+        perkTitle: SHIP_BALANCE.nexus.perkTitle,
+        perk: SHIP_BALANCE.nexus.perk
       }
     };
-    this.skinOrder = ['cyberpunk', 'solar', 'toxic', 'vortex', 'phantom', 'chrono'];
+    this.skinOrder = ['cyberpunk', 'nexus', 'solar', 'toxic', 'vortex', 'phantom', 'chrono'];
     this.unlockedSkins = JSON.parse(localStorage.getItem('neon_unlocked_skins') || '["cyberpunk"]');
     this.currentSkinId = localStorage.getItem('neon_equipped_skin') || 'cyberpunk';
     this.menuSkinIndex = this.skinOrder.indexOf(this.currentSkinId);
@@ -970,31 +1380,31 @@ class Game {
       interceptor: {
         id: 'interceptor',
         name: 'VEGA',
-        cost: 0,
-        abilityName: 'KLASİK UÇUŞ',
-        cooldown: 0,
+        cost: PILOT_BALANCE.interceptor.cost || 0,
+        abilityName: 'KUANTUM ATILMASI',
+        cooldown: PILOT_BALANCE.interceptor.cooldownFrames || 600,
         color: '#00f0ff',
-        desc: 'Klasik Uçuş: +%12 Hız ve +%15 Seri Ateş ile çevik saf manevra',
+        desc: 'Kuantum Atılması: 130px ileri atılır, 50 kare dokunulmazlık ve EMP şok dalgası saçar',
         icon: '<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 10 10"><path d="M5 1c0 2-2 2.5-2 4.5 0 1.5 1 2.5 2 2.5s2-1 2-2.5C7 3.5 5 3 5 1z" fill="#00f0ff"/></svg>'
       },
       dreadnought: {
         id: 'dreadnought',
         name: 'TITAN',
-        cost: 1400,
+        cost: PILOT_BALANCE.dreadnought.cost || 1500,
         abilityName: 'ÇİFT KALKAN',
-        cooldown: 30 * 60, // 30s
+        cooldown: PILOT_BALANCE.dreadnought.cooldownFrames || 1440,
         color: '#ffbe0b',
-        desc: 'Çift Kalkan: Kalkanı yeniler & 5 sn hasarı yarıya indirir',
+        desc: 'Çift Kalkan: Kalkanı yeniler & 4 sn %40 hasar azaltma kazanır',
         icon: '<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 10 10"><path d="M1 2h8v3c0 2.5-4 4-4 4s-4-1.5-4-4V2z" fill="#ffbe0b"/></svg>'
       },
       technician: {
         id: 'technician',
         name: 'NOVA',
-        cost: 2600,
+        cost: PILOT_BALANCE.technician.cost || 3200,
         abilityName: 'KARA DELİK',
-        cooldown: 20 * 60, // 20s
+        cooldown: PILOT_BALANCE.technician.cooldownFrames || 1320,
         color: '#d946ef',
-        desc: 'Kara Delik Mıknatısı: Tüm kristalleri çeker & şok dalgası saçar',
+        desc: 'Kara Delik Mıknatısı: Düşman mermilerini kristale dönüştürür ve tekillik girdabı açar',
         icon: '<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3" fill="#d946ef"/><rect x="0" y="4" width="3" height="2" fill="#d946ef"/><rect x="7" y="4" width="3" height="2" fill="#d946ef"/></svg>'
       }
     };
@@ -1071,6 +1481,8 @@ class Game {
     };
     this.droneLevels = JSON.parse(localStorage.getItem('neon_drone_levels') || '{"striker":0,"missile":0,"medic":0,"tesla":0,"clone":0}');
     this.equippedDroneId = localStorage.getItem('neon_equipped_drone') || null;
+    this.screenShakeEnabled = localStorage.getItem('neon_screen_shake') !== 'false';
+    this.targetFps = Number(localStorage.getItem('neon_target_fps')) || 60;
     if (this.equippedDroneId === 'striker' && (!this.droneLevels.striker || !localStorage.getItem('neon_drone_striker_bought'))) {
       this.equippedDroneId = null;
       if (this.droneLevels.striker) this.droneLevels.striker = 0;
@@ -1113,7 +1525,9 @@ class Game {
     this.initCanvas();
     this.initEvents();
     this.initSettingsModal();
+    this.initMoreGamesModal();
     this.initJuiceMicroInteractions();
+
     applyTranslationsToDOM();
     this.updateCrystalsDisplay();
     this.renderHangarSkins();
@@ -1131,15 +1545,19 @@ class Game {
     this.updateLevelDisplay();
     this.checkFirstTimeWelcome();
     this.checkAppUpdate();
+    if (typeof window !== 'undefined') {
+      if (typeof window.markAppReady === 'function') window.markAppReady();
+      else window._appReadySignaled = true;
+    }
   }
 
   checkAppUpdate(options = {}) {
     checkAppUpdate(this, options);
   }
 
-    checkFirstTimeWelcome() {
+  checkFirstTimeWelcome() {
     const flights = (this.pilotStats && this.pilotStats.totalFlights) || parseInt(localStorage.getItem('neon_games_played') || '0', 10);
-    // Sıfır Sürtünmeli İlk Giriş (Flight 0): Uçuş yapılmadan önce pop-up gösterilmez.
+    // Sifir Surtunmeli Ilk Giris (Flight 0): Ucus yapilmadan once pop-up gosterilmez.
     if (flights === 0) return;
     if (localStorage.getItem('neon_welcome_claimed') === 'true') return;
     const modal = document.getElementById('welcome-pilot-modal');
@@ -1148,19 +1566,24 @@ class Game {
     const startBtn = document.getElementById('btn-start-ftue');
     if (startBtn) {
       const launchText = startBtn.querySelector('.launch-text') || startBtn;
-      launchText.textContent = t('btn_claim_and_hangar') || 'ÖDÜLÜ AL & HANGARA GİT';
+      launchText.textContent = t('btn_claim_and_hangar');
       startBtn.onclick = () => {
         sounds.init();
         sounds.playPowerup();
         vibrate.success();
         modal.classList.add('hidden');
         localStorage.setItem('neon_welcome_claimed', 'true');
+        localStorage.setItem('neon_ftue_welcomed', 'true');
         this.totalCrystals = (this.totalCrystals || 0) + 500;
         localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+        if (this.pilotStats) {
+          this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + 500;
+          this.savePilotStats();
+        }
+        analytics.logFtueClaimed(500);
         this.updateCrystalsDisplay();
-        this.showToast('+500 Hoş Geldin Kristali Eklendi!', '#00f0ff');
-        this.openHangar();
-        this.switchHangarTab('tech');
+        this.showToast(t('toast_welcome_bonus'), '#00f0ff');
+        this.openHangar(null, 'tech');
       };
     }
   }
@@ -1171,13 +1594,17 @@ class Game {
   }
 
   resize() {
-    const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2.5);
+    const isLowCore = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+    const maxDpr = isLowCore ? 1.25 : 1.5;
+    const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, maxDpr);
+    this.dpr = dpr;
     this.width = window.innerWidth;
     this.height = window.innerHeight;
     canvas.width = Math.round(this.width * dpr);
     canvas.height = Math.round(this.height * dpr);
     canvas.style.width = this.width + 'px';
     canvas.style.height = this.height + 'px';
+    this.canvasRect = { width: this.width, height: this.height };
     if (ctx) {
       if (ctx.resetTransform) ctx.resetTransform();
       else ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1189,9 +1616,44 @@ class Game {
     }
     this.particles.initStars(this.width, this.height);
     this.particles.setSector(this.currentSectorId || 'void', this.width, this.height);
+    if (this.enemySpatialGrid) {
+      this.enemySpatialGrid.resize(this.width, this.height);
+    }
     if (this.chestVfx && typeof this.chestVfx.resize === 'function') {
       this.chestVfx.resize(this.width, this.height);
     }
+  }
+
+  // Trauma-Kare (Trauma^2) Ekran Sarsintisi Kontrolcusu
+  addScreenTrauma(amount = 0.25) {
+    const add = Math.max(0, Number(amount) || 0);
+    this.shakeTrauma = Math.max(0, Math.min(1, (this.shakeTrauma || 0) + add));
+    return this.shakeTrauma;
+  }
+
+  getScreenShakeAmount(maxPx = 14) {
+    const legacyTrauma = Math.min(1, Math.max(0, (this.screenShake || 0) / 16));
+    const effTrauma = Math.max(this.shakeTrauma || 0, legacyTrauma);
+    return effTrauma * effTrauma * maxPx;
+  }
+
+  // O(1) Swap-Pop Mermi Silme (Sicak Dongude .splice() GC & O(N) Kaydirma Korumasi)
+  removePlayerBulletAt(idx) {
+    return this.removePlayerBullet(idx);
+  }
+
+  // Ilk Dokunus Parmak Gemi Kapatma Korumasi (PLAYER_BASE_CONFIG.touchYOffset = -46px yumusak yay)
+  applyInitialTouchNudge(canvasX, canvasY) {
+    if (!this.player) return false;
+    const dist = Math.hypot(canvasX - this.player.x, canvasY - this.player.y);
+    if (dist < 52) {
+      const offset = (PLAYER_BASE_CONFIG && typeof PLAYER_BASE_CONFIG.touchYOffset === 'number')
+        ? PLAYER_BASE_CONFIG.touchYOffset
+        : -46;
+      this.touchNudgeRemaining = offset;
+      return true;
+    }
+    return false;
   }
 
   initEvents() {
@@ -1229,6 +1691,9 @@ class Game {
       }
 
       if (isDragging && activePointerId !== null) return;
+      if (canvas && canvas.getBoundingClientRect) {
+        this.canvasRect = canvas.getBoundingClientRect();
+      }
       isDragging = true;
       activePointerId = pointerId;
       this.activeTouchId = pointerId;
@@ -1239,14 +1704,21 @@ class Game {
       if (this.player) {
         this.player.targetX = this.player.x;
         this.player.targetY = this.player.y;
+        const rect = this.canvasRect || { left: 0, top: 0, width: this.width, height: this.height };
+        const scaleX = rect.width ? (this.width / rect.width) : 1;
+        const scaleY = rect.height ? (this.height / rect.height) : 1;
+        const canvasX = (clientX - (rect.left || 0)) * scaleX;
+        const canvasY = (clientY - (rect.top || 0)) * scaleY;
+        this.applyInitialTouchNudge(canvasX, canvasY);
       }
+      if (this.dismissTutorial) this.dismissTutorial();
     };
 
     const handleDragMove = (pointerId, clientX, clientY) => {
       if (!isDragging || this.state !== 'PLAYING') return;
       if (activePointerId !== null && pointerId !== activePointerId) return;
 
-      const rect = (canvas && canvas.getBoundingClientRect) ? canvas.getBoundingClientRect() : { width: this.width, height: this.height };
+      const rect = this.canvasRect || { width: this.width, height: this.height };
       const scaleX = rect.width ? (this.width / rect.width) : 1;
       const scaleY = rect.height ? (this.height / rect.height) : 1;
       const slowRatio = (this.player.cryoSlowTimer > 0) ? 0.65 : 1.0;
@@ -1411,6 +1883,11 @@ class Game {
         } else if (this.state === 'MENU') {
           this.checkOfflineEarnings();
           this.checkAppUpdate();
+          if (this.checkDailyMissionsReset) this.checkDailyMissionsReset();
+          if (this.checkDailyReward) this.checkDailyReward();
+          if (missionsModal && !missionsModal.classList.contains('hidden') && this.updateMissionsCountdownClock) {
+            this.updateMissionsCountdownClock();
+          }
         }
       }
     });
@@ -1447,13 +1924,102 @@ class Game {
       } catch (err) {}
     }
 
-    // Klavye Desteği (Masaüstü Testi İçin)
+    // Klavye Desteği & Kalıcı Odak / Takılı Tuş Kalkanı (PC / Web)
     this.keys = {};
+    const isTypingInInput = (evt) => {
+      const tag = evt && evt.target && evt.target.tagName ? evt.target.tagName.toUpperCase() : '';
+      return tag === 'INPUT' || tag === 'TEXTAREA' || (evt && evt.target && evt.target.isContentEditable);
+    };
     window.addEventListener('keydown', (e) => {
+      if (isTypingInInput(e)) return;
       this.keys[e.code] = true;
+
+      const isSplashVisible = () => {
+        const sp = document.getElementById('splash-screen');
+        return Boolean(sp && !sp.classList.contains('hidden'));
+      };
+      const getOpenSecondaryModal = () => {
+        const secondaryIds = ['settings-modal', 'evolution-showcase-modal', 'save-code-modal', 'privacy-modal'];
+        for (const id of secondaryIds) {
+          const el = document.getElementById(id);
+          if (el && !el.classList.contains('hidden')) return el;
+        }
+        return null;
+      };
+
+      if (e.code === 'Space' || e.key === ' ') {
+        if (this.state === 'PLAYING') {
+          if (e.preventDefault) e.preventDefault();
+          this.triggerPilotAbility();
+        }
+        return;
+      }
+
+      if (e.code === 'KeyE' || e.code === 'KeyQ') {
+        if (this.state === 'PLAYING' && typeof this.triggerUltimate === 'function') {
+          if (e.preventDefault) e.preventDefault();
+          this.triggerUltimate();
+        }
+        return;
+      }
+
+      if (e.code === 'Escape') {
+        if (this.state === 'PLAYING' && !this.modalTransition) {
+          if (e.preventDefault) e.preventDefault();
+          this.pauseGame();
+        } else if (this.state === 'PAUSED') {
+          if (e.preventDefault) e.preventDefault();
+          const secondary = getOpenSecondaryModal();
+          if (secondary) {
+            secondary.classList.add('hidden');
+          } else {
+            this.resumeGame();
+          }
+        }
+        return;
+      }
+
+      if (e.code === 'KeyR') {
+        if (this.state === 'GAME_OVER' || (this.state === 'PAUSED' && !getOpenSecondaryModal())) {
+          if (e.preventDefault) e.preventDefault();
+          this.instantRestart();
+        }
+        return;
+      }
+
+      if (e.code === 'Enter') {
+        if (this.state === 'GAME_OVER') {
+          if (e.preventDefault) e.preventDefault();
+          this.instantRestart();
+        } else if (this.state === 'MENU' && !this.launching && !isSplashVisible()) {
+          const openModal = document.querySelector('.modal-overlay:not(.hidden), .evolution-showcase-modal:not(.hidden)');
+          if (!openModal) {
+            if (e.preventDefault) e.preventDefault();
+            this.triggerLaunch();
+          }
+        }
+        return;
+      }
+
+      // 1 / 2 / 3 tuşları ile Seviye Atlama kartı hızlı seçimi
+      if (this.state === 'LEVEL_UP' && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3')) {
+        const idx = parseInt(e.code.replace('Digit', ''), 10) - 1;
+        const cards = document.querySelectorAll('#cards-container .upgrade-item-card, #cards-container .upgrade-card');
+        if (cards && cards[idx]) {
+          if (e.preventDefault) e.preventDefault();
+          cards[idx].click();
+        }
+      }
     });
     window.addEventListener('keyup', (e) => {
       this.keys[e.code] = false;
+    });
+    // Pencere odağı kaybolduğunda veya sekme değiştiğinde takılı tuşları sıfırla
+    window.addEventListener('blur', () => {
+      this.keys = {};
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.keys = {};
     });
 
     // Mobil / Telefon Geri Tuşu (Android Hardware/Gesture Back Button & Popstate) Çakışma Önleyici
@@ -1470,7 +2036,36 @@ class Game {
         return;
       }
 
+      const evoModal = document.getElementById('evolution-showcase-modal');
+      if (evoModal && !evoModal.classList.contains('hidden')) {
+        if (e && e.preventDefault) e.preventDefault();
+        evoModal.classList.add('hidden');
+        if (this.state === 'PAUSED') this.resumeGame();
+        return;
+      }
+
+      const relicModal = document.getElementById('relic-modal');
+      if (relicModal && !relicModal.classList.contains('hidden')) {
+        if (e && e.preventDefault) e.preventDefault();
+        relicModal.classList.add('hidden');
+        if (this.state === 'RELIC_DRAFT') {
+          this.state = 'PLAYING';
+          if (this.startSmoothResume) this.startSmoothResume(26);
+        } else if (this.state === 'PAUSED') {
+          this.resumeGame();
+        }
+        return;
+      }
+
+      const moreGamesModal = document.getElementById('more-games-modal');
+      if (moreGamesModal && !moreGamesModal.classList.contains('hidden')) {
+        if (e && e.preventDefault) e.preventDefault();
+        moreGamesModal.classList.add('hidden');
+        return;
+      }
+
       const lbProfileModal = document.getElementById('lb-profile-modal');
+
       if (lbProfileModal && !lbProfileModal.classList.contains('hidden')) {
         if (e && e.preventDefault) e.preventDefault();
         this.closeProfileModal(true);
@@ -1551,9 +2146,10 @@ class Game {
         if (e && e.preventDefault) e.preventDefault();
         gameoverModal.classList.add('hidden');
         this.state = 'MENU';
+        this.restoreShipTrialSkinIfNeeded();
         if (startScreen) startScreen.classList.remove('hidden');
         hud.classList.add('hidden');
-        this.maybeOfferMenuInterstitial();
+        this.updatePreRunOverclockUI();
         return;
       }
 
@@ -1561,8 +2157,10 @@ class Game {
         if (e && e.preventDefault) e.preventDefault();
         levelCompleteModal.classList.add('hidden');
         this.state = 'MENU';
+        this.restoreShipTrialSkinIfNeeded();
         if (startScreen) startScreen.classList.remove('hidden');
         hud.classList.add('hidden');
+        this.updatePreRunOverclockUI();
         return;
       }
 
@@ -1572,6 +2170,7 @@ class Game {
       }
     };
 
+    this.handlePhoneBack = handlePhoneBack;
     window.addEventListener('popstate', handlePhoneBack);
     document.addEventListener('backbutton', handlePhoneBack);
     if (window.Capacitor?.Plugins?.App) {
@@ -1603,23 +2202,8 @@ class Game {
     if (btnRestart) {
       btnRestart.addEventListener('click', () => {
         sounds.init();
-        if (this.pendingHybridUpgrade) {
-          const up = this.pendingHybridUpgrade;
-          this.pendingHybridUpgrade = null;
-          if (this.totalCrystals >= up.cost) {
-            this.totalCrystals -= up.cost;
-            localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
-            this.techUpgrades[up.stat] = (this.techUpgrades[up.stat] || 0) + 1;
-            this.saveTechUpgrades();
-            if (this.techUpgrades[up.stat] >= 10) {
-              unlockPlayGamesAchievement('tech_master');
-            }
-            this.updateCrystalsDisplay();
-            sounds.playLevelUp();
-            vibrate.success();
-            this.pendingLaunchBonusToast = up.toast;
-          }
-        }
+        this.restoreShipTrialSkinIfNeeded();
+        this.pendingHybridUpgrade = null;
         if (gameoverModal) {
           gameoverModal.classList.add('modal-exit-fast');
           gameoverModal.classList.add('hidden');
@@ -1673,35 +2257,43 @@ class Game {
       btnAdRevive.addEventListener('click', () => {
         sounds.init();
         sounds.playCardSelect();
-        if ((this.revivesUsed || 0) >= 1) return;
+        const isStage1Classic = this.currentMode === 'classic' && (this.selectedLevel || 1) === 1;
+        const maxRevives = isStage1Classic ? 2 : 1;
+        if ((this.revivesUsed || 0) >= maxRevives) return;
+        if (isStage1Classic && (this.revivesUsed || 0) < 2) {
+          this.executeRevive('stage1_free');
+          this.showToast(t('toast_stage1_free_revive'), '#00f0ff');
+          return;
+        }
         const totalFlights = (this.pilotStats && typeof this.pilotStats.totalFlights === 'number')
           ? this.pilotStats.totalFlights
           : parseInt(localStorage.getItem('neon_games_played') || '0', 10);
-        if (totalFlights <= 1) {
-          this.executeRevive();
+        if (totalFlights === 0 && (this.revivesUsed || 0) === 0) {
+          this.executeRevive('ftue_free');
           this.showToast(t('toast_tutorial_revive'), '#00f0ff');
           return;
         }
         const isNoAds = localStorage.getItem('neon_no_ads') === 'true';
         if (isNoAds && !this.vipReviveUsedThisRun) {
           this.vipReviveUsedThisRun = true;
-          this.executeRevive();
-          this.showToast(t('toast_vip_revive') || '[VIP CANLANMA] Reklam Kalkanı Canlanma Protokolü Devrede!', '#05ffa1');
+          this.executeRevive('vip');
+          this.showToast(t('toast_vip_revive') || '[VIP REVIVE] Ad-Free Shield Revive Protocol Engaged!', '#05ffa1');
           return;
         }
         const freeRevives = parseInt(localStorage.getItem('neon_bonus_revives') || '0', 10);
-        if (freeRevives > 0) {
+        const armedBoosters = this.getArmedBoosters ? this.getArmedBoosters() : { revive: true };
+        if (freeRevives > 0 && armedBoosters.revive !== false) {
           localStorage.setItem('neon_bonus_revives', (freeRevives - 1).toString());
-          this.executeRevive();
-          this.showToast('[CANLANMA] Depodaki Canlanma Hakkı Kullanıldı!', '#05ffa1');
+          this.executeRevive('booster');
+          this.showToast(t('toast_revive_booster_used'), '#05ffa1');
         } else if (window.showRewardedAd) {
           window.showRewardedAd(() => {
             this.runSawRewardedAd = true;
-            this.executeRevive();
+            this.executeRevive('ad');
           }, (err) => {
             console.error('Reklam yüklenemedi:', err);
             noteAdMiss(this, err);
-          }, window.ADMOB_CONFIG ? window.ADMOB_CONFIG.reviveAdUnitId : null);
+          }, window.ADMOB_CONFIG ? window.ADMOB_CONFIG.combatHighId : null, 'revive');
         }
       });
     }
@@ -1843,8 +2435,7 @@ class Game {
 
         sounds.init();
         sounds.playCardSelect();
-        this.openHangar();
-        this.switchHangarTab('tech');
+        this.openHangar(null, 'tech');
       });
     }
 
@@ -1927,15 +2518,12 @@ class Game {
         sounds.init();
         sounds.playCardSelect();
         gameoverModal.classList.add('hidden');
+        if (startScreen) startScreen.classList.remove('hidden');
         this.state = 'MENU';
+        this.restoreShipTrialSkinIfNeeded();
         this.applyMenuProgression();
-        if (localStorage.getItem('neon_welcome_claimed') !== 'true') {
-          this.checkFirstTimeWelcome();
-        } else {
-          this.maybeOfferMenuInterstitial();
-          this.openHangar();
-          this.switchHangarTab('tech');
-        }
+        this.updatePreRunOverclockUI();
+        this.openHangar(null, 'tech');
       });
     }
 
@@ -1946,13 +2534,15 @@ class Game {
         gameoverModal.classList.add('hidden');
         startScreen.classList.remove('hidden');
         this.state = 'MENU';
+        this.restoreShipTrialSkinIfNeeded();
         this.applyMenuProgression();
+        this.checkFirstTimeWelcome();
         this.updatePilotRankDisplay();
         this.updateMenuShipPreview();
         this.checkDailyReward();
         this.updateHighScoreDisplay();
+        this.updatePreRunOverclockUI();
         this.maybeOfferMenuInterstitial();
-        this.checkFirstTimeWelcome();
       });
     }
 
@@ -1993,12 +2583,20 @@ class Game {
       btnEvoDismiss.addEventListener('touchend', handleEvoDismiss, { passive: false });
     }
 
-    // Mod Seçim Butonları (BÖLÜMLER tek tıkla hem modu seçer hem bölüm seçim ekranını açar)
+    // Mod Seçim Butonları (BÖLÜMLER tek tıkla hem modu seçer hem bölüm seçim ekranını açar; ilk uçuşta doğrudan Bölüm 1 başlatır)
     if (modeClassic) {
       modeClassic.addEventListener('click', () => {
         sounds.init();
         sounds.playCardSelect();
+        const flights = (this.pilotStats && this.pilotStats.totalFlights) || parseInt(localStorage.getItem('neon_games_played') || '0', 10);
         this.setMode('classic');
+        if (flights === 0) {
+          this.selectedLevel = 1;
+          localStorage.setItem('neon_selected_level', '1');
+          this.updateLevelDisplay();
+          this.triggerLaunch();
+          return;
+        }
         this.openLevelSelect();
       });
     }
@@ -2009,12 +2607,16 @@ class Game {
         sounds.playCardSelect();
         const maxStage = this.unlockedLevel || 1;
         const flights = (this.pilotStats && this.pilotStats.totalFlights) || parseInt(localStorage.getItem('neon_games_played') || '0', 10);
-        if (maxStage < 4) {
+        if (maxStage < 2 && flights < 2) {
           vibrate.light();
           this.showToast(t('toast_storm_locked'), '#ffbe0b');
           return;
         }
+        const wasStorm = this.currentMode === 'storm';
         this.setMode('storm');
+        if (wasStorm) {
+          this.triggerLaunch();
+        }
       });
     }
 
@@ -2046,9 +2648,11 @@ class Game {
       btnNextLevel.addEventListener('click', () => {
         sounds.init();
         sounds.playCardSelect();
+        this.restoreShipTrialSkinIfNeeded();
         if (levelCompleteModal) levelCompleteModal.classList.add('hidden');
-        if (this.selectedLevel < 38) {
-          this.selectedLevel++;
+        const completedLvl = this.lastCompletedLevel || this.selectedLevel || 1;
+        if (completedLvl < 38) {
+          this.selectedLevel = Math.min(38, completedLvl + 1);
           localStorage.setItem('neon_selected_level', this.selectedLevel.toString());
           this.updateLevelDisplay();
           this.triggerLaunch();
@@ -2056,6 +2660,7 @@ class Game {
           if (startScreen) startScreen.classList.remove('hidden');
           this.state = 'MENU';
           this.updateLevelDisplay();
+          this.updatePreRunOverclockUI();
         }
       });
     }
@@ -2064,16 +2669,13 @@ class Game {
       btnVictoryHangar.addEventListener('click', () => {
         sounds.init();
         sounds.playCardSelect();
+        this.restoreShipTrialSkinIfNeeded();
         if (levelCompleteModal) levelCompleteModal.classList.add('hidden');
         if (startScreen) startScreen.classList.remove('hidden');
         this.state = 'MENU';
         this.applyMenuProgression();
-        if (localStorage.getItem('neon_welcome_claimed') !== 'true') {
-          this.checkFirstTimeWelcome();
-        } else {
-          this.openHangar();
-          this.switchHangarTab('tech');
-        }
+        this.updatePreRunOverclockUI();
+        this.openHangar(null, 'tech');
       });
     }
 
@@ -2081,22 +2683,35 @@ class Game {
       btnVictoryMenu.addEventListener('click', () => {
         sounds.init();
         sounds.playCardSelect();
+        this.restoreShipTrialSkinIfNeeded();
         if (levelCompleteModal) levelCompleteModal.classList.add('hidden');
         if (startScreen) startScreen.classList.remove('hidden');
         this.state = 'MENU';
         this.applyMenuProgression();
+        this.checkFirstTimeWelcome();
         this.updatePilotRankDisplay();
         this.updateMenuShipPreview();
         this.updateHighScoreDisplay();
         this.updateLevelDisplay();
-        this.checkFirstTimeWelcome();
+        this.updatePreRunOverclockUI();
       });
     }
 
     const handleSoundToggle = (e) => {
       e.stopPropagation();
       sounds.init();
-      sounds.stepLevel(-1);
+      const curLvl = (sounds.audioLevel !== undefined) ? sounds.audioLevel : (sounds.isMuted ? 0 : 8);
+      if (sounds.isMuted || curLvl <= 0) {
+        const restoreLvl = this._prevSoundLevel > 0 ? this._prevSoundLevel : 8;
+        if (typeof sounds.setAudioLevel === 'function') sounds.setAudioLevel(restoreLvl);
+        else if (typeof sounds.setLevel === 'function') sounds.setLevel(restoreLvl);
+        else { sounds.isMuted = false; sounds.audioLevel = restoreLvl; }
+      } else {
+        this._prevSoundLevel = curLvl;
+        if (typeof sounds.setAudioLevel === 'function') sounds.setAudioLevel(0);
+        else if (typeof sounds.setLevel === 'function') sounds.setLevel(0);
+        else { sounds.isMuted = true; sounds.audioLevel = 0; }
+      }
       this.updateAudioButtons();
       if (this.updateSettingsToggles) this.updateSettingsToggles();
     };
@@ -2105,10 +2720,19 @@ class Game {
 
     const handleVibrateToggle = (e) => {
       e.stopPropagation();
-      const nextLvl = vibrate.stepLevel(-1);
+      const curVib = (vibrate.level !== undefined) ? vibrate.level : (vibrate.enabled ? 8 : 0);
+      if (!vibrate.enabled || curVib <= 0) {
+        const restoreVib = this._prevVibLevel > 0 ? this._prevVibLevel : 8;
+        if (typeof vibrate.setLevel === 'function') vibrate.setLevel(restoreVib);
+        else { vibrate.enabled = true; vibrate.level = restoreVib; }
+        vibrate.light();
+      } else {
+        this._prevVibLevel = curVib;
+        if (typeof vibrate.setLevel === 'function') vibrate.setLevel(0);
+        else { vibrate.enabled = false; vibrate.level = 0; }
+      }
       this.updateAudioButtons();
       if (this.updateSettingsToggles) this.updateSettingsToggles();
-      if (nextLvl > 0) vibrate.light();
     };
     if (btnVibrateMenu) btnVibrateMenu.addEventListener('click', handleVibrateToggle);
 
@@ -2125,6 +2749,51 @@ class Game {
         this.resumeGame();
       });
     }
+
+    const btnPauseRepairAd = document.getElementById('btn-pause-repair-ad');
+    if (btnPauseRepairAd) {
+      btnPauseRepairAd.addEventListener('click', () => {
+        sounds.playCardSelect();
+        if (this.pauseRepairUsedThisRun) {
+          btnPauseRepairAd.classList.add('hidden');
+          return;
+        }
+        const executeRepair = () => {
+          this.pauseRepairUsedThisRun = true;
+          const healAmount = Math.max(30, Math.round(this.player.maxHp * 0.50));
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmount);
+          this.isCriticalBreach = false;
+          sounds.playPowerup();
+          if (vibrate.success) vibrate.success();
+          this.particles.spawnShockwave(this.player.x, this.player.y, '#05ffa1', 260);
+          this.particles.spawnFloatingText(this.player.x, this.player.y - 45, t('float_hull_repaired') || 'GÖVDE ONARILDI! (+50% HP)', '#05ffa1', 18);
+          btnPauseRepairAd.classList.add('hidden');
+          this.updateHUD();
+          this.resumeGame();
+        };
+
+        const isNoAds = localStorage.getItem('neon_no_ads') === 'true';
+        if (isNoAds) {
+          executeRepair();
+          return;
+        }
+
+        if (window.showRewardedAd) {
+          window.showRewardedAd(
+            () => {
+              this.runSawRewardedAd = true;
+              executeRepair();
+            },
+            (err) => noteAdMiss(this, err),
+            window.ADMOB_CONFIG ? window.ADMOB_CONFIG.combatHighId : null,
+            'pause_repair'
+          );
+        } else {
+          this.showToast(t('toast_ad_not_ready'), '#ffbe0b');
+        }
+      });
+    }
+
 
     // Aktif Nihai Güç (Ultimate) Buton Dinleyicisi (Tekil ve anında tetikleme)
     if (btnUltimate) {
@@ -2185,6 +2854,9 @@ class Game {
           this.endShipTestFlight();
           return;
         }
+        if (this.player && (this.gameTime || 0) > 0) {
+          analytics.logRunAbandoned(this.currentMode, this.player.score || 0, this.gameTime || 0, this.wave || 1);
+        }
         if (pauseModal) pauseModal.classList.add('hidden');
         if (luckyChestModal) luckyChestModal.classList.add('hidden');
         if (merchantModal) merchantModal.classList.add('hidden');
@@ -2201,6 +2873,7 @@ class Game {
         sounds.setBossMode(false);
         sounds.stopBGM();
         this.state = 'MENU';
+        this.restoreShipTrialSkinIfNeeded();
         hud.classList.add('hidden');
         startScreen.classList.remove('hidden');
         const equippedSkin = localStorage.getItem('neon_equipped_skin');
@@ -2210,6 +2883,7 @@ class Game {
           if (idx >= 0) this.menuSkinIndex = idx;
           this.updateMenuShipPreview();
         }
+        this.updatePreRunOverclockUI();
         this.updateCrystalsDisplay();
         this.updateHighScoreDisplay();
         this.checkMissionsBadge();
@@ -2491,25 +3165,61 @@ class Game {
       });
     }
 
-    // Seviye Atlama Kartlarını Yenileme (Reroll) Butonu
+    // Seviye Atlama Kartlarını Yenileme (Reroll) Butonu — Ücretsiz Hak + Reklam Desteği (2/koşu)
     const btnRerollCards = document.getElementById('btn-reroll-cards');
     if (btnRerollCards) {
       btnRerollCards.addEventListener('click', () => {
         if (performance.now() < (this.modalInputLockUntil || 0)) return;
         if (this.state !== 'LEVEL_UP') return;
-        if (this.player.rerollCount > 0) {
+        if ((this.player.rerollCount || 0) > 0) {
           this.player.rerollCount--;
           sounds.playCardSelect();
           vibrate.medium();
           this.triggerLevelUp(true);
+          return;
         }
+        const usedAdRerolls = this.adRerollsUsedThisRun || 0;
+        if (usedAdRerolls >= 2) return;
+        if (!window.showRewardedAd) {
+          this.showToast(t('toast_ad_not_ready'), '#ffbe0b');
+          return;
+        }
+        btnRerollCards.disabled = true;
+        window.showRewardedAd(
+          () => {
+            btnRerollCards.disabled = false;
+            this.adRerollsUsedThisRun = (this.adRerollsUsedThisRun || 0) + 1;
+            this.runSawRewardedAd = true;
+            sounds.playCardSelect();
+            vibrate.medium();
+            this.triggerLevelUp(true);
+          },
+          (err) => {
+            btnRerollCards.disabled = false;
+            noteAdMiss(this, err);
+          },
+          window.ADMOB_CONFIG ? window.ADMOB_CONFIG.combatHighId : null,
+          'levelup_reroll'
+        );
       });
     }
+
+    // Uçuş Öncesi Overclock Booster Butonu (1/koşu, 4/gün)
+    const btnPreRunOverclock = document.getElementById('btn-prerun-overclock');
+    if (btnPreRunOverclock) {
+      btnPreRunOverclock.addEventListener('click', () => {
+        sounds.init();
+        sounds.playCardSelect();
+        this.handlePreRunOverclockClick();
+      });
+    }
+    this.updatePreRunOverclockUI();
 
     this.setupMenuSwipeNavigation();
     this.setupHangarSwipeNavigation();
     this.initLuckyWheel();
     this.initLeaderboard();
+    this.restoreFromCloudIfFresh().catch(() => {});
     this.setupPilotReferralSystem();
     this.applyMenuProgression();
     this.checkOfflineEarnings();
@@ -2620,7 +3330,7 @@ class Game {
       this.showToast(t('toast_missions_locked'), '#ffbe0b');
       return;
     }
-    if (index === 4 && maxStage < 4) {
+    if (index === 4 && maxStage < 2 && flights < 2) {
       vibrate.light();
       this.showToast(t('toast_leaderboard_locked'), '#ffbe0b');
       return;
@@ -2641,6 +3351,9 @@ class Game {
     if (statsModal) statsModal.classList.add('hidden');
 
     this.updateDockActiveTab(index);
+    if (index !== 1 && this.stopMissionsCountdown) {
+      this.stopMissionsCountdown();
+    }
 
     if (index === 0) {
       this.openHangar();
@@ -2656,18 +3369,19 @@ class Game {
       this.openLeaderboard();
     }
 
-    // Yumuşak geçiş animasyonu (Clash Royale stili kayma)
+    // Yumuşak geçiş animasyonu (Clash Royale stili kayma - Sıfır layout reflow, 60fps)
     const activeModal = [hangarModal, missionsModal, null, dailyRewardModal, lbModal][index];
     if (activeModal) {
       const card = activeModal.querySelector('.modal-card');
       if (card) {
         card.classList.remove('slide-from-left', 'slide-from-right');
-        void card.offsetWidth;
-        if (direction === 'left') {
-          card.classList.add('slide-from-right');
-        } else if (direction === 'right') {
-          card.classList.add('slide-from-left');
-        }
+        requestAnimationFrame(() => {
+          if (direction === 'left') {
+            card.classList.add('slide-from-right');
+          } else if (direction === 'right') {
+            card.classList.add('slide-from-left');
+          }
+        });
       }
     }
   }
@@ -2757,17 +3471,18 @@ class Game {
     let touchStartX = 0;
     let touchStartY = 0;
     let touchStartTime = 0;
+    let touchStartTarget = null;
     let isSwiping = false;
 
-    const HANGAR_TAB_KEYS = ['skins', 'trails', 'drones', 'boosters', 'tech', 'trophies'];
+    const HANGAR_TAB_KEYS = ['skins', 'tech', 'augments', 'drones', 'trails', 'boosters', 'codex', 'trophies'];
 
     const handleTouchStart = (e) => {
       if (hangarModalElem.classList.contains('hidden')) return;
       if (!e.touches || e.touches.length !== 1) return;
 
       const target = e.target;
-      // Tab butonları çubuğu üzerinde parmak kaydırılırken buton şeridi kaysın, tüm sekme değişmesin
-      if (target && target.closest && target.closest('.hangar-tabs')) {
+      // Yatay kaydırılabilir buton barlarında (sekme şeridi, filtre çubukları) parmak kayarken sekme değişmesin
+      if (target && target.closest && (target.closest('.hangar-tabs') || target.closest('.mastery-branch-tabs') || target.closest('#workshop-filter-bar') || target.closest('.tech-buy-mult-bar') || target.closest('.booster-mult-group'))) {
         isSwiping = false;
         return;
       }
@@ -2776,6 +3491,7 @@ class Game {
       touchStartX = touch.clientX;
       touchStartY = touch.clientY;
       touchStartTime = Date.now();
+      touchStartTarget = target;
       isSwiping = true;
     };
 
@@ -2790,15 +3506,33 @@ class Game {
       const deltaTime = Date.now() - touchStartTime;
 
       if (deltaTime > 650) return;
-      if (Math.abs(deltaX) < 45) return;
-      // Dikey kaydırmayı (rozetler, atölye ağacı vs.) bozmamak için yatay hareket dikeyden belirgin olmalı
-      if (Math.abs(deltaX) < Math.abs(deltaY) * 1.3) return;
+      if (Math.abs(deltaX) < 40) return;
+      // Dikey kaydırmayı bozmamak için yatay hareket dikeyden belirgin olmalı
+      if (Math.abs(deltaX) < Math.abs(deltaY) * 1.25) return;
+
+      const isShowcaseSwipe = touchStartTarget && touchStartTarget.closest && touchStartTarget.closest('.hangar-showcase');
+      if (isShowcaseSwipe && (!this.activeHangarTab || this.activeHangarTab === 'skins') && Array.isArray(this.skinOrder) && this.skinOrder.length > 0) {
+        // Holografik podyum üzerinde parmak kaydırma: Gemiler arasında akıcı geçiş yap
+        const curIdx = this.skinOrder.indexOf(this.inspectedSkinId);
+        sounds.init();
+        sounds.playCardSelect();
+        vibrate.light();
+        if (deltaX < -40) {
+          const nextIdx = (curIdx + 1) % this.skinOrder.length;
+          this.inspectedSkinId = this.skinOrder[nextIdx];
+        } else if (deltaX > 40) {
+          const prevIdx = (curIdx - 1 + this.skinOrder.length) % this.skinOrder.length;
+          this.inspectedSkinId = this.skinOrder[prevIdx];
+        }
+        this.renderHangarSkins();
+        return;
+      }
 
       const currentIdx = HANGAR_TAB_KEYS.indexOf(this.activeHangarTab || 'skins');
       if (currentIdx === -1) return;
 
       if (deltaX < -45) {
-        // Parmağı sola kaydır -> Sonraki sekmeye geç (örn: MÜHİMMAT -> ATÖLYE)
+        // Parmağı sola kaydır -> Sonraki sekmeye geç (örn: GEMİLER -> İZLER -> DRONLAR -> MÜHİMMAT -> ATÖLYE)
         if (currentIdx < HANGAR_TAB_KEYS.length - 1) {
           const nextTab = HANGAR_TAB_KEYS[currentIdx + 1];
           sounds.init();
@@ -2807,7 +3541,7 @@ class Game {
           this.switchHangarTab(nextTab);
         }
       } else if (deltaX > 45) {
-        // Parmağı sağa kaydır -> Önceki sekmeye geç (örn: ATÖLYE -> MÜHİMMAT)
+        // Parmağı sağa kaydır -> Önceki sekmeye geç (örn: ATÖLYE -> MÜHİMMAT -> DRONLAR)
         if (currentIdx > 0) {
           const prevTab = HANGAR_TAB_KEYS[currentIdx - 1];
           sounds.init();
@@ -2851,6 +3585,7 @@ class Game {
       return;
     }
     if (this.state !== 'PLAYING') return;
+    this.keys = {};
     this.prevStateBeforePause = this.state;
     this.state = 'PAUSED';
     this.releaseWakeLock();
@@ -2889,12 +3624,17 @@ class Game {
     this.updatePauseQuestDisplay();
 
     this.renderPauseCodex();
+    const btnPauseRepairAd = document.getElementById('btn-pause-repair-ad');
+    if (btnPauseRepairAd) {
+      btnPauseRepairAd.classList.toggle('hidden', !this.isCriticalBreach || !!this.pauseRepairUsedThisRun);
+    }
     if (pauseModal) pauseModal.classList.remove('hidden');
+
     this.writeSuspendSnapshot();
   }
 
   writeSuspendSnapshot() {
-    if (this.isTestFlight || !this.player || this.player.hp <= 0 || this.deathPop > 0) return;
+    if (this.isTestFlight || this.isShipTrialRun || !this.player || this.player.hp <= 0 || this.deathPop > 0) return;
     const liveStates = ['PLAYING', 'PAUSED', 'LEVEL_UP', 'MERCHANT', 'LUCKY_CHEST', 'ROUTE_SELECT'];
     if (!liveStates.includes(this.state) && !this.runInMemory) return;
     const snap = {
@@ -2994,6 +3734,7 @@ class Game {
   }
 
   updatePauseQuestDisplay() {
+    if (this.state === 'PLAYING') return;
     if (!pauseQuestTitle || !pauseQuestBarFill || !pauseQuestReward) return;
     if (this.currentMiniQuest) {
       const q = this.currentMiniQuest;
@@ -3053,11 +3794,11 @@ class Game {
     if (btnSoundToggle) btnSoundToggle.innerHTML = isMuted ? soundOffSvg : soundOnSvg;
     if (btnSoundMenu) {
       btnSoundMenu.innerHTML = isMuted ? soundOffSvg : soundOnSvg;
-      btnSoundMenu.title = `${t('settings_audio') || 'SES'} ${soundLevel}/8`;
+      btnSoundMenu.title = `${t('settings_audio') || 'SES'}: ${isMuted ? (t('settings_off') || 'KAPALI') : (t('settings_on') || 'AÇIK')}`;
     }
     if (btnVibrateMenu) {
       btnVibrateMenu.innerHTML = isVibrate ? vibOnSvg : vibOffSvg;
-      btnVibrateMenu.title = `${t('settings_vibration') || 'TİTREŞİM'} ${vibLevel}/8`;
+      btnVibrateMenu.title = `${t('settings_vibration') || 'TİTREŞİM'}: ${isVibrate ? (t('settings_on') || 'AÇIK') : (t('settings_off') || 'KAPALI')}`;
     }
 
     const btnPauseBgm = document.getElementById('btn-pause-bgm');
@@ -3102,28 +3843,57 @@ class Game {
     this.updateAudioButtons();
   }
 
-  getEvolutionRecipes() {
-    return [
-      { id: 'vortex', evoKey: 'vortexLaser', choiceId: 'evo_vortex', item1: 'laser', item1Lvl: 5, item2: 'magnet', item2Lvl: 1, color: '#d946ef' },
-      { id: 'cluster', evoKey: 'clusterMissiles', choiceId: 'evo_cluster', item1: 'missiles', item1Lvl: 4, item2: 'emp', item2Lvl: 1, color: '#ffbe0b' },
-      { id: 'ion_storm', evoKey: 'ionStorm', choiceId: 'evo_ion_storm', item1: 'tesla', item1Lvl: 4, item2: 'fireRate', item2Lvl: 4, color: '#38bdf8' },
-      { id: 'bastion', evoKey: 'nanoBastion', choiceId: 'evo_nano_bastion', item1: 'shield', item1Lvl: 4, item2: 'drones', item2Lvl: 3, color: '#05ffa1' },
-      { id: 'cryo', evoKey: 'cryoBlaster', choiceId: 'evo_cryo', item1: 'laser', item1Lvl: 4, item2: 'shield', item2Lvl: 2, color: '#00f0ff' },
-      { id: 'saws', evoKey: 'orbitalSaws', choiceId: 'evo_saws', item1: 'drones', item1Lvl: 2, item2: 'fireRate', item2Lvl: 3, color: '#ff5500' },
-      { id: 'supernova', evoKey: 'supernova', choiceId: 'evo_supernova', item1: 'missiles', item1Lvl: 4, item2: 'tesla', item2Lvl: 3, color: '#ff3d00' },
-      { id: 'matrix', evoKey: 'doomsdayMatrix', choiceId: 'evo_matrix', item1: 'tesla', item1Lvl: 4, item2: 'emp', item2Lvl: 3, color: '#bf5af2' },
-      { id: 'hyper_plasma', evoKey: 'hyperPlasma', choiceId: 'evo_hyper_plasma', item1: 'hull', item1Lvl: 3, item2: 'fireRate', item2Lvl: 4, color: '#05ffa1' },
-      { id: 'void_drones', evoKey: 'voidDrones', choiceId: 'evo_void_drones', item1: 'drones', item1Lvl: 3, item2: 'magnet', item2Lvl: 3, color: '#ffd700' }
+  getEvolutionRecipes(includeBranching = false) {
+    const coreRecipes = [
+      { id: 'vortex', evoKey: 'vortexLaser', choiceId: 'evo_vortex', item1: 'laser', item1Lvl: 3, item2: 'magnet', item2Lvl: 1, color: '#d946ef', branchGroup: 'laser' },
+      { id: 'cluster', evoKey: 'clusterMissiles', choiceId: 'evo_cluster', item1: 'missiles', item1Lvl: 3, item2: 'emp', item2Lvl: 1, color: '#ffbe0b', branchGroup: 'missiles' },
+      { id: 'ion_storm', evoKey: 'ionStorm', choiceId: 'evo_ion_storm', item1: 'tesla', item1Lvl: 3, item2: 'fireRate', item2Lvl: 2, color: '#38bdf8', branchGroup: 'tesla' },
+      { id: 'bastion', evoKey: 'nanoBastion', choiceId: 'evo_nano_bastion', item1: 'shield', item1Lvl: 3, item2: 'drones', item2Lvl: 1, color: '#05ffa1', branchGroup: 'shield' },
+      { id: 'cryo', evoKey: 'cryoBlaster', choiceId: 'evo_cryo', item1: 'laser', item1Lvl: 3, item2: 'shield', item2Lvl: 1, color: '#00f0ff', branchGroup: 'laser' },
+      { id: 'saws', evoKey: 'orbitalSaws', choiceId: 'evo_saws', item1: 'drones', item1Lvl: 2, item2: 'fireRate', item2Lvl: 2, color: '#ff5500', branchGroup: 'drones' },
+      { id: 'supernova', evoKey: 'supernova', choiceId: 'evo_supernova', item1: 'missiles', item1Lvl: 3, item2: 'tesla', item2Lvl: 2, color: '#ff3d00', branchGroup: 'missiles' },
+      { id: 'matrix', evoKey: 'doomsdayMatrix', choiceId: 'evo_matrix', item1: 'tesla', item1Lvl: 3, item2: 'emp', item2Lvl: 2, color: '#bf5af2', branchGroup: 'tesla' },
+      { id: 'hyper_plasma', evoKey: 'hyperPlasma', choiceId: 'evo_hyper_plasma', item1: 'hull', item1Lvl: 2, item2: 'fireRate', item2Lvl: 2, color: '#05ffa1', branchGroup: 'hull' },
+      { id: 'void_drones', evoKey: 'voidDrones', choiceId: 'evo_void_drones', item1: 'drones', item1Lvl: 2, item2: 'magnet', item2Lvl: 2, color: '#ffd700', branchGroup: 'drones' }
     ];
+    if (includeBranching) {
+      return [...coreRecipes, ...this.getBranchingEvolutionRecipes()];
+    }
+    return coreRecipes;
+  }
+
+  getBranchingEvolutionRecipes() {
+    return (typeof BRANCHING_EVOLUTIONS !== 'undefined' && BRANCHING_EVOLUTIONS)
+      ? Object.values(BRANCHING_EVOLUTIONS)
+      : [];
+  }
+
+  getAllEvolutionRecipes() {
+    return this.getEvolutionRecipes(true);
   }
 
   isRecipeReady(r) {
     if (!this.player || !this.player.upgrades || !this.player.evolutions) return false;
     const isEvolved = this.player.evolutions[r.evoKey] || (r.id === 'hyper_plasma' && this.player.evolutions.hyperSaber);
     if (isEvolved) return false;
+
+    // Branching Evolution Lockout: If a sibling branch for the same base weapon (branchGroup / item1)
+    // is already forged, lock out the alternative branch unless Dual Core keystone is active.
+    const hasDualCore = !!(this.masteryTree && (this.masteryTree.keystone_dual_core || 0) >= 1);
+    if (!hasDualCore && (r.isBranching || r.branchGroup)) {
+      const groupKey = r.branchGroup || r.item1;
+      const allRecipes = this.getAllEvolutionRecipes();
+      for (const other of allRecipes) {
+        if (other.id !== r.id && (other.branchGroup || other.item1) === groupKey) {
+          const otherEvolved = this.player.evolutions[other.evoKey] || (other.id === 'hyper_plasma' && this.player.evolutions.hyperSaber);
+          if (otherEvolved) return false;
+        }
+      }
+    }
+
     const hasCatalyst = !!(this.masteryTree && (this.masteryTree.keystone_catalyst || 0) >= 1);
-    const req1 = hasCatalyst ? Math.max(1, r.item1Lvl - 1) : r.item1Lvl;
-    const req2 = hasCatalyst ? Math.max(1, r.item2Lvl - 1) : r.item2Lvl;
+        let req1 = hasCatalyst ? Math.max(1, r.item1Lvl - 1) : r.item1Lvl;
+    let req2 = hasCatalyst ? Math.max(1, r.item2Lvl - 1) : r.item2Lvl;
     const lvl1 = (this.player.upgrades[r.item1] || 0);
     const lvl2 = (this.player.upgrades[r.item2] || 0);
     return lvl1 >= req1 && lvl2 >= req2;
@@ -3132,16 +3902,20 @@ class Game {
   getAvailableEvolutions() {
     if (!this.player || !this.player.upgrades || !this.player.evolutions) return [];
     const evolutions = [];
-    for (const r of this.getEvolutionRecipes()) {
+    for (const r of this.getAllEvolutionRecipes()) {
       if (this.isRecipeReady(r)) {
         const choiceKey = r.choiceId || ('evo_' + r.id);
         evolutions.push({
           id: choiceKey,
+          recipeId: r.id,
+          evoKey: r.evoKey,
+          branchGroup: r.branchGroup || r.item1,
+          isBranching: !!r.isBranching,
           isEvolution: true,
-          name: t(choiceKey + '_name') || t('evo_' + r.id + '_name') || r.id.toUpperCase(),
-          stat: t(choiceKey + '_stat') || t('evo_' + r.id + '_stat') || '+EVOLUTION',
+          name: tSafe(choiceKey + '_name') || tSafe('evo_' + r.id + '_name') || tSafe('codex_title_' + r.id) || r.id.toUpperCase(),
+          stat: tSafe(choiceKey + '_stat') || tSafe('evo_' + r.id + '_stat') || '+EVOLUTION',
           color: r.color,
-          desc: t(choiceKey + '_desc') || t('evo_' + r.id + '_desc') || ''
+          desc: tSafe(choiceKey + '_desc') || tSafe('evo_' + r.id + '_desc') || tSafe('codex_desc_' + r.id) || ''
         });
       }
     }
@@ -3154,26 +3928,45 @@ class Game {
     if (invGrid) {
       invGrid.innerHTML = '';
       const UPGRADE_NAMES = {
-        laser: t('upg_laser_name') || t('upg_laser'),
-        missiles: t('upg_missiles_name') || t('upg_missiles'),
-        shield: t('upg_shield_name') || t('upg_shield'),
-        magnet: t('upg_magnet_name') || t('upg_magnet'),
-        fireRate: t('upg_fireRate_name') || t('upg_fireRate'),
-        drones: t('upg_drones_name') || t('upg_drones'),
-        tesla: t('upg_tesla_name') || t('upg_tesla'),
-        emp: t('upg_emp_name') || t('upg_emp'),
-        hull: t('upg_hull_name') || t('upg_hull')
+        laser: tSafe('upg_laser_name') || t('upg_laser'),
+        missiles: tSafe('upg_missiles_name') || t('upg_missiles'),
+        missile: tSafe('upg_missiles_name') || t('upg_missiles'),
+        shield: tSafe('upg_shield_name') || t('upg_shield'),
+        magnet: tSafe('upg_magnet_name') || t('upg_magnet'),
+        fireRate: tSafe('upg_fireRate_name') || t('upg_fireRate'),
+        drones: tSafe('upg_drones_name') || t('upg_drones'),
+        tesla: tSafe('upg_tesla_name') || t('upg_tesla'),
+        emp: tSafe('upg_emp_name') || t('upg_emp'),
+        hull: tSafe('upg_hull_name') || t('upg_hull'),
+        wingman: tSafe('upg_wingman_name') || 'Wingman',
+        power_core: tSafe('upg_power_core_name') || 'Power Core',
+        cooldown_cooler: tSafe('upg_cooldown_cooler_name') || 'Cryo Cooler',
+        plasmaSaw: tSafe('upg_plasmaSaw_name') || 'Plasma Saw',
+        proximityMines: tSafe('upg_proximityMines_name') || 'Proximity Mines',
+        thermalBeam: tSafe('upg_thermalBeam_name') || 'Thermal Beam',
+        cryoShards: tSafe('upg_cryoShards_name') || 'Cryo Shards',
+        overload_reactor: tSafe('upg_overload_reactor_name') || tSafe('syn_overload_name'),
+        apex_overdrive: tSafe('upg_apex_overdrive_name') || tSafe('syn_apex_name'),
+        crystal_shrapnel: tSafe('upg_crystal_shrapnel_name') || tSafe('syn_shrapnel_name')
       };
       const UPGRADE_MAX = {
         laser: 5,
         missiles: 4,
+        missile: 4,
         shield: 4,
-        magnet: 3,
-        fireRate: 4,
+        magnet: 4,
+        fireRate: 5,
         drones: 3,
         tesla: 4,
         emp: 3,
-        hull: 3
+        hull: 4,
+        wingman: 3,
+        power_core: 3,
+        cooldown_cooler: 3,
+        plasmaSaw: 4,
+        proximityMines: 4,
+        thermalBeam: 4,
+        cryoShards: 4
       };
 
       let count = 0;
@@ -3194,7 +3987,7 @@ class Game {
                 ${this.getUpgradeSvg('evo_' + r.id) || this.getUpgradeSvg(r.id)}
               </div>
               <div class="pause-inv-info">
-                <span class="pause-inv-name" style="color:${r.color}">${t('codex_title_' + r.id) || t('evo_' + r.id + '_name') || r.id.toUpperCase()}</span>
+                <span class="pause-inv-name" style="color:${r.color}">${tSafe('codex_title_' + r.id) || tSafe('evo_' + r.id + '_name') || r.id.toUpperCase()}</span>
                 <span class="pause-inv-badge-evolved" style="background:${r.color}; color:#000; font-weight:900; padding:1px 6px; border-radius:3px; font-size:9px; letter-spacing:0.05em; display:inline-block; width:fit-content;">${t('badge_evolved')}</span>
               </div>
             `;
@@ -3209,6 +4002,7 @@ class Game {
           if (lvl > 0) {
             count++;
             const max = UPGRADE_MAX[key] || 5;
+            const resolvedName = UPGRADE_NAMES[key] || tSafe('upg_' + key + '_name') || tSafe('upg_' + key) || key.replace(/_/g, ' ');
             const card = document.createElement('div');
             card.className = 'pause-inv-card';
             card.innerHTML = `
@@ -3216,7 +4010,7 @@ class Game {
                 ${this.getUpgradeSvg(key)}
               </div>
               <div class="pause-inv-info">
-                <span class="pause-inv-name">${UPGRADE_NAMES[key] || key.toUpperCase()}</span>
+                <span class="pause-inv-name">${resolvedName}</span>
                 <span class="pause-inv-level">LVL ${lvl}/${max}</span>
               </div>
             `;
@@ -3233,7 +4027,8 @@ class Game {
     if (!codexGrid) return;
     codexGrid.innerHTML = '';
 
-    const RECIPES = this.getEvolutionRecipes();
+    const RECIPES = this.getAllEvolutionRecipes();
+
 
     RECIPES.forEach(r => {
       const row = document.createElement('div');
@@ -3254,9 +4049,9 @@ class Game {
         row.className = 'codex-row';
       }
 
-      const titleText = t('codex_title_' + r.id) || t('evo_' + r.id + '_name') || r.id.toUpperCase();
-      const item1Name = t('upg_' + r.item1 + '_name') || r.item1.toUpperCase();
-      const item2Name = t('upg_' + r.item2 + '_name') || r.item2.toUpperCase();
+      const titleText = tSafe('codex_title_' + r.id) || tSafe('evo_' + r.id + '_name') || tSafe((r.choiceId || ('evo_' + r.id)) + '_name') || r.id.toUpperCase();
+      const item1Name = tSafe('upg_' + r.item1 + '_name') || r.item1.toUpperCase();
+      const item2Name = tSafe('upg_' + r.item2 + '_name') || r.item2.toUpperCase();
       const recipeFormula = `${item1Name} Lv.${r.item1Lvl} + ${item2Name} Lv.${r.item2Lvl}`;
 
       row.innerHTML = `
@@ -3404,10 +4199,10 @@ class Game {
       pipsHtml += '</div>';
 
       const iconSvg = getPixelIconSvg(node.icon, 'md') || node.icon;
-      const nodeName = t('mastery_' + node.id + '_name') || node.id.toUpperCase();
-      let nodeDesc = t('mastery_' + node.id + '_desc') || '';
+      const nodeName = tSafe('mastery_' + node.id + '_name') || node.id.toUpperCase();
+      let nodeDesc = tSafe('mastery_' + node.id + '_desc') || '';
       if (isLocked) {
-        nodeDesc = t('mastery_req_tier', { n: node.reqPoints }) || `Gereksinim: ${node.reqPoints} puan`;
+        nodeDesc = tSafe('mastery_req_tier', { n: node.reqPoints }) || `Requires ${node.reqPoints} pts`;
       }
 
       let costHtml = '';
@@ -3440,7 +4235,7 @@ class Game {
             this.renderMasteryTree();
           };
           if (adRank) {
-            this.playPurchaseAd(grant);
+            this.playPurchaseAd(grant, 'mastery_unlock');
             return;
           }
           this.totalCrystals -= cost;
@@ -3584,10 +4379,10 @@ class Game {
         <span class="trophies-summary-lbl">${t('trophy_reward_sum') || 'TOTAL REWARD'}</span>
       </div>
       </div>
-      <button id="btn-open-pgs-achievements" class="trophy-pgs-btn">
+      ${isPlayGamesAvailable() ? `<button id="btn-open-pgs-achievements" class="trophy-pgs-btn">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1c1.9-.45 3.39-1.99 3.61-3.96C19.08 11.63 21 9.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>
         <span>${t('pgs_achievements_btn') || 'GOOGLE PLAY ACHIEVEMENTS'}</span>
-      </button>
+      </button>` : ''}
     `;
 
     const btnPgsAch = summaryBanner.querySelector('#btn-open-pgs-achievements');
@@ -3599,7 +4394,7 @@ class Game {
         vibrate.light();
         const shown = showPlayGamesAchievements();
         if (!shown) {
-          this.showToast(t('pgs_connecting_toast') || 'Google Play Games Servisi bağlanıyor...', '#05ffa1');
+          this.showToast(t('pgs_connecting_toast') || 'Google Play Games Service connecting...', '#05ffa1');
         }
       };
     }
@@ -3683,7 +4478,7 @@ class Game {
         // allCompleted from cat
         // activeTier from cat
 
-        const tierName = t(`trophy_${activeTier.id}_name`) || activeTier.name;
+        const tierName = txt(`trophy_${activeTier.id}_name`, activeTier.name);
         const tierDesc = trophyGoal(activeTier);
 
         // currentVal from cat
@@ -3772,7 +4567,7 @@ class Game {
         const isReadyToClaim = !earned && currentVal >= def.target;
         const progressPct = Math.min(100, Math.floor((currentVal / def.target) * 100));
 
-        const defName = t(`trophy_${def.id}_name`) || def.name;
+        const defName = txt(`trophy_${def.id}_name`, def.name);
         const defDesc = trophyGoal(def);
 
         const card = document.createElement('div');
@@ -3824,6 +4619,10 @@ class Game {
 
   resumeGame() {
     if (this.state !== 'PAUSED') return;
+    if (typeof document !== 'undefined' && document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    this.keys = {};
     const nextState = (this.isMerchantActive || (merchantModal && !merchantModal.classList.contains('hidden')))
       ? 'MERCHANT'
       : (this.prevStateBeforePause || 'PLAYING');
@@ -3848,8 +4647,62 @@ class Game {
     }
   }
 
+  switchWorkshopSubTab(subName = 'upgrades') {
+    this.activeWorkshopSubTab = subName;
+    const panels = {
+      upgrades: document.getElementById('workshop-panel-upgrades'),
+      pilots: document.getElementById('workshop-panel-pilots'),
+      mastery: document.getElementById('workshop-panel-mastery')
+    };
+    const btns = {
+      upgrades: document.getElementById('btn-workshop-sub-upgrades'),
+      pilots: document.getElementById('btn-workshop-sub-pilots'),
+      mastery: document.getElementById('btn-workshop-sub-mastery')
+    };
+    Object.keys(panels).forEach(k => {
+      if (panels[k]) panels[k].classList.toggle('hidden', k !== subName);
+      if (btns[k]) btns[k].classList.toggle('active', k === subName);
+    });
+    if (subName === 'upgrades') {
+      if (techContainer) techContainer.classList.remove('hidden');
+      this.renderTechUpgrades();
+    } else if (subName === 'mastery') {
+      this.renderMasteryTree();
+    }
+  }
+
+  bindHangarSubTabListeners() {
+    if (this._hangarSubTabsBound) return;
+    this._hangarSubTabsBound = true;
+    const augSub = document.getElementById('tab-btn-augments-sub');
+    if (augSub) augSub.addEventListener('click', () => { sounds.init(); sounds.playCardSelect(); this.switchHangarTab('augments'); });
+    const codexSub = document.getElementById('tab-btn-codex-sub');
+    if (codexSub) codexSub.addEventListener('click', () => { sounds.init(); sounds.playCardSelect(); this.switchHangarTab('codex'); });
+
+    const wUp = document.getElementById('btn-workshop-sub-upgrades');
+    const wPi = document.getElementById('btn-workshop-sub-pilots');
+    const wMa = document.getElementById('btn-workshop-sub-mastery');
+    if (wUp) wUp.addEventListener('click', () => { sounds.init(); sounds.playCardSelect(); this.switchWorkshopSubTab('upgrades'); });
+    if (wPi) wPi.addEventListener('click', () => { sounds.init(); sounds.playCardSelect(); this.switchWorkshopSubTab('pilots'); });
+    if (wMa) wMa.addEventListener('click', () => { sounds.init(); sounds.playCardSelect(); this.switchWorkshopSubTab('mastery'); });
+  }
+
   switchHangarTab(tabName = 'skins') {
     this.activeHangarTab = tabName;
+    this.bindHangarSubTabListeners();
+
+    const loadoutSubIds = ['augments', 'drones', 'trails', 'boosters'];
+    const archiveSubIds = ['codex', 'trophies'];
+
+    const loadoutSubBar = document.getElementById('hangar-loadout-subtabs');
+    const archiveSubBar = document.getElementById('hangar-archive-subtabs');
+    if (loadoutSubBar) loadoutSubBar.classList.toggle('hidden', !loadoutSubIds.includes(tabName));
+    if (archiveSubBar) archiveSubBar.classList.toggle('hidden', !archiveSubIds.includes(tabName));
+
+    const augSubBtn = document.getElementById('tab-btn-augments-sub');
+    if (augSubBtn) augSubBtn.classList.toggle('active', tabName === 'augments');
+    const codexSubBtn = document.getElementById('tab-btn-codex-sub');
+    if (codexSubBtn) codexSubBtn.classList.toggle('active', tabName === 'codex');
 
     const allTabs = [
       { id: 'skins', btn: tabBtnSkins, view: skinsContainer, render: () => this.renderHangarSkins() },
@@ -3858,6 +4711,7 @@ class Game {
       { id: 'boosters', btn: tabBtnBoosters, view: boostersContainer, render: () => this.renderHangarBoosters() },
       { id: 'tech', btn: tabBtnTech, view: techTabView, render: () => {
         if (techContainer) techContainer.classList.remove('hidden');
+        this.switchWorkshopSubTab(this.activeWorkshopSubTab || 'upgrades');
         this.renderTechUpgrades();
         this.renderMasteryTree();
       }},
@@ -3868,16 +4722,12 @@ class Game {
 
     allTabs.forEach(tab => {
       const isTarget = tab.id === tabName;
+      const isParentActive =
+        (tab.id === 'augments' && loadoutSubIds.includes(tabName)) ||
+        (tab.id === 'codex' && archiveSubIds.includes(tabName));
       if (tab.btn) {
-        if (isTarget) {
+        if (isTarget || isParentActive) {
           tab.btn.classList.add('active');
-          try {
-            const tabsContainer = tab.btn.parentElement;
-            if (tabsContainer && tabsContainer.clientWidth > 0) {
-              const targetScroll = tab.btn.offsetLeft - (tabsContainer.clientWidth / 2) + (tab.btn.clientWidth / 2);
-              tabsContainer.scrollTo({ left: Math.max(0, targetScroll), behavior: 'smooth' });
-            }
-          } catch(e) {}
         } else {
           tab.btn.classList.remove('active');
         }
@@ -3891,6 +4741,11 @@ class Game {
         }
       }
     });
+
+    const skinsModalAlias = document.getElementById('skins-modal');
+    if (skinsModalAlias) skinsModalAlias.classList.toggle('hidden', tabName !== 'skins');
+    const upgradesModalAlias = document.getElementById('upgrades-modal');
+    if (upgradesModalAlias) upgradesModalAlias.classList.toggle('hidden', tabName !== 'tech');
 
     const activeTabObj = allTabs.find(t => t.id === tabName);
     if (activeTabObj && typeof activeTabObj.render === 'function') {
@@ -3933,7 +4788,7 @@ class Game {
     if (!list.includes(normKey)) {
       list.push(normKey);
       localStorage.setItem('neon_discovered_evolutions', JSON.stringify(list));
-      const toastName = t('codex_title_' + normKey) || t('evo_' + normKey + '_name') || normKey;
+      const toastName = tSafe('codex_title_' + normKey) || tSafe('evo_' + normKey + '_name') || normKey;
       this.showToast(t('toast_unlocked_celebration', { name: toastName }), '#ffd700');
     }
   }
@@ -4017,37 +4872,28 @@ class Game {
       const item2IconSvg = this.getUpgradeSvg(r.item2) || getPixelIconSvg('energy', 'sm');
 
       const statusClass = isDiscovered ? 'discovered' : 'unknown';
-      const statusText = isDiscovered ? t('codex_discovered') : `<span class="codex-lock-icon"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="vertical-align:middle; margin-right:3px;"><rect x="2" y="4" width="6" height="5" fill="#94a3b8"/><path d="M3 4V2.5a2 2 0 0 1 4 0V4" stroke="#94a3b8" stroke-width="1.5" fill="none"/></svg></span> ${t('codex_undiscovered')}`;
-      const titleText = isDiscovered ? (t('codex_title_' + r.id) || r.id.toUpperCase()) : `??? ${t('codex_undiscovered')}`;
-      const item1Name = t('upg_' + r.item1 + '_name');
-      const item2Name = t('upg_' + r.item2 + '_name');
+      const statusText = isDiscovered ? t('codex_discovered') : t('codex_undiscovered');
+      const titleText = isDiscovered ? (tSafe('codex_title_' + r.id) || tSafe('evo_' + r.id + '_name') || r.id) : '???';
+      const item1Name = tSafe('upg_' + r.item1 + '_name') || r.item1;
+      const item2Name = tSafe('upg_' + r.item2 + '_name') || r.item2;
       const recipeFormula = `${item1Name} Lv.${r.item1Lvl} + ${item2Name} Lv.${r.item2Lvl}`;
 
       card.innerHTML = `
-        <div class="codex-icon-wrapper" style="border-color: ${isDiscovered ? r.color : 'rgba(255,255,255,0.2)'};">
+        <div class="codex-icon-wrapper" style="border-color: ${isDiscovered ? r.color : '#263449'};">
           ${evoIconSvg}
         </div>
         <div class="codex-entry-info">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-            <span class="codex-entry-name" style="color: ${isDiscovered ? r.color : '#94a3b8'};">${titleText}</span>
+            <span class="codex-entry-name" style="color: ${isDiscovered ? '#f1f5f9' : '#94a3b8'};">${titleText}</span>
             <span class="codex-entry-status ${statusClass}">${statusText}</span>
           </div>
           <div class="codex-recipe-row">
-            <div class="codex-mini-icon" title="${item1Name} Lv.${r.item1Lvl}">
-              ${item1IconSvg}
-            </div>
+            <div class="codex-mini-icon" title="${item1Name} Lv.${r.item1Lvl}">${item1IconSvg}</div>
             <span class="codex-recipe-plus">+</span>
-            <div class="codex-mini-icon" title="${item2Name} Lv.${r.item2Lvl}">
-              ${item2IconSvg}
-            </div>
-            <span class="codex-recipe-arrow">></span>
-            <div class="codex-mini-icon codex-mini-evo" style="border-color: ${isDiscovered ? r.color : 'rgba(255,255,255,0.2)'};" title="${isDiscovered ? titleText : '???'}">
-              ${evoIconSvg}
-            </div>
+            <div class="codex-mini-icon" title="${item2Name} Lv.${r.item2Lvl}">${item2IconSvg}</div>
+            <span class="codex-entry-recipe" style="color: ${isDiscovered ? '#ffbe0b' : '#64748b'}; margin-left:4px;">${recipeFormula}</span>
           </div>
-          <span class="codex-entry-recipe" style="color: ${isDiscovered ? '#ffbe0b' : '#64748b'};">${t('codex_recipe')} ${recipeFormula}</span>
-          <span class="codex-entry-desc">${isDiscovered ? t('codex_desc_' + r.id) : t('codex_recipe_hint')}</span>
-          ${isDiscovered ? `<div class="codex-entry-lore">${t('codex_lore_' + r.id)}</div>` : ''}
+          <span class="codex-entry-desc">${isDiscovered ? (tSafe('codex_desc_' + r.id) || tSafe('evo_' + r.id + '_desc') || '') : t('codex_recipe_hint')}</span>
         </div>
       `;
       codexGrid.appendChild(card);
@@ -4064,7 +4910,7 @@ class Game {
       COSMIC_RELICS.forEach(relic => {
         const isDiscovered = !!discoveredRelics[relic.id];
         const tierCfg = RELIC_TIERS[relic.tier] || RELIC_TIERS.rare;
-        const tierName = t(tierCfg.nameKey) || relic.tier.toUpperCase();
+        const tierName = tSafe(tierCfg.nameKey) || relic.tier.toUpperCase();
         const card = document.createElement('div');
         card.className = `relic-codex-card ${isDiscovered ? 'discovered' : 'locked'} tier-${relic.tier}`;
         card.style.borderColor = isDiscovered ? tierCfg.color : 'rgba(255, 255, 255, 0.12)';
@@ -4102,7 +4948,7 @@ class Game {
     }
   }
 
-  openHangar(targetSkinId) {
+  openHangar(targetSkinId, targetTab = null) {
     try { history.pushState({ modal: 'hangar' }, ''); } catch(e) {}
     this.state = 'MENU';
     if (startScreen) startScreen.classList.remove('hidden', 'launching');
@@ -4112,33 +4958,124 @@ class Game {
     }
     this.updateCrystalsDisplay();
     this.updateTrophiesBadge();
-    this.switchHangarTab(this.activeHangarTab || 'skins');
+    const tabToSwitch = targetTab || this.activeHangarTab || 'skins';
+    this.switchHangarTab(tabToSwitch);
+    analytics.logHangarOpen(tabToSwitch);
 
     if (hangarModal) hangarModal.classList.remove('hidden');
+    const skinsModalAlias = document.getElementById('skins-modal');
+    if (skinsModalAlias) skinsModalAlias.classList.remove('hidden');
+    const upgradesModalAlias = document.getElementById('upgrades-modal');
+    if (upgradesModalAlias) upgradesModalAlias.classList.toggle('hidden', tabToSwitch !== 'tech');
     if (this.updateDockActiveTab) this.updateDockActiveTab(0);
+    this.updateHangarStage2Guide();
+  }
+
+  ensureWelcomeBonusClaimed() {
+    if (localStorage.getItem('neon_welcome_claimed') === 'true') return false;
+    localStorage.setItem('neon_welcome_claimed', 'true');
+    localStorage.setItem('neon_ftue_welcomed', 'true');
+    this.totalCrystals = (this.totalCrystals || 0) + 500;
+    localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+    if (this.pilotStats) {
+      this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + 500;
+      this.savePilotStats();
+    }
+    this.updateCrystalsDisplay();
+    analytics.logFtueClaimed(500);
+    setTimeout(() => {
+      this.showToast(t('toast_welcome_bonus'), '#05ffa1');
+    }, 350);
+    return true;
+  }
+
+  hasAnyWorkshopOrSecondShipUpgrade() {
+    const hasSecondShip = Array.isArray(this.unlockedSkins) && this.unlockedSkins.length >= 2;
+    const tech = this.techUpgrades || {};
+    const hasTech = Object.values(tech).some(v => (Number(v) || 0) > 0);
+    return hasSecondShip || hasTech;
+  }
+
+  updateHangarStage2Guide() {
+    const btnHangarLaunch = document.getElementById('btn-hangar-launch');
+    if (!btnHangarLaunch) return;
+    const upgraded = this.hasAnyWorkshopOrSecondShipUpgrade();
+    const isEarlyStage = (this.unlockedLevel || 1) <= 2;
+    if (upgraded && isEarlyStage) {
+      if ((this.unlockedLevel || 1) >= 2) {
+        this.selectedLevel = 2;
+        localStorage.setItem('neon_selected_level', '2');
+        this.updateLevelDisplay();
+      }
+      btnHangarLaunch.classList.add('ftue-stage2-guide-glow', 'pulse');
+      btnHangarLaunch.innerHTML = `${getPixelIconSvg('rocket', 'sm')} <span>${t('hangar_launch_stage2')}</span>`;
+    } else {
+      btnHangarLaunch.classList.remove('ftue-stage2-guide-glow');
+      btnHangarLaunch.innerHTML = `${getPixelIconSvg('rocket', 'sm')} <span>${t('hangar_launch')}</span>`;
+    }
   }
 
   closeHangar() {
     this.state = 'MENU';
     if (hangarModal) hangarModal.classList.add('hidden');
+    const skinsModalAlias = document.getElementById('skins-modal');
+    if (skinsModalAlias) skinsModalAlias.classList.add('hidden');
+    const upgradesModalAlias = document.getElementById('upgrades-modal');
+    if (upgradesModalAlias) upgradesModalAlias.classList.add('hidden');
     if (startScreen) startScreen.classList.remove('hidden');
     if (this.updateDockActiveTab) this.updateDockActiveTab(2);
     this.updateMenuShipPreview();
     this.updateCrystalsDisplay();
   }
 
-  updateCrystalsDisplay() {
+  openWorkshop() {
+    this.openHangar(null, 'tech');
+  }
+
+  openSkinsModal(targetSkinId) {
+    this.openHangar(targetSkinId, 'skins');
+  }
+
+  openAugmentsModal() {
+    this.openHangar(null, 'augments');
+  }
+
+  openCodexModal() {
+    this.openHangar(null, 'codex');
+  }
+
+  setScreenShake(enabled) {
+    this.screenShakeEnabled = !!enabled;
+    localStorage.setItem('neon_screen_shake', this.screenShakeEnabled ? 'true' : 'false');
+  }
+
+  setTargetFps(fps) {
+    this.targetFps = Number(fps) || 60;
+    localStorage.setItem('neon_target_fps', this.targetFps.toString());
+  }
+
+  setQuickPickEnabled(enabled) {
+    this.quickPickEnabled = !!enabled;
+    localStorage.setItem('neon_quick_pick_enabled', this.quickPickEnabled ? 'true' : 'false');
+    const btnQuickSynergy = document.getElementById('btn-quick-synergy-pick');
+    if (btnQuickSynergy) btnQuickSynergy.classList.toggle('hidden', !this.quickPickEnabled);
+  }
+
+  updateCrystalsDisplay(isGameplayTick = false) {
     if (this.devMode) this.totalCrystals = 999999999;
     const displayText = this.devMode ? '∞ SINIRSIZ' : this.totalCrystals.toLocaleString();
     if (totalCrystalsDisplay) {
       totalCrystalsDisplay.textContent = displayText;
-      totalCrystalsDisplay.classList.remove('scale-punch');
-      void totalCrystalsDisplay.offsetWidth;
-      totalCrystalsDisplay.classList.add('scale-punch');
+      if (!isGameplayTick) {
+        totalCrystalsDisplay.classList.remove('scale-punch');
+        totalCrystalsDisplay.classList.add('scale-punch');
+      }
     }
-    if (hangarCrystalsVal) hangarCrystalsVal.textContent = displayText;
-    this.updateTechBadge();
-    this.updateAugmentsBadge();
+    if (hangarCrystalsVal && !isGameplayTick) hangarCrystalsVal.textContent = displayText;
+    if (!isGameplayTick) {
+      this.updateTechBadge();
+      this.updateAugmentsBadge();
+    }
   }
 
   updateTechBadge() {
@@ -4368,7 +5305,9 @@ class Game {
           }
           noteAdMiss(this, err);
           vibrate.medium();
-        }
+        },
+        window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+        'gameover_2x'
       );
     } else {
       this.showToast(t('toast_ad_not_ready'), '#ffbe0b');
@@ -4393,6 +5332,7 @@ class Game {
       window.showRewardedAd(
         (reward) => {
           this.victoryAdUsed = true;
+          this.runSawRewardedAd = true;
           this.totalCrystals += bonus;
           this.crystalsEarnedThisRun = (this.crystalsEarnedThisRun || 0) + bonus;
           if (this.pilotStats) {
@@ -4433,7 +5373,9 @@ class Game {
           }
           noteAdMiss(this, err);
           vibrate.medium();
-        }
+        },
+        window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+        'victory_2x'
       );
     } else {
       this.showToast(t('toast_ad_not_ready'), '#ffbe0b');
@@ -4460,6 +5402,7 @@ class Game {
       window.showRewardedAd(
         (reward) => {
           this.merchantAdUsed = true;
+          this.runSawRewardedAd = true;
           const isLucky = Math.random() < 0.28;
           const gain = isLucky ? 320 : 180;
           this.totalCrystals += gain;
@@ -4499,7 +5442,9 @@ class Game {
           }
           noteAdMiss(this, err);
           vibrate.medium();
-        }
+        },
+        window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+        'merchant_gold'
       );
     } else {
       this.showToast(t('toast_ad_not_ready'), '#ffbe0b');
@@ -4641,6 +5586,128 @@ class Game {
     if (sounds.playGemPickup) sounds.playGemPickup();
   }
 
+  getDailyAdCapState(key, cap = 5) {
+    const today = this.getLocalTodayStr ? this.getLocalTodayStr() : new Date().toISOString().slice(0, 10);
+    let bag = { date: today, counts: {} };
+    try {
+      const parsed = JSON.parse(localStorage.getItem('neon_daily_ad_caps') || 'null');
+      if (parsed && parsed.date === today && parsed.counts && typeof parsed.counts === 'object') {
+        bag = parsed;
+      }
+    } catch (e) {}
+    const count = Math.max(0, parseInt(bag.counts[key] || '0', 10) || 0);
+    return { date: today, count, cap, remaining: Math.max(0, cap - count) };
+  }
+
+  incrementDailyAdCap(key) {
+    const today = this.getLocalTodayStr ? this.getLocalTodayStr() : new Date().toISOString().slice(0, 10);
+    let bag = { date: today, counts: {} };
+    try {
+      const parsed = JSON.parse(localStorage.getItem('neon_daily_ad_caps') || 'null');
+      if (parsed && parsed.date === today && parsed.counts && typeof parsed.counts === 'object') {
+        bag = parsed;
+      }
+    } catch (e) {}
+    bag.counts[key] = (parseInt(bag.counts[key] || '0', 10) || 0) + 1;
+    try { localStorage.setItem('neon_daily_ad_caps', JSON.stringify(bag)); } catch (e) {}
+    return bag.counts[key];
+  }
+
+  updatePreRunOverclockUI() {
+    const btn = document.getElementById('btn-prerun-overclock');
+    const lbl = document.getElementById('prerun-overclock-label');
+    const badge = document.getElementById('prerun-overclock-badge');
+    if (!btn) return;
+    const capState = this.getDailyAdCapState('overclock', 4);
+    const isNoAds = localStorage.getItem('neon_no_ads') === 'true';
+    if (this.preRunOverclockArmed) {
+      btn.classList.add('armed');
+      btn.disabled = false;
+      if (lbl) lbl.textContent = t('prerun_overclock_armed');
+      if (badge) badge.textContent = 'READY';
+    } else if (capState.remaining <= 0) {
+      btn.classList.remove('armed');
+      btn.disabled = true;
+      if (lbl) lbl.textContent = t('prerun_overclock_btn');
+      if (badge) badge.textContent = `0/${capState.cap}`;
+    } else {
+      btn.classList.remove('armed');
+      btn.disabled = false;
+      if (lbl) lbl.textContent = t('prerun_overclock_btn');
+      if (badge) badge.textContent = isNoAds ? `${t('prerun_overclock_vip')} ${capState.remaining}/${capState.cap}` : `AD ${capState.remaining}/${capState.cap}`;
+    }
+  }
+
+  handlePreRunOverclockClick() {
+    if (this.preRunOverclockArmed) {
+      this.showToast(t('toast_overclock_already_armed'), '#05ffa1');
+      return;
+    }
+    const capState = this.getDailyAdCapState('overclock', 4);
+    if (capState.remaining <= 0) {
+      this.updatePreRunOverclockUI();
+      this.showToast(t('ad_daily_cap_reached'), '#ffbe0b');
+      return;
+    }
+    const armOverclock = () => {
+      this.preRunOverclockArmed = true;
+      this.incrementDailyAdCap('overclock');
+      this.updatePreRunOverclockUI();
+      sounds.playLevelUp();
+      vibrate.success();
+      this.showToast(t('toast_overclock_armed'), '#05ffa1');
+    };
+    const isNoAds = localStorage.getItem('neon_no_ads') === 'true';
+    if (isNoAds) {
+      armOverclock();
+      return;
+    }
+    if (!window.showRewardedAd) {
+      this.showToast(t('toast_ad_not_ready'), '#ffbe0b');
+      return;
+    }
+    const btn = document.getElementById('btn-prerun-overclock');
+    if (btn) btn.disabled = true;
+    window.showRewardedAd(
+      () => armOverclock(),
+      (err) => {
+        this.updatePreRunOverclockUI();
+        noteAdMiss(this, err);
+      },
+      window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+      'overclock'
+    );
+  }
+
+  startShipFullRunTrial(skinId) {
+    if (!this.skins || !this.skins[skinId]) return;
+    sounds.init();
+    sounds.playWarpDrive();
+    vibrate.success();
+    this.preTrialSkinId = this.currentSkinId;
+    this.isShipTrialRun = true;
+    this.trialSkinId = skinId;
+    this.currentSkinId = skinId;
+    if (hangarModal) hangarModal.classList.add('hidden');
+    this.startNewGame();
+    this.runSawRewardedAd = true;
+    const shipName = t('ship_' + skinId + '_name') || this.skins[skinId].name || skinId;
+    this.showToast(t('toast_ship_trial_started', { name: shipName }), this.skins[skinId].primary || '#00f0ff');
+  }
+
+  restoreShipTrialSkinIfNeeded() {
+    if (!this.isShipTrialRun) return;
+    const fallbackOwned = this.preTrialSkinId || localStorage.getItem('neon_equipped_skin') || 'cyberpunk';
+    if (this.skins && this.skins[fallbackOwned]) {
+      this.currentSkinId = fallbackOwned;
+      const idx = this.skinOrder ? this.skinOrder.indexOf(fallbackOwned) : -1;
+      if (idx >= 0) this.menuSkinIndex = idx;
+    }
+    this.isShipTrialRun = false;
+    this.trialSkinId = null;
+    this.preTrialSkinId = null;
+  }
+
   startShipTestFlight(skinId) {
     if (!this.skins || !this.skins[skinId]) return;
     sounds.init();
@@ -4720,10 +5787,29 @@ class Game {
     const isInspectedUnlocked = this.unlockedSkins.includes(inspected.id);
     const isInspectedEquipped = this.currentSkinId === inspected.id;
 
-    // 1. ÜST CANLI İNCELEME PODU (HOLOGRAPHIC INSPECTION PODIUM)
-    const showcase = document.createElement('div');
-    showcase.className = 'hangar-showcase';
+    const shipTiers = {
+      cyberpunk: 1,
+      nexus: 2,
+      solar: 3,
+      toxic: 4,
+      vortex: 5,
+      phantom: 6,
+      chrono: 7
+    };
+    const inspectedTier = shipTiers[inspected.id] || 1;
 
+    // Equipped ship stats for live tactical comparison
+    const equippedId = this.currentSkinId || 'cyberpunk';
+    const equippedSkin = this.skins[equippedId] || this.skins.cyberpunk;
+    const equippedStars = this.getShipStars(equippedId);
+    const equippedStarMult = 1 + (equippedStars - 1) * 0.10;
+    const eqBaseStats = equippedSkin.stats || { dmg: 100, shield: 100, speed: 100, magnet: 100 };
+    const eqScaledDmg = Math.round(eqBaseStats.dmg * equippedStarMult);
+    const eqScaledShield = Math.round(eqBaseStats.shield * equippedStarMult);
+    const eqScaledSpeed = Math.round(eqBaseStats.speed * equippedStarMult);
+    const eqScaledMagnet = eqBaseStats.magnet;
+
+    // Inspected ship stats
     const shipStars = this.getShipStars(inspected.id);
     const starMult = 1 + (shipStars - 1) * 0.10;
     const baseStats = inspected.stats || { dmg: 100, shield: 100, speed: 100, magnet: 100 };
@@ -4737,6 +5823,28 @@ class Game {
     const speedPct = Math.min(100, Math.round((scaledSpeed / 180) * 100));
     const magnetPct = Math.min(100, Math.round((scaledMagnet / 160) * 100));
 
+    const formatDelta = (currentVal, eqVal) => {
+      if (isInspectedEquipped) return '';
+      const diff = currentVal - eqVal;
+      if (diff > 0) return `<span class="stat-compare-delta higher" title="${t('stat_compare_vs_equipped')}">+${diff}% ▲</span>`;
+      if (diff < 0) return `<span class="stat-compare-delta lower" title="${t('stat_compare_vs_equipped')}">${diff}% ▼</span>`;
+      return `<span class="stat-compare-delta equal" title="${t('stat_compare_vs_equipped')}">=</span>`;
+    };
+
+    const shipWeaponBadges = {
+      cyberpunk: t('ship_cyberpunk_badge') || t('ship_cyberpunk_title') || 'TWIN PLASMA LASER',
+      solar: t('ship_solar_badge') || t('ship_solar_title') || 'SOLAR PLASMA BOMB',
+      toxic: t('ship_toxic_badge') || t('ship_toxic_title') || 'CORROSIVE ACID CONE',
+      vortex: t('ship_vortex_badge') || t('ship_vortex_title') || 'SINGULARITY VORTEX',
+      phantom: t('ship_phantom_badge') || t('ship_phantom_title') || 'QUANTUM PHASE SHIELD',
+      chrono: t('ship_chrono_badge') || t('ship_chrono_title') || '3x GOLDEN CHAKRAM',
+      nexus: t('ship_nexus_badge') || t('ship_nexus_title') || 'ALLIANCE PHOENIX'
+    };
+
+    // 1. ÜST CANLI İNCELEME PODU (HOLOGRAPHIC INSPECTION PODIUM)
+    const showcase = document.createElement('div');
+    showcase.className = 'hangar-showcase';
+
     let actionBtnText = '';
     let actionBtnClass = '';
     if (isInspectedEquipped) {
@@ -4746,14 +5854,24 @@ class Game {
       actionBtnText = `${getPixelIconSvg('energy', 'sm')} <span>${t('btn_equip') || 'KUŞAN'}</span>`;
       actionBtnClass = 'btn-showcase-equip';
     } else {
-      const canAfford = this.totalCrystals >= inspected.cost;
-      const buyText = t('btn_buy_ship', { c: inspected.cost.toLocaleString() }) || `${inspected.cost.toLocaleString()} CR SATIN AL`;
-      actionBtnText = `${getPixelIconSvg(canAfford ? 'crystal' : 'lock', 'sm')} <span>${buyText}</span>`;
-      actionBtnClass = canAfford ? 'btn-showcase-buy' : 'btn-showcase-locked';
+      const isReferralOnly = inspected.id === 'nexus' || inspected.unpurchasable || inspected.cost === null;
+      if (isReferralOnly) {
+        actionBtnText = `${getPixelIconSvg('sparkles', 'sm')} <span>${t('hangar_nexus_unlock_btn') || 'ARKADAŞINI DAVET ET / KOD GİREREK AÇ'}</span>`;
+        actionBtnClass = 'btn-showcase-referral pulse';
+      } else {
+        const shipCost = inspected.cost || 0;
+        const canAfford = this.totalCrystals >= shipCost;
+        const buyText = t('btn_buy_ship', { c: shipCost.toLocaleString() }) || `${shipCost.toLocaleString()} CR SATIN AL`;
+        actionBtnText = `${getPixelIconSvg(canAfford ? 'crystal' : 'lock', 'sm')} <span>${buyText}</span>`;
+        actionBtnClass = canAfford ? 'btn-showcase-buy' : 'btn-showcase-locked';
+      }
     }
 
     showcase.innerHTML = `
       <div class="showcase-stage">
+        <button class="showcase-nav-arrow prev" type="button" aria-label="Previous Ship" title="${t('btn_prev_ship') || 'Önceki Gemi'}">
+          <svg viewBox="0 0 16 16" width="16" height="16"><polygon points="11,2 5,8 11,14" fill="currentColor"/></svg>
+        </button>
         <div class="showcase-glow-ring" style="border-color: ${inspected.primary}44; box-shadow: 0 0 30px ${inspected.primary}33;"></div>
         <div class="showcase-vessel-art">
           ${getShipPixelSvg(inspected.id, 76)}
@@ -4761,13 +5879,22 @@ class Game {
         <div class="showcase-pedestal">
           <div class="pedestal-line" style="background: linear-gradient(90deg, transparent, ${inspected.primary}, transparent);"></div>
         </div>
+        <button class="showcase-nav-arrow next" type="button" aria-label="Next Ship" title="${t('btn_next_ship') || 'Sonraki Gemi'}">
+          <svg viewBox="0 0 16 16" width="16" height="16"><polygon points="5,2 11,8 5,14" fill="currentColor"/></svg>
+        </button>
       </div>
 
       <div class="showcase-details">
         <div class="showcase-header-row">
           <div class="showcase-name-wrap">
-            <span class="showcase-title">${t('ship_' + inspected.id + '_name')}</span>
-            <span class="showcase-subtitle">${t('ship_' + inspected.id + '_title')}</span>
+            <div class="showcase-tier-badge-row">
+              <span class="showcase-tier-badge tier-${inspectedTier}">${t('ship_tier_' + inspectedTier)}</span>
+              ${inspected.id === 'nexus' ? `<span class="showcase-referral-tag">${t('hangar_referral')}</span>` : ''}
+              ${isInspectedEquipped ? `<span class="stat-compare-delta equal" style="margin-left:2px;">${t('stat_compare_equipped')}</span>` : ''}
+            </div>
+            <span class="showcase-title">${t('ship_' + inspected.id + '_name') || inspected.name}</span>
+            <span class="showcase-subtitle">${t('ship_' + inspected.id + '_title') || inspected.title}</span>
+            <span class="showcase-weapon-badge">${getPixelIconSvg('target', 'xs')} ${shipWeaponBadges[inspected.id] || 'STANDART LAZER'}</span>
           </div>
           <span class="showcase-status-badge ${isInspectedEquipped ? 'badge-equipped' : (isInspectedUnlocked ? 'badge-owned' : 'badge-locked')}" style="${isInspectedUnlocked && !isInspectedEquipped ? 'cursor:pointer; padding: 4px 10px; font-weight:800; border: 1px solid rgba(0, 240, 255, 0.4);' : ''}">
             ${isInspectedEquipped ? (t('status_equipped') || 'KUŞANILDI') : (isInspectedUnlocked ? `<svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="vertical-align:middle; margin-right:3px;"><path d="M5 0L1 6h4l-1 4 5-6H5l1-4z" fill="currentColor"/></svg>${t('btn_equip') || 'KUŞAN'}` : (t('status_locked') || 'KİLİTLİ'))}
@@ -4775,9 +5902,12 @@ class Game {
         </div>
 
         ${isInspectedUnlocked ? `
-        <div class="hangar-ship-star-row menu-ship-star-row" style="margin: 6px 0 8px 0; padding: 4px 8px; background: rgba(255,255,255,0.03); border-radius: 8px; border: 1px solid rgba(255,215,0,0.15); display: flex; align-items: center; justify-content: space-between;">
-          <div class="menu-ship-stars" title="${t('rank_rookie') || 'Gemi Rütbesi'}">
-            ${[1, 2, 3, 4, 5].map(s => `<span class="star-icon ${s <= shipStars ? 'active' : ''}">${s <= shipStars ? '★' : '☆'}</span>`).join('')}
+        <div class="hangar-ship-star-row menu-ship-star-row" style="margin: 6px 0 8px 0; padding: 6px 10px; background: rgba(255,255,255,0.03); border-radius: 8px; border: 1px solid rgba(255,215,0,0.18); display: flex; align-items: center; justify-content: space-between;">
+          <div class="star-rank-info">
+            <div class="menu-ship-stars" title="${t('rank_rookie') || 'Gemi Rütbesi'}">
+              ${[1, 2, 3, 4, 5].map(s => `<span class="star-icon ${s <= shipStars ? 'active' : ''}">${s <= shipStars ? '★' : '☆'}</span>`).join('')}
+            </div>
+            <span class="star-bonus-label">${shipStars >= 5 ? t('ship_star_maxed') : t('ship_star_next_bonus', { p: (shipStars * 10) })}</span>
           </div>
           <button class="btn-ship-starup btn-hangar-starup ${shipStars >= 5 ? 'maxed' : ''}" type="button" title="${t('starup_btn') || 'Yıldız Yükselt'}">
             <span class="starup-icon">★+</span>
@@ -4785,28 +5915,39 @@ class Game {
           </button>
         </div>` : ''}
 
+        ${(!isInspectedUnlocked && inspected.id === 'nexus') ? `
+        <div class="nexus-showcase-referral-banner">
+          <div class="nexus-referral-text">
+            <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 10 10"><path d="M5 0L1 6h4l-1 4 5-6H5l1-4z" fill="#00f0ff"/></svg>
+            <span>${t('hangar_nexus_unlock_cta')}</span>
+          </div>
+          <button class="btn-nexus-quick-referral pulse" type="button">
+            ${t('hangar_referral') || 'DAVET KODU İLE AÇ'}
+          </button>
+        </div>` : ''}
+
         <div class="showcase-perk-box" style="border-left-color: ${inspected.primary};">
           <div class="showcase-perk-title" style="color: ${inspected.primary};">
-            ${t('ship_' + inspected.id + '_perk_title')}
+            ${t('ship_' + inspected.id + '_perk_title') || inspected.perkTitle}
           </div>
-          <div class="showcase-perk-desc">${t('ship_' + inspected.id + '_perk_desc')}</div>
+          <div class="showcase-perk-desc">${t('ship_' + inspected.id + '_perk_desc') || inspected.perk}</div>
         </div>
 
         <div class="showcase-stats-grid">
           <div class="stat-bar-group">
-            <div class="stat-bar-label"><span>${t('stat_dmg')}</span><span class="stat-num">${scaledDmg}%</span></div>
+            <div class="stat-bar-label"><span>${t('stat_dmg')}</span><span class="stat-num">${scaledDmg}% ${formatDelta(scaledDmg, eqScaledDmg)}</span></div>
             <div class="stat-bar-track"><div class="stat-bar-fill fill-dmg" style="width: ${dmgPct}%;"></div></div>
           </div>
           <div class="stat-bar-group">
-            <div class="stat-bar-label"><span>${t('stat_shield')}</span><span class="stat-num">${scaledShield}%</span></div>
+            <div class="stat-bar-label"><span>${t('stat_shield')}</span><span class="stat-num">${scaledShield}% ${formatDelta(scaledShield, eqScaledShield)}</span></div>
             <div class="stat-bar-track"><div class="stat-bar-fill fill-shield" style="width: ${shieldPct}%;"></div></div>
           </div>
           <div class="stat-bar-group">
-            <div class="stat-bar-label"><span>${t('stat_speed')}</span><span class="stat-num">${scaledSpeed}%</span></div>
+            <div class="stat-bar-label"><span>${t('stat_speed')}</span><span class="stat-num">${scaledSpeed}% ${formatDelta(scaledSpeed, eqScaledSpeed)}</span></div>
             <div class="stat-bar-track"><div class="stat-bar-fill fill-speed" style="width: ${speedPct}%;"></div></div>
           </div>
           <div class="stat-bar-group">
-            <div class="stat-bar-label"><span>${t('stat_magnet')}</span><span class="stat-num">${scaledMagnet}%</span></div>
+            <div class="stat-bar-label"><span>${t('stat_magnet')}</span><span class="stat-num">${scaledMagnet}% ${formatDelta(scaledMagnet, eqScaledMagnet)}</span></div>
             <div class="stat-bar-track"><div class="stat-bar-fill fill-magnet" style="width: ${magnetPct}%;"></div></div>
           </div>
         </div>
@@ -4818,6 +5959,15 @@ class Game {
           <button class="showcase-test-btn" title="${t('test_flight_tooltip') || '15 Saniye Ücretsiz Test Sürüşü'}">
             ${t('btn_test_flight')}
           </button>
+          ${!isInspectedUnlocked ? (() => {
+            const trialCap = this.getDailyAdCapState('ship_trial', 2);
+            const isVip = localStorage.getItem('neon_no_ads') === 'true';
+            const disabledAttr = trialCap.remaining <= 0 ? 'disabled' : '';
+            const trialLbl = trialCap.remaining <= 0
+              ? t('btn_ship_trial_done')
+              : `${isVip ? t('btn_ship_trial_vip') : t('btn_ship_trial_ad')} (${trialCap.remaining}/${trialCap.cap})`;
+            return `<button class="showcase-trial-ad-btn" type="button" ${disabledAttr}>${trialLbl}</button>`;
+          })() : ''}
         </div>
       </div>
     `;
@@ -4854,11 +6004,85 @@ class Game {
       });
     }
 
+    const nexusQuickBtn = showcase.querySelector('.btn-nexus-quick-referral');
+    if (nexusQuickBtn) {
+      nexusQuickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.openReferralModal();
+      });
+    }
+
+    const prevArrow = showcase.querySelector('.showcase-nav-arrow.prev');
+    if (prevArrow) {
+      prevArrow.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sounds.init();
+        sounds.playCardSelect();
+        vibrate.light();
+        const curIdx = this.skinOrder.indexOf(this.inspectedSkinId);
+        const prevIdx = (curIdx - 1 + this.skinOrder.length) % this.skinOrder.length;
+        this.inspectedSkinId = this.skinOrder[prevIdx];
+        this.renderHangarSkins();
+      });
+    }
+
+    const nextArrow = showcase.querySelector('.showcase-nav-arrow.next');
+    if (nextArrow) {
+      nextArrow.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sounds.init();
+        sounds.playCardSelect();
+        vibrate.light();
+        const curIdx = this.skinOrder.indexOf(this.inspectedSkinId);
+        const nextIdx = (curIdx + 1) % this.skinOrder.length;
+        this.inspectedSkinId = this.skinOrder[nextIdx];
+        this.renderHangarSkins();
+      });
+    }
+
     const showcaseTestBtn = showcase.querySelector('.showcase-test-btn');
     if (showcaseTestBtn) {
       showcaseTestBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         this.startShipTestFlight(inspected.id);
+      });
+    }
+
+    const showcaseTrialAdBtn = showcase.querySelector('.showcase-trial-ad-btn');
+    if (showcaseTrialAdBtn) {
+      showcaseTrialAdBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sounds.init();
+        sounds.playCardSelect();
+        const trialCap = this.getDailyAdCapState('ship_trial', 2);
+        if (trialCap.remaining <= 0) {
+          this.showToast(t('ad_daily_cap_reached'), '#ffbe0b');
+          this.renderHangarSkins();
+          return;
+        }
+        const isVip = localStorage.getItem('neon_no_ads') === 'true';
+        if (isVip) {
+          this.incrementDailyAdCap('ship_trial');
+          this.startShipFullRunTrial(inspected.id);
+          return;
+        }
+        if (!window.showRewardedAd) {
+          this.showToast(t('toast_ad_not_ready'), '#ffbe0b');
+          return;
+        }
+        showcaseTrialAdBtn.disabled = true;
+        window.showRewardedAd(
+          () => {
+            this.incrementDailyAdCap('ship_trial');
+            this.startShipFullRunTrial(inspected.id);
+          },
+          (err) => {
+            this.renderHangarSkins();
+            noteAdMiss(this, err);
+          },
+          window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+          'ship_trial'
+        );
       });
     }
 
@@ -4894,7 +6118,9 @@ class Game {
             this.renderHangarSkins();
             this.updateMenuShipPreview();
           }
-        } else if (this.totalCrystals >= inspected.cost) {
+        } else if (inspected.id === 'nexus' || inspected.unpurchasable || inspected.cost === null) {
+          this.openReferralModal();
+        } else if (inspected.cost && this.totalCrystals >= inspected.cost) {
           const cost = inspected.cost;
           this.totalCrystals -= cost;
           localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
@@ -4903,6 +6129,7 @@ class Game {
           this.currentSkinId = inspected.id;
           localStorage.setItem('neon_current_skin', inspected.id);
           localStorage.setItem('neon_equipped_skin', inspected.id);
+          analytics.logShipUnlock(inspected.id, cost);
           
           // Görsel Altın/Kristal Harcama Patlaması Efekti
           this.triggerSpendingEffect(showcaseBtn, cost, 'KRİSTAL');
@@ -4910,15 +6137,21 @@ class Game {
           sounds.playLevelUp();
           this.showToast(t('toast_ship_bought', { name: t('ship_' + inspected.id + '_name') }), '#ffd700');
           this.updateCrystalsDisplay();
+          this.updateHangarStage2Guide();
 
           // Efektin ekranda hissedilmesi için pürüzsüz kısa gecikmeyle arayüzü güncelle
           setTimeout(() => {
             this.renderHangarSkins();
             this.updateMenuShipPreview();
+            this.updateHangarStage2Guide();
           }, 320);
         } else {
-          vibrate.medium();
-          this.showToast(t('toast_short_cr', { n: (inspected.cost - this.totalCrystals).toLocaleString() }), '#ff0055');
+      if (inspected.id === 'nexus' || inspected.unpurchasable || inspected.cost === null) {
+            this.openReferralModal();
+            return;
+          }
+      vibrate.medium();
+          this.showToast(t('toast_short_cr', { n: ((inspected.cost || 0) - this.totalCrystals).toLocaleString() }), '#ff0055');
         }
       });
     }
@@ -4928,7 +6161,7 @@ class Game {
     // 2. ALT GEMİ SEÇİM GALERİSİ (SHIP ROSTER GALLERY)
     const gallerySection = document.createElement('div');
     gallerySection.className = 'hangar-gallery-section';
-    gallerySection.innerHTML = `<div class="gallery-section-title">${t('hangar_gallery', { u: this.unlockedSkins.length, t: Object.keys(this.skins).length })}</div>`;
+    gallerySection.innerHTML = `<div class="gallery-section-title">${t('hangar_ship_gallery_title', { u: this.unlockedSkins.length, t: Object.keys(this.skins).length })}</div>`;
 
     const galleryGrid = document.createElement('div');
     galleryGrid.className = 'hangar-gallery-grid';
@@ -4937,18 +6170,20 @@ class Game {
       const isUnlocked = this.unlockedSkins.includes(skin.id);
       const isEquipped = this.currentSkinId === skin.id;
       const isSelected = this.inspectedSkinId === skin.id;
+      const skinTier = shipTiers[skin.id] || 1;
 
       const card = document.createElement('div');
       card.className = `hangar-mini-card ${isSelected ? 'selected' : ''} ${isEquipped ? 'equipped' : ''} ${!isUnlocked ? 'locked' : ''}`;
 
       card.innerHTML = `
+        <span class="mini-card-tier-pip t${skinTier}">T${skinTier}</span>
         <div class="mini-card-art">
           ${getShipPixelSvg(skin.id, 44)}
         </div>
         <div class="mini-card-info">
-          <span class="mini-card-title">${t('ship_' + skin.id + '_name')}${isUnlocked ? ` <span style="color:#ffd700;font-size:11px;font-weight:700;">★${this.getShipStars(skin.id)}</span>` : ''}</span>
+          <span class="mini-card-title">${t('ship_' + skin.id + '_name') || skin.name}${isUnlocked ? ` <span style="color:#ffd700;font-size:11px;font-weight:700;">★${this.getShipStars(skin.id)}</span>` : ''}</span>
           <span class="mini-card-tag ${isEquipped ? 'tag-eq' : (isUnlocked ? 'tag-un' : 'tag-lock')}">
-            ${isEquipped ? t('status_equipped') : (isUnlocked ? t('status_owned') : `${skin.cost} CR`)}
+            ${isEquipped ? t('status_equipped') : (isUnlocked ? t('status_owned') : ((skin.id === 'nexus' || skin.unpurchasable || skin.cost === null) ? (t('hangar_referral') || 'DAVET') : `${skin.cost} CR`))}
           </span>
         </div>
       `;
@@ -4957,8 +6192,9 @@ class Game {
         sounds.init();
         sounds.playCardSelect();
         vibrate.light();
+        const wasAlreadyInspected = this.inspectedSkinId === skin.id;
         this.inspectedSkinId = skin.id;
-        if (isUnlocked && !isEquipped) {
+        if (isUnlocked && !isEquipped && wasAlreadyInspected) {
           this.currentSkinId = skin.id;
           localStorage.setItem('neon_current_skin', skin.id);
           localStorage.setItem('neon_equipped_skin', skin.id);
@@ -4967,6 +6203,14 @@ class Game {
         }
         this.renderHangarSkins();
       });
+
+      if (isSelected) {
+        setTimeout(() => {
+          try {
+            card.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+          } catch (e) {}
+        }, 50);
+      }
 
       galleryGrid.appendChild(card);
     });
@@ -4979,10 +6223,86 @@ class Game {
     if (!dronesContainer) return;
     dronesContainer.innerHTML = '';
 
+    const getDroneSvg = (droneId, color) => {
+      const uid = `dr_${droneId}`;
+      const wrap = (inner) => `<svg viewBox="0 0 48 48" width="46" height="46" class="hangar-hq-svg">
+        <defs>
+          <radialGradient id="${uid}_bg" cx="50%" cy="45%" r="55%">
+            <stop offset="0%" stop-color="${color}" stop-opacity="0.34"/>
+            <stop offset="70%" stop-color="${color}" stop-opacity="0.08"/>
+            <stop offset="100%" stop-color="#050b18" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <circle cx="24" cy="24" r="22" fill="url(#${uid}_bg)"/>
+        <circle cx="24" cy="24" r="20" fill="none" stroke="${color}" stroke-opacity="0.28" stroke-width="1" stroke-dasharray="4 3"/>
+        ${inner}
+      </svg>`;
+      switch (droneId) {
+        case 'striker':
+          return wrap(`
+            <path d="M24 6 L38 18 L34 38 L24 33 L14 38 L10 18 Z" fill="#0c1b33" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M24 9 L33 18 L30 32 L24 28 L18 32 L15 18 Z" fill="${color}" fill-opacity="0.22"/>
+            <rect x="8" y="16" width="4" height="14" rx="1.5" fill="${color}"/>
+            <rect x="36" y="16" width="4" height="14" rx="1.5" fill="${color}"/>
+            <line x1="24" y1="4" x2="24" y2="14" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="24" cy="22" r="5.5" fill="${color}"/>
+            <circle cx="24" cy="22" r="2.6" fill="#ffffff"/>
+          `);
+        case 'missile':
+          return wrap(`
+            <rect x="11" y="13" width="26" height="22" rx="6" fill="#1e1508" stroke="${color}" stroke-width="2"/>
+            <path d="M15 7 L18 13 L12 13 Z" fill="#ff0055"/>
+            <path d="M24 5 L28 13 L20 13 Z" fill="#ffd700"/>
+            <path d="M33 7 L36 13 L30 13 Z" fill="#ff0055"/>
+            <rect x="14" y="17" width="6" height="10" rx="2" fill="${color}" fill-opacity="0.75"/>
+            <rect x="28" y="17" width="6" height="10" rx="2" fill="${color}" fill-opacity="0.75"/>
+            <circle cx="24" cy="24" r="4" fill="#ffffff"/>
+            <circle cx="24" cy="24" r="2" fill="#ff3d00"/>
+          `);
+        case 'medic':
+          return wrap(`
+            <polygon points="24,6 39,15 39,33 24,42 9,33 9,15" fill="#06211a" stroke="${color}" stroke-width="2"/>
+            <rect x="20.5" y="13" width="7" height="22" rx="2" fill="${color}"/>
+            <rect x="13" y="20.5" width="22" height="7" rx="2" fill="${color}"/>
+            <rect x="22" y="15" width="4" height="18" rx="1" fill="#ffffff" fill-opacity="0.85"/>
+            <rect x="15" y="22" width="18" height="4" rx="1" fill="#ffffff" fill-opacity="0.85"/>
+          `);
+        case 'tesla':
+          return wrap(`
+            <circle cx="24" cy="24" r="11" fill="#1b0a2e" stroke="${color}" stroke-width="2"/>
+            <path d="M26 5 L18 22 L25 22 L20 42 L31 23 L24 23 Z" fill="#ffffff" stroke="${color}" stroke-width="1.2" stroke-linejoin="round"/>
+            <path d="M8 20 Q14 14 19 18 M29 30 Q34 34 40 28" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/>
+          `);
+        case 'clone':
+          return wrap(`
+            <path d="M24 6 L39 36 L29 30 L24 37 L19 30 L9 36 Z" fill="#0d1b38" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M24 11 L32 28 L24 25 L16 28 Z" fill="${color}" fill-opacity="0.45"/>
+            <polygon points="24,14 27,23 24,21 21,23" fill="#ffffff"/>
+            <circle cx="24" cy="31" r="2.8" fill="#ffd700"/>
+          `);
+        case 'twin':
+          return wrap(`
+            <path d="M15 9 L22 18 L20 35 L10 35 L8 18 Z" fill="#082032" stroke="${color}" stroke-width="1.8"/>
+            <path d="M33 9 L40 18 L38 35 L28 35 L26 18 Z" fill="#082032" stroke="${color}" stroke-width="1.8"/>
+            <line x1="20" y1="22" x2="28" y2="22" stroke="${color}" stroke-width="2" stroke-dasharray="2 2"/>
+            <circle cx="15" cy="21" r="3" fill="${color}"/>
+            <circle cx="15" cy="21" r="1.4" fill="#ffffff"/>
+            <circle cx="33" cy="21" r="3" fill="${color}"/>
+            <circle cx="33" cy="21" r="1.4" fill="#ffffff"/>
+          `);
+        default:
+          return wrap(`
+            <polygon points="24,8 37,16 37,32 24,40 11,32 11,16" fill="#0c1b33" stroke="${color}" stroke-width="2"/>
+            <circle cx="24" cy="24" r="6" fill="${color}"/>
+            <circle cx="24" cy="24" r="2.5" fill="#ffffff"/>
+          `);
+      }
+    };
+
     const banner = document.createElement('div');
     banner.className = 'hangar-section-banner';
     banner.innerHTML = `
-      <div class="banner-badge">${t('drone_banner')}</div>
+      <div class="banner-badge"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="#05ffa1" stroke-width="2"/><circle cx="8" cy="8" r="2" fill="#05ffa1"/></svg> ${t('drone_banner')}</div>
       <div class="banner-hint">${t('drone_hint')}</div>
     `;
     dronesContainer.appendChild(banner);
@@ -5002,11 +6322,26 @@ class Game {
       const isUnlocked = currentLvl > 0;
       const isEquipped = this.equippedDroneId === drone.id && isUnlocked;
       const nextRank = currentLvl + 1;
-      const upgradeIsAd = isUnlocked && ! (currentLvl >= 5) && this.isAdRank(nextRank, 5);
+      const upgradeIsAd = isUnlocked && !(currentLvl >= 5) && this.isAdRank(nextRank, 5);
       const nextCost = upgradeCosts[nextRank] || 99999;
       const isMax = currentLvl >= 5;
       const adsNeed = drone.adsRequired || 0;
       const adsHave = adsNeed ? this.getAdProgress('drone:' + drone.id) : 0;
+
+      const lvlMult = isUnlocked ? (1 + (currentLvl - 1) * 0.25) : 1;
+      const droneStats = {
+        striker: { isRepair: false, val: Math.round(8 * lvlMult), rate: '0.6s' },
+        missile: { isRepair: false, val: Math.round(28 * lvlMult), rate: '2.5s' },
+        medic: { isRepair: true, val: Math.round(6 * lvlMult), rate: '6.0s' },
+        tesla: { isRepair: false, val: Math.round(24 * lvlMult), rate: '2.8s' },
+        clone: { isRepair: false, val: Math.round(16 * lvlMult), rate: '0.9s' },
+        twin: { isRepair: false, val: Math.round(8 * lvlMult), rate: '0.6s' }
+      };
+      const curStats = droneStats[drone.id] || { isRepair: false, val: Math.round(10 * lvlMult), rate: '1.0s' };
+      const mainStatLabel = curStats.isRepair
+        ? `${t('stat_repair_short') || 'Repair'}: +${curStats.val}`
+        : `${t('drone_telemetry_dmg') || t('stat_dmg') || 'DMG'}: ${curStats.val}`;
+      const rateLabel = `${t('stat_rate_short') || 'Rate'}: ${curStats.rate}`;
 
       const card = document.createElement('div');
       card.className = `drone-bay-card ${isEquipped ? 'equipped' : ''} ${!isUnlocked ? 'locked' : ''}`;
@@ -5017,19 +6352,7 @@ class Game {
 
       card.innerHTML = `
         <div class="drone-dock-pad" style="border-color: ${drone.color}55; box-shadow: inset 0 0 12px ${drone.color}22;">
-          <svg viewBox="0 0 32 32" width="38" height="38">
-            ${drone.id === 'clone' ? `
-              <path d="M16 4 L26 26 L19 22 L16 26 L13 22 L6 26 Z" fill="${drone.color}" />
-              <rect x="15" y="11" width="2" height="6" fill="#ffffff" />
-            ` : `
-              <circle cx="16" cy="16" r="10" fill="none" stroke="${drone.color}" stroke-width="2"/>
-              <circle cx="16" cy="16" r="4" fill="${drone.color}"/>
-              <line x1="16" y1="2" x2="16" y2="6" stroke="${drone.color}" stroke-width="2"/>
-              <line x1="16" y1="26" x2="16" y2="30" stroke="${drone.color}" stroke-width="2"/>
-              <line x1="2" y1="16" x2="6" y2="16" stroke="${drone.color}" stroke-width="2"/>
-              <line x1="26" y1="16" x2="30" y2="16" stroke="${drone.color}" stroke-width="2"/>
-            `}
-          </svg>
+          ${getDroneSvg(drone.id, drone.color)}
         </div>
         <div class="drone-bay-info">
           <div class="drone-title-row">
@@ -5039,6 +6362,12 @@ class Game {
           <div class="drone-stars-ladder">
             <span class="px-star-row">${pixelPips(currentLvl, 5)}</span>
             <span style="font-size: 8.5px; color: #94a3b8; font-weight: 800; margin-left: 4px;">${isUnlocked ? (t('drone_lvl_short', { n: currentLvl }) || `LVL ${currentLvl}/5`) : t('status_locked')}</span>
+          </div>
+          <div class="drone-telemetry-row">
+            <span class="drone-stat-badge highlight">${mainStatLabel}</span>
+            <span class="drone-stat-badge">${rateLabel}</span>
+            <span class="drone-stat-badge">${roleText}</span>
+            ${!isMax && isUnlocked ? `<span class="drone-stat-badge bonus">+25% ${t('stat_power') || 'PWR'}</span>` : ''}
           </div>
           <div class="drone-desc">${droneDesc}</div>
         </div>
@@ -5074,7 +6403,7 @@ class Game {
               this.showToast(t('ad_progress_btn', { n: seen, m: adsNeed }), drone.color);
             }
             this.renderHangarDrones();
-          });
+          }, 'drone_unlock');
         } else if (this.totalCrystals >= drone.cost) {
           const cost = drone.cost;
           this.totalCrystals -= cost;
@@ -5083,12 +6412,13 @@ class Game {
           localStorage.setItem('neon_drone_levels', JSON.stringify(this.droneLevels));
           this.equippedDroneId = drone.id;
           localStorage.setItem('neon_equipped_drone', drone.id);
-          this.triggerSpendingEffect(equipBtn, cost, 'KRİSTAL');
+          this.triggerSpendingEffect(equipBtn || card, cost, t('hangar_crystals'));
           sounds.playLevelUp();
           this.showToast(t('toast_drone_join', { name: droneName }), '#ffd700');
           this.updateCrystalsDisplay();
-          setTimeout(() => this.renderHangarDrones(), 300);
+          this.renderHangarDrones();
         } else {
+          if (sounds && typeof sounds.playDenied === 'function') sounds.playDenied();
           vibrate.medium();
           this.showToast(t('toast_short_cr', { n: drone.cost - this.totalCrystals }), '#ff0055');
         }
@@ -5121,7 +6451,7 @@ class Game {
               vibrate.success();
               this.showToast(t('toast_drone_level', { name: droneName, n: currentLvl + 1 }), '#ffd700');
               this.renderHangarDrones();
-            });
+            }, 'drone_upgrade');
             return;
           }
           if (this.totalCrystals >= nextCost && currentLvl < 5) {
@@ -5129,6 +6459,7 @@ class Game {
             localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
             this.droneLevels[drone.id] = currentLvl + 1;
             localStorage.setItem('neon_drone_levels', JSON.stringify(this.droneLevels));
+            this.triggerSpendingEffect(upBtn, nextCost, t('hangar_crystals'));
             sounds.playLevelUp();
             vibrate.success();
             this.showToast(t('toast_drone_level', { name: droneName, n: currentLvl + 1 }), '#ffd700');
@@ -5149,11 +6480,84 @@ class Game {
     if (!trailsContainer) return;
     trailsContainer.innerHTML = '';
 
+    const getTrailSvg = (trailId, color) => {
+      const uid = `tr_${trailId}`;
+      const wrap = (inner) => `<svg viewBox="0 0 48 48" width="46" height="46" class="hangar-hq-svg">
+        <defs>
+          <radialGradient id="${uid}_bg" cx="50%" cy="55%" r="55%">
+            <stop offset="0%" stop-color="${color}" stop-opacity="0.36"/>
+            <stop offset="75%" stop-color="${color}" stop-opacity="0.08"/>
+            <stop offset="100%" stop-color="#050b18" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <circle cx="24" cy="24" r="22" fill="url(#${uid}_bg)"/>
+        ${inner}
+      </svg>`;
+      switch (trailId) {
+        case 'flame':
+          return wrap(`
+            <path d="M24 5 C29 14 36 19 34 31 C33 37 29 42 24 43 C19 42 15 37 14 31 C12 19 19 14 24 5 Z" fill="${color}" fill-opacity="0.9"/>
+            <path d="M24 13 C27 19 31 23 29 32 C28 36 26 39 24 40 C22 39 20 36 19 32 C17 23 21 19 24 13 Z" fill="#ffbe0b"/>
+            <path d="M24 21 C26 26 27 30 24 37 C21 30 22 26 24 21 Z" fill="#ffffff"/>
+          `);
+        case 'electric':
+          return wrap(`
+            <path d="M28 4 L12 23 L22 23 L18 44 L36 24 L25 24 Z" fill="${color}" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>
+            <path d="M10 14 L15 17 M34 32 L39 35 M35 12 L31 16" stroke="${color}" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="23" cy="23" r="3" fill="#ffffff"/>
+          `);
+        case 'toxic':
+          return wrap(`
+            <circle cx="24" cy="28" r="11" fill="${color}" fill-opacity="0.35" stroke="${color}" stroke-width="2"/>
+            <circle cx="17" cy="15" r="5.5" fill="${color}" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.2"/>
+            <circle cx="31" cy="13" r="4" fill="${color}" fill-opacity="0.7" stroke="#ffffff" stroke-width="1"/>
+            <circle cx="24" cy="28" r="5" fill="#d9f99d"/>
+            <circle cx="22" cy="26" r="2" fill="#ffffff"/>
+          `);
+        case 'rainbow':
+          return wrap(`
+            <path d="M10 42 L15 10 L18 10 L14 42 Z" fill="#ff0055"/>
+            <path d="M16 42 L19 8 L22 8 L20 42 Z" fill="#ffbe0b"/>
+            <path d="M22 42 L23 6 L26 6 L26 42 Z" fill="#05ffa1"/>
+            <path d="M28 42 L27 8 L30 8 L32 42 Z" fill="#00f0ff"/>
+            <path d="M34 42 L31 10 L34 10 L38 42 Z" fill="#bf5af2"/>
+            <polygon points="24,5 28,15 24,13 20,15" fill="#ffffff"/>
+          `);
+        case 'supernova':
+          return wrap(`
+            <circle cx="24" cy="24" r="15" fill="none" stroke="${color}" stroke-width="1.8" stroke-dasharray="5 3"/>
+            <polygon points="24,4 28,17 42,17 31,26 35,40 24,31 13,40 17,26 6,17 20,17" fill="${color}" stroke="#ffffff" stroke-width="1.4" stroke-linejoin="round"/>
+            <circle cx="24" cy="23" r="6" fill="#ffffff"/>
+          `);
+        case 'void':
+          return wrap(`
+            <circle cx="24" cy="24" r="16" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="9 4"/>
+            <circle cx="24" cy="24" r="11" fill="#050816" stroke="#e879f9" stroke-width="2"/>
+            <path d="M15 24 A9 9 0 0 1 33 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="24" cy="24" r="4.5" fill="${color}"/>
+          `);
+        case 'spark':
+          return wrap(`
+            <path d="M24 5 L27 19 L41 22 L27 27 L24 41 L21 27 L7 22 L21 19 Z" fill="${color}" stroke="#ffd700" stroke-width="1.5" stroke-linejoin="round"/>
+            <circle cx="24" cy="22" r="4" fill="#ffffff"/>
+            <circle cx="13" cy="12" r="2" fill="#ffd700"/>
+            <circle cx="36" cy="34" r="2" fill="#ffd700"/>
+          `);
+        default:
+          return wrap(`
+            <path d="M16 42 L14 14 L20 14 L18 42 Z" fill="${color}" fill-opacity="0.85"/>
+            <path d="M30 42 L28 14 L34 14 L32 42 Z" fill="${color}" fill-opacity="0.85"/>
+            <path d="M21 38 L22 10 L26 10 L27 38 Z" fill="#ffffff" fill-opacity="0.9"/>
+            <polygon points="24,5 30,15 24,13 18,15" fill="#ffffff"/>
+          `);
+      }
+    };
+
     const banner = document.createElement('div');
     banner.className = 'hangar-section-banner';
     banner.style.gridColumn = '1 / -1';
     banner.innerHTML = `
-      <div class="banner-badge">${t('trail_banner')}</div>
+      <div class="banner-badge"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 16 16"><path d="M4 14l4-12 4 12-4-3z" fill="#ff5500"/></svg> ${t('trail_banner')}</div>
       <div class="banner-hint">${t('trail_hint')}</div>
     `;
     trailsContainer.appendChild(banner);
@@ -5181,14 +6585,7 @@ class Game {
 
       card.innerHTML = `
         <div class="trail-chamber-art" style="box-shadow: inset 0 0 16px ${tr.color}33;">
-          <svg viewBox="0 0 32 32" width="40" height="40">
-            <line x1="8" y1="28" x2="8" y2="4" stroke="${tr.color}" stroke-width="3.5" stroke-linecap="round"/>
-            <line x1="24" y1="28" x2="24" y2="4" stroke="${tr.color}" stroke-width="3.5" stroke-linecap="round"/>
-            <circle cx="8" cy="10" r="2.5" fill="#ffffff"/>
-            <circle cx="24" cy="10" r="2.5" fill="#ffffff"/>
-            <circle cx="16" cy="18" r="4" fill="${tr.color}" opacity="0.85"/>
-            <circle cx="16" cy="12" r="2" fill="#ffffff" opacity="0.9"/>
-          </svg>
+          ${getTrailSvg(tr.id, tr.color)}
         </div>
         <span class="trail-card-title">${trailName}</span>
         <span class="trail-card-desc">${trailDesc}</span>
@@ -5218,7 +6615,7 @@ class Game {
               this.showToast(t('ad_progress_btn', { n: seen, m: tr.adsRequired }), tr.color);
             }
             this.renderHangarTrails();
-          });
+          }, 'trail_unlock');
         } else if (this.totalCrystals >= tr.cost) {
           const cost = tr.cost;
           this.totalCrystals -= cost;
@@ -5228,12 +6625,13 @@ class Game {
           this.equippedTrailId = tr.id;
           localStorage.setItem('neon_equipped_trail', tr.id);
           const btn = card.querySelector('.trail-card-btn') || card;
-          this.triggerSpendingEffect(btn, cost, 'KRİSTAL');
+          this.triggerSpendingEffect(btn, cost, t('hangar_crystals'));
           sounds.playLevelUp();
           this.showToast(t('toast_trail_unlock', { name: trailName }), '#ffd700');
           this.updateCrystalsDisplay();
-          setTimeout(() => this.renderHangarTrails(), 300);
+          this.renderHangarTrails();
         } else {
+          if (sounds && typeof sounds.playDenied === 'function') sounds.playDenied();
           vibrate.medium();
           this.showToast(t('toast_short_cr', { n: tr.cost - this.totalCrystals }), '#ff0055');
         }
@@ -5241,6 +6639,28 @@ class Game {
 
       trailsContainer.appendChild(card);
     });
+  }
+
+  getArmedBoosters() {
+    try {
+      const raw = localStorage.getItem('neon_boost_armed');
+      if (raw) return JSON.parse(raw);
+    } catch (e) {}
+    return {
+      revive: true,
+      damage: true,
+      magnet: true,
+      overdrive: true,
+      reroll: true,
+      crystal: true,
+      shield: true
+    };
+  }
+
+  setArmedBooster(id, armed) {
+    const current = this.getArmedBoosters();
+    current[id] = !!armed;
+    localStorage.setItem('neon_boost_armed', JSON.stringify(current));
   }
 
   getBoostersCatalog() {
@@ -5251,91 +6671,99 @@ class Game {
     const rerolls = parseInt(localStorage.getItem('neon_boost_rerolls') || '0', 10);
     const crystal = parseInt(localStorage.getItem('neon_boost_crystal') || '0', 10);
     const shield = parseInt(localStorage.getItem('neon_boost_shield') || '0', 10);
+    const armedState = this.getArmedBoosters();
 
     return [
       {
         id: 'revive',
-        name: 'ACİL DURUM DİRİLME',
-        tag: '+1 CAN YEDEĞİ',
+        name: t('boost_revive_name'),
+        tag: t('boost_revive_tag'),
         icon: `<svg viewBox="0 0 24 24" width="34" height="34"><path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z" fill="rgba(5,255,161,0.18)" stroke="#05ffa1" stroke-width="2"/><path d="M12 7v10M7 12h10" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/></svg>`,
-        desc: 'Gemi patladığında reklamsız anında dirilme hakkı depolar.',
+        desc: t('boost_revive_desc'),
         stock: revives,
         cost: 350,
         color: '#05ffa1',
         storageKey: 'neon_bonus_revives',
-        amount: 1
+        amount: 1,
+        armed: armedState.revive !== false
       },
       {
         id: 'damage',
-        name: 'PLAZMA SÜPERŞARJ',
-        tag: '+%25 SAF HASAR',
+        name: t('boost_damage_name'),
+        tag: t('boost_damage_tag'),
         icon: `<svg viewBox="0 0 24 24" width="34" height="34"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" fill="rgba(255,0,85,0.18)" stroke="#ff0055" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="#ffbe0b"/></svg>`,
-        desc: 'Sonraki oyunda tüm silahlara +%25 saf hasar bonusu sağlar.',
+        desc: t('boost_damage_desc'),
         stock: damageBuff,
         cost: 160,
         color: '#ff0055',
         storageKey: 'neon_boost_damage',
-        amount: 1
+        amount: 1,
+        armed: armedState.damage !== false
       },
       {
         id: 'magnet',
-        name: 'GRAVİTASYON VAKUMU',
-        tag: '+%80 ÇEKİM ALANI',
+        name: t('boost_magnet_name'),
+        tag: t('boost_magnet_tag'),
         icon: `<svg viewBox="0 0 24 24" width="34" height="34"><path d="M4 4v7a8 8 0 0 0 16 0V4h-4v7a4 4 0 0 1-8 0V4H4z" fill="rgba(168,85,247,0.18)" stroke="#a855f7" stroke-width="2"/><rect x="4" y="4" width="4" height="3" fill="#ff0055"/><rect x="16" y="4" width="4" height="3" fill="#00f0ff"/></svg>`,
-        desc: 'Sonraki oyunda kristal çekim menzilini +%80 artırır.',
+        desc: t('boost_magnet_desc'),
         stock: magnetBuff,
         cost: 140,
         color: '#a855f7',
         storageKey: 'neon_boost_magnet',
-        amount: 1
+        amount: 1,
+        armed: armedState.magnet !== false
       },
       {
         id: 'overdrive',
-        name: 'OVERDRIVE REAKTÖRÜ',
-        tag: '%50 HAZIR SÜPER GÜÇ',
+        name: t('boost_overdrive_name'),
+        tag: t('boost_overdrive_tag'),
         icon: `<svg viewBox="0 0 24 24" width="34" height="34"><polygon points="13,2 4,14 11,14 9,22 20,10 13,10" fill="#ffd700"/><circle cx="12" cy="12" r="10" fill="none" stroke="#ffd700" stroke-width="1.5" stroke-dasharray="3,3"/></svg>`,
-        desc: 'Sonraki oyuna %50 hazır Süper Güç barıyla başlatır.',
+        desc: t('boost_overdrive_desc'),
         stock: overdrive,
         cost: 200,
         color: '#ffd700',
         storageKey: 'neon_boost_overdrive',
-        amount: 1
+        amount: 1,
+        armed: armedState.overdrive !== false
       },
       {
         id: 'reroll',
-        name: 'TAKTİKSEL ZAR PAKETİ',
-        tag: '+2 KART YENİLEME',
+        name: t('boost_reroll_name'),
+        tag: t('boost_reroll_tag'),
         icon: `<svg viewBox="0 0 24 24" width="34" height="34"><rect x="3" y="3" width="18" height="18" rx="4" fill="rgba(56,189,248,0.18)" stroke="#38bdf8" stroke-width="2"/><circle cx="8" cy="8" r="1.8" fill="#ffffff"/><circle cx="16" cy="8" r="1.8" fill="#ffffff"/><circle cx="12" cy="12" r="1.8" fill="#00f0ff"/><circle cx="8" cy="16" r="1.8" fill="#ffffff"/><circle cx="16" cy="16" r="1.8" fill="#ffffff"/></svg>`,
-        desc: 'Seviye atlama kartlarını +2 kez ekstra yenileme hakkı verir.',
+        desc: t('boost_reroll_desc'),
         stock: rerolls,
         cost: 150,
         color: '#38bdf8',
         storageKey: 'neon_boost_rerolls',
-        amount: 2
+        amount: 2,
+        armed: armedState.reroll !== false
       },
       {
         id: 'crystal',
-        name: 'KRİSTAL RADAR SİNYALİ',
-        tag: '+%50 KRİSTAL KAZANCI',
+        name: t('boost_crystal_name'),
+        tag: t('boost_crystal_tag'),
         icon: `<svg viewBox="0 0 24 24" width="34" height="34"><polygon points="12,2 21,8 12,22 3,8" fill="rgba(191,90,242,0.2)" stroke="#bf5af2" stroke-width="2"/><line x1="3" y1="8" x2="21" y2="8" stroke="#ffffff" stroke-width="1.2"/></svg>`,
-        desc: 'Sonraki oyunda toplanan tüm kristallere kalıcı +%50 bonus.',
+        desc: t('boost_crystal_desc'),
         stock: crystal,
         cost: 250,
         color: '#bf5af2',
         storageKey: 'neon_boost_crystal',
-        amount: 1
+        amount: 1,
+        armed: armedState.crystal !== false
       },
       {
         id: 'shield',
-        name: 'AĞIR KALKAN JENERATÖRÜ',
-        tag: '+30 BAŞLANGIÇ KALKANI',
+        name: t('boost_shield_name'),
+        tag: t('boost_shield_tag'),
         icon: `<svg viewBox="0 0 24 24" width="34" height="34"><polygon points="12,2 22,7 22,17 12,22 2,17 2,7" fill="rgba(0,240,255,0.18)" stroke="#00f0ff" stroke-width="2"/><polygon points="12,6 18,9.5 18,14.5 12,18 6,14.5 6,9.5" fill="none" stroke="#ffffff" stroke-width="1.2"/></svg>`,
-        desc: 'Oyuna +30 ekstra enerji kalkanı ile tam korumalı başlatır.',
+        desc: t('boost_shield_desc'),
         stock: shield,
         cost: 180,
         color: '#00f0ff',
         storageKey: 'neon_boost_shield',
-        amount: 1
+        amount: 1,
+        armed: armedState.shield !== false
       }
     ];
   }
@@ -5347,10 +6775,75 @@ class Game {
     const banner = document.createElement('div');
     banner.className = 'hangar-section-banner';
     banner.innerHTML = `
-      <div class="banner-badge">${t('boost_banner')}</div>
+      <div class="banner-badge"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 16 16"><path d="M9 1L4 9h4l-2 6 7-8H9z" fill="#ffd700"/></svg> ${t('boost_banner')}</div>
       <div class="banner-hint">${t('boost_hint')}</div>
     `;
     boostersContainer.appendChild(banner);
+
+    if (!this.boosterBuyMult) this.boosterBuyMult = 1;
+    const mult = this.boosterBuyMult;
+    const armedState = this.getArmedBoosters();
+    const catalog = this.getBoostersCatalog();
+    const readyCount = catalog.filter(it => it.stock > 0 && armedState[it.id] !== false).length;
+
+    // Taktik Mühimmat Hızlı Kontrol Çubuğu (Toolbar)
+    const toolbar = document.createElement('div');
+    toolbar.className = 'booster-toolbar';
+    toolbar.innerHTML = `
+      <div class="booster-mult-group">
+        <span class="booster-mult-label">${t('booster_mult_buy') || 'BUY:'}</span>
+        <button type="button" class="booster-mult-btn ${mult === 1 ? 'active' : ''}" data-mult="1">1x</button>
+        <button type="button" class="booster-mult-btn ${mult === 3 ? 'active' : ''}" data-mult="3">3x</button>
+        <button type="button" class="booster-mult-btn ${mult === 5 ? 'active' : ''}" data-mult="5">5x</button>
+      </div>
+      <div class="booster-quick-actions">
+        <button type="button" class="booster-quick-btn btn-arm-all" title="${t('booster_arm_all_title') || 'Arm all available munitions'}">${t('booster_arm_all') || 'ARM ALL'}</button>
+        <button type="button" class="booster-quick-btn btn-disarm-all" title="${t('booster_disarm_all_title') || 'Store all munitions in reserves'}">${t('booster_disarm_all') || 'STORE ALL'}</button>
+        <span class="drone-stat-badge highlight" style="font-size:8.5px; padding:3px 6px;">${t('booster_ready_status', { n: readyCount, m: catalog.length })}</span>
+      </div>
+    `;
+
+    toolbar.querySelectorAll('.booster-mult-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sounds.init();
+        sounds.playCardSelect();
+        this.boosterBuyMult = parseInt(btn.dataset.mult, 10) || 1;
+        this.renderHangarBoosters();
+      });
+    });
+
+    const armAllBtn = toolbar.querySelector('.btn-arm-all');
+    if (armAllBtn) {
+      armAllBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sounds.init();
+        sounds.playCardSelect();
+        vibrate.light();
+        const allArmed = {};
+        catalog.forEach(item => { allArmed[item.id] = true; });
+        localStorage.setItem('neon_boost_armed', JSON.stringify(allArmed));
+        this.showToast(t('booster_all_armed'), '#05ffa1');
+        this.renderHangarBoosters();
+      });
+    }
+
+    const disarmAllBtn = toolbar.querySelector('.btn-disarm-all');
+    if (disarmAllBtn) {
+      disarmAllBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sounds.init();
+        sounds.playCardSelect();
+        vibrate.light();
+        const allDisarmed = {};
+        catalog.forEach(item => { allDisarmed[item.id] = false; });
+        localStorage.setItem('neon_boost_armed', JSON.stringify(allDisarmed));
+        this.showToast(t('booster_all_stored'), '#94a3b8');
+        this.renderHangarBoosters();
+      });
+    }
+
+    boostersContainer.appendChild(toolbar);
 
     const categoryChips = {
       revive: { tag: t('boost_revive_chip'), color: '#05ffa1' },
@@ -5362,14 +6855,27 @@ class Game {
       shield: { tag: t('boost_shield_chip'), color: '#00f0ff' }
     };
 
-    const catalog = this.getBoostersCatalog();
     catalog.forEach(item => {
       const card = document.createElement('div');
       card.className = 'booster-card';
-      const canAfford = this.totalCrystals >= item.cost;
+      const totalCost = item.cost * mult;
+      const totalAmount = item.amount * mult;
+      const canAfford = this.totalCrystals >= totalCost;
       const chip = categoryChips[item.id] || { tag: t('boost_banner'), color: item.color };
       const itemName = t('boost_' + item.id + '_name');
       const itemDesc = t('boost_' + item.id + '_desc');
+      const isItemArmed = armedState[item.id] !== false;
+
+      let statusPillHtml = '';
+      if (item.stock > 0) {
+        if (isItemArmed) {
+          statusPillHtml = `<span class="booster-status-pill armed" title="${t('booster_armed_hint')}"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10"><path d="M1 5l3 3 5-6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg> ${t('booster_status_active')}</span>`;
+        } else {
+          statusPillHtml = `<span class="booster-status-pill reserve" title="${t('booster_reserve_hint')}"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg> ${t('booster_status_reserve')}</span>`;
+        }
+      } else {
+        statusPillHtml = `<span class="booster-status-pill nostock">${t('booster_no_stock')}</span>`;
+      }
 
       card.innerHTML = `
         <div class="booster-art-pod" style="box-shadow: 0 0 14px ${item.color}33; border-color: ${item.color}44;">
@@ -5383,31 +6889,47 @@ class Game {
           <div class="booster-stock-indicator">
             <span class="booster-stock-led ${item.stock > 0 ? 'has-stock' : ''}"></span>
             <span style="color: ${item.stock > 0 ? '#05ffa1' : '#94a3b8'};">${t('boost_stock', { n: item.stock })}</span>
+            ${statusPillHtml}
           </div>
           <div class="booster-desc">${itemDesc}</div>
         </div>
         <button class="booster-buy-btn ${canAfford ? 'can-afford' : 'locked'}" type="button">
-          ${t('boost_buy', { a: item.amount, c: item.cost })}
+          +${totalAmount} (${totalCost.toLocaleString()} CR)
         </button>
       `;
+
+      const statusPill = card.querySelector('.booster-status-pill');
+      if (statusPill && item.stock > 0) {
+        statusPill.addEventListener('click', (e) => {
+          e.stopPropagation();
+          sounds.init();
+          sounds.playCardSelect();
+          vibrate.light();
+          const nextArmed = !isItemArmed;
+          this.setArmedBooster(item.id, nextArmed);
+          this.showToast(nextArmed ? t('booster_single_armed', { name: itemName }) : t('booster_single_stored', { name: itemName }), nextArmed ? '#05ffa1' : '#94a3b8');
+          this.renderHangarBoosters();
+        });
+      }
 
       const buyBtn = card.querySelector('.booster-buy-btn');
       if (buyBtn) {
         buyBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           sounds.init();
-          if (this.totalCrystals >= item.cost) {
-            const cost = item.cost;
-            this.totalCrystals -= cost;
+          if (this.totalCrystals >= totalCost) {
+            this.totalCrystals -= totalCost;
             localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
-            const newStock = item.stock + item.amount;
+            const newStock = item.stock + totalAmount;
             localStorage.setItem(item.storageKey, newStock.toString());
-            this.triggerSpendingEffect(buyBtn, cost, 'KRİSTAL');
-            this.showToast(t('toast_bought', { name: itemName, n: item.amount }), item.color);
+            // Satın alınan mühimmatı otomatik olarak uçuşa hazırla
+            this.setArmedBooster(item.id, true);
+            this.triggerSpendingEffect(buyBtn, totalCost, t('hangar_crystals'));
+            this.showToast(t('toast_bought', { name: itemName, n: totalAmount }), item.color);
             this.updateCrystalsDisplay();
-            setTimeout(() => this.renderHangarBoosters(), 300);
+            this.renderHangarBoosters();
           } else {
-            this.showToast(t('toast_need_cr', { n: item.cost }), '#ff0055');
+            this.showToast(t('toast_need_cr', { n: totalCost }), '#ff0055');
             vibrate.medium();
           }
         });
@@ -5454,10 +6976,13 @@ class Game {
       eq[slot] = id;
       try { localStorage.setItem('neon_equipped_augments', JSON.stringify(eq)); } catch(e) {}
       if (this.player) {
-        this.player.equippedAugments = eq;
+        this.player.equippedAugments = { ...eq };
       }
-      sounds.playEquip();
-      vibrate.light();
+      try {
+        if (sounds && typeof sounds.playEquip === 'function') sounds.playEquip();
+        else if (sounds && typeof sounds.playCardSelect === 'function') sounds.playCardSelect();
+      } catch(e) {}
+      if (typeof vibrate !== 'undefined' && vibrate.light) vibrate.light();
       this.updateAugmentsBadge();
       this.renderHangarAugments();
       this.showToast(t('toast_augment_equipped'), '#00f0ff');
@@ -5470,9 +6995,12 @@ class Game {
       eq[slot] = null;
       try { localStorage.setItem('neon_equipped_augments', JSON.stringify(eq)); } catch(e) {}
       if (this.player) {
-        this.player.equippedAugments = eq;
+        this.player.equippedAugments = { ...eq };
       }
-      sounds.playClick();
+      try {
+        if (sounds && typeof sounds.playClick === 'function') sounds.playClick();
+        else if (sounds && typeof sounds.playCardSelect === 'function') sounds.playCardSelect();
+      } catch(e) {}
       this.updateAugmentsBadge();
       this.renderHangarAugments();
     }
@@ -5521,7 +7049,7 @@ class Game {
       this.updateAugmentsBadge();
       const augName = t('aug_' + chosen.id + '_name') || chosen.name;
       if (typeof this.showToast === 'function') {
-        this.showToast(`[ŞEMA KEŞFEDİLDİ: ${augName}]`, '#00f0ff');
+        this.showToast(t('toast_blueprint_unlocked', { name: augName }), '#00f0ff');
       }
       return chosen.id;
     }
@@ -5595,15 +7123,52 @@ class Game {
 
     augmentsContainer.appendChild(slotsGrid);
 
+    const catalogHeader = document.createElement('div');
+    catalogHeader.style.display = 'flex';
+    catalogHeader.style.flexDirection = 'column';
+    catalogHeader.style.gap = '6px';
+    catalogHeader.style.margin = '10px 0 6px 0';
+
     const catalogTitle = document.createElement('div');
     catalogTitle.className = 'augment-catalog-title';
     catalogTitle.innerHTML = `<svg class="tab-icon" width="12" height="12" viewBox="0 0 16 16"><path d="M3 2h10v12H3z" fill="none" stroke="#00f0ff" stroke-width="1.8"/><path d="M6 5h4M6 8h4" stroke="#00f0ff" stroke-width="1.5"/></svg> ${t('augment_catalog_title')}`;
-    augmentsContainer.appendChild(catalogTitle);
+    catalogHeader.appendChild(catalogTitle);
+
+    if (!this.augmentActiveFilter) this.augmentActiveFilter = 'all';
+    const filterDefs = [
+      { key: 'all', label: t('augment_filter_all') || 'TUM CIPLER (12)' },
+      { key: 'offensive', label: t('augment_filter_offensive') || 'HUCUM (4)' },
+      { key: 'core', label: t('augment_filter_core') || 'CEKIRDEK (4)' },
+      { key: 'thruster', label: t('augment_filter_thruster') || 'ITKI (4)' }
+    ];
+    const augFilterBar = document.createElement('div');
+    augFilterBar.className = 'augment-filter-bar';
+    filterDefs.forEach(f => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `augment-filter-btn ${this.augmentActiveFilter === f.key ? 'active' : ''}`;
+      btn.textContent = f.label;
+      btn.addEventListener('click', () => {
+        sounds.init();
+        sounds.playCardSelect();
+        if (typeof vibrate !== 'undefined' && vibrate.light) vibrate.light();
+        this.augmentActiveFilter = f.key;
+        this.renderHangarAugments();
+      });
+      augFilterBar.appendChild(btn);
+    });
+    catalogHeader.appendChild(augFilterBar);
+    augmentsContainer.appendChild(catalogHeader);
 
     const catalogGrid = document.createElement('div');
     catalogGrid.className = 'augment-catalog-grid';
 
-    SHIP_AUGMENTS.forEach(aug => {
+    const filteredAugments = SHIP_AUGMENTS.filter(aug => {
+      if (!this.augmentActiveFilter || this.augmentActiveFilter === 'all') return true;
+      return aug.slot === this.augmentActiveFilter;
+    });
+
+    filteredAugments.forEach(aug => {
       const isUnlocked = unlocked.includes(aug.id);
       const isEquipped = Object.values(equipped).includes(aug.id);
 
@@ -5696,7 +7261,7 @@ class Game {
     return bag[key];
   }
 
-  playPurchaseAd(onDone) {
+  playPurchaseAd(onDone, placementName = 'shop_unlock') {
     if (this._adBusy) return;
     sounds.init();
     if (!window.showRewardedAd) {
@@ -5712,7 +7277,9 @@ class Game {
       (err) => {
         this._adBusy = false;
         noteAdMiss(this, err);
-      }
+      },
+      window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+      placementName
     );
   }
 
@@ -5890,6 +7457,7 @@ class Game {
     else if (sounds.playLevelUp) sounds.playLevelUp();
     if (typeof vibrate !== 'undefined' && vibrate.success) vibrate.success();
 
+    this.showToast(t('toast_tech_refund', { c: refundAmount.toLocaleString() }), '#ffd700');
     this.updateCrystalsDisplay();
     this.renderTechUpgrades();
   }
@@ -5905,6 +7473,93 @@ class Game {
         if (codexTabBtn) codexTabBtn.click();
       });
     }
+
+    // Workshop Power Matrix Telemetry HUD
+    const matrixHud = document.getElementById('workshop-matrix-hud');
+    if (matrixHud) {
+      const fullCatalog = this.getTechCatalog();
+      let totalLevels = 0;
+      let totalInvested = 0;
+      let activeNodes = 0;
+      fullCatalog.forEach(item => {
+        const lvl = this.techUpgrades[item.id] || 0;
+        if (lvl > 0) {
+          totalLevels += lvl;
+          activeNodes++;
+          if (item.isInfinite) {
+            for (let i = 0; i < lvl; i++) {
+              totalInvested += Math.round(item.baseCost * Math.pow(item.costMult || 1.15, i));
+            }
+          } else {
+            for (let i = 0; i < lvl; i++) {
+              totalInvested += (item.costs && item.costs[i]) || 0;
+            }
+          }
+        }
+      });
+
+      const dmgStep = TECH_WORKSHOP_CONFIG.damageBoost?.stepPct || 6;
+      const critStep = TECH_WORKSHOP_CONFIG.critChance?.stepPct || 3;
+      const cryStep = TECH_WORKSHOP_CONFIG.crystalBoost?.stepPct || 8;
+      const dmgPct = ((this.techUpgrades.damageBoost || 0) * dmgStep) + ((this.techUpgrades.overclock_damage || 0) * 3);
+      const defPct = (this.techUpgrades.overclock_defense || 0) * 3;
+      const shieldPts = (this.techUpgrades.shieldMax || 0) * (TECH_WORKSHOP_CONFIG.shieldMax?.stepFlat || 15);
+      const hullPts = (this.techUpgrades.hullMax || 0) * (TECH_WORKSHOP_CONFIG.hullMax?.stepFlat || 20);
+      const critPct = (this.techUpgrades.critChance || 0) * critStep;
+      const cryPct = ((this.techUpgrades.crystalBoost || 0) * cryStep) + ((this.techUpgrades.overclock_crystals || 0) * 5);
+      const revives = this.techUpgrades.phoenix || 0;
+      const magPts = (this.techUpgrades.magnet || 0) * (TECH_WORKSHOP_CONFIG.magnet?.stepFlat || 18);
+      const reactorPct = (this.techUpgrades.reactorCharge || 0) * (TECH_WORKSHOP_CONFIG.reactorCharge?.stepPct || 10);
+      const rerolls = this.techUpgrades.rerollCount || 0;
+
+      matrixHud.innerHTML = `
+        <div class="matrix-hud-header">
+          <div class="matrix-hud-title">
+            <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="2" fill="none" stroke="#bf5af2" stroke-width="2"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4" stroke="#bf5af2" stroke-width="1.5"/></svg>
+            <span>${t('workshop_total_power_level')}</span>
+            <span class="matrix-stat-chip">${t('workshop_active_nodes', { n: activeNodes })}</span>
+          </div>
+          <div class="matrix-hud-invested">
+            ${t('workshop_total_invested', { c: totalInvested.toLocaleString() })}
+          </div>
+        </div>
+        <div class="matrix-hud-stats-row">
+          ${dmgPct > 0 ? `<span class="matrix-stat-chip dmg">+${dmgPct}% ${t('stat_dmg')}</span>` : ''}
+          ${shieldPts > 0 ? `<span class="matrix-stat-chip shield">+${shieldPts} ${t('stat_shield')}</span>` : ''}
+          ${hullPts > 0 ? `<span class="matrix-stat-chip hull">+${hullPts} ${t('stat_hull_chip')}</span>` : ''}
+          ${critPct > 0 ? `<span class="matrix-stat-chip crit">+${critPct}% ${t('stat_crit_chip')}</span>` : ''}
+          ${cryPct > 0 ? `<span class="matrix-stat-chip cry">+${cryPct}% ${t('hangar_crystals')}</span>` : ''}
+          ${magPts > 0 ? `<span class="matrix-stat-chip magnet">+${magPts}px ${t('stat_magnet')}</span>` : ''}
+          ${reactorPct > 0 ? `<span class="matrix-stat-chip overclock">+${reactorPct}% ${t('stat_overdrive') || 'OVERDRIVE'}</span>` : ''}
+          ${rerolls > 0 ? `<span class="matrix-stat-chip utility">+${rerolls} ${t('stat_reroll_chip') || 'ZAR'}</span>` : ''}
+          ${revives > 0 ? `<span class="matrix-stat-chip overclock">+${revives} ${t('stat_revive_chip')}</span>` : ''}
+          ${defPct > 0 ? `<span class="matrix-stat-chip shield">+${defPct}% ${t('stat_def_chip')}</span>` : ''}
+          ${totalLevels === 0 ? `<span class="matrix-stat-chip" style="color:#64748b;">${t('workshop_empty_hint') || t('workshop_role')}</span>` : ''}
+        </div>
+      `;
+    }
+
+    // Workshop Filter Bar
+    if (!this.workshopActiveFilter) this.workshopActiveFilter = 'all';
+    const filterBar = document.getElementById('workshop-filter-bar');
+    if (filterBar) {
+      const filterBtns = filterBar.querySelectorAll('.workshop-filter-btn');
+      filterBtns.forEach(btn => {
+        const filterVal = btn.dataset.filter || 'all';
+        btn.classList.toggle('active', filterVal === this.workshopActiveFilter);
+        if (!btn._boundFilter) {
+          btn._boundFilter = true;
+          btn.addEventListener('click', () => {
+            sounds.init();
+            sounds.playCardSelect();
+            if (typeof vibrate !== 'undefined' && vibrate.light) vibrate.light();
+            this.workshopActiveFilter = filterVal;
+            this.renderTechUpgrades();
+          });
+        }
+      });
+    }
+
     if (!this.techBuyMult) this.techBuyMult = 1;
     const multBar = document.getElementById('tech-buy-mult-bar');
     if (multBar) {
@@ -5953,7 +7608,19 @@ class Game {
       return { count, totalCost };
     };
 
-    const catalog = this.getTechCatalog();
+    const filterCategories = {
+      combat: ['damageBoost', 'critChance', 'overclock_damage'],
+      defense: ['shieldMax', 'hullMax', 'phoenix', 'overclock_defense'],
+      utility: ['magnet', 'reactorCharge', 'crystalBoost', 'rerollCount', 'overclock_crystals'],
+      overclock: ['overclock_damage', 'overclock_defense', 'overclock_crystals']
+    };
+
+    const fullCatalog = this.getTechCatalog();
+    const catalog = fullCatalog.filter(item => {
+      if (!this.workshopActiveFilter || this.workshopActiveFilter === 'all') return true;
+      const allowed = filterCategories[this.workshopActiveFilter];
+      return allowed ? allowed.includes(item.id) : true;
+    });
     catalog.forEach(item => {
       const currentLvl = this.techUpgrades[item.id] || 0;
       const isMaxed = currentLvl >= item.maxLevel;
@@ -5976,10 +7643,15 @@ class Game {
         actionBtnHtml = `<button class="tech-ad-rank-btn">${t('ad_rank_btn')}</button>`;
       } else if (canAfford) {
         const multSuffix = buyCount > 1 ? ` (${buyCount}x)` : '';
-        actionBtnHtml = `<button class="tech-buy-btn">${t('tech_upgrade_cost', { c: nextCost })}${multSuffix}</button>`;
+        actionBtnHtml = `<button class="tech-buy-btn">${t('tech_upgrade_cost', { c: nextCost.toLocaleString() })}${multSuffix}</button>`;
       } else {
         const missing = nextCost - this.totalCrystals;
-        actionBtnHtml = `<button class="tech-ad-boost-btn pulse" title="${t('tech_ad_btn_title') || '+125 CR'}">${t('tech_missing_ad', { c: missing })}</button>`;
+        const techCap = this.getDailyAdCapState('tech_boost', 5);
+        if (techCap.remaining <= 0) {
+          actionBtnHtml = `<button class="tech-ad-boost-btn tech-ad-capped" disabled>${t('tech_ad_cap_done')}</button>`;
+        } else {
+          actionBtnHtml = `<button class="tech-ad-boost-btn pulse" title="${t('tech_ad_btn_title') || '+125 CR'}">${t('tech_missing_ad', { c: missing.toLocaleString() })} (${techCap.remaining}/5)</button>`;
+        }
       }
 
       let notchesHtml = '<div class="tech-led-track">';
@@ -6019,10 +7691,11 @@ class Game {
             this.playPurchaseAd(() => {
               this.techUpgrades[item.id] = (this.techUpgrades[item.id] || 0) + 1;
               this.saveTechUpgrades();
+              analytics.logTechUpgrade(item.id, this.techUpgrades[item.id], 0, true);
               sounds.playLevelUp();
               vibrate.success();
               this.renderTechUpgrades();
-            });
+            }, 'tech_unlock');
           });
         }
       } else if (canAfford) {
@@ -6035,31 +7708,42 @@ class Game {
             if (this.techUpgrades[item.id] >= 10) unlockPlayGamesAchievement('tech_master');
             localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
             this.saveTechUpgrades();
+            analytics.logTechUpgrade(item.id, this.techUpgrades[item.id], nextCost, false);
             sounds.playLevelUp();
             vibrate.success();
             this.updateCrystalsDisplay();
             this.renderTechUpgrades();
+            this.updateHangarStage2Guide();
           });
         }
       } else if (!isMaxed) {
         const adBtn = card.querySelector('.tech-ad-boost-btn');
-        if (adBtn) {
+        if (adBtn && !adBtn.disabled) {
           adBtn.addEventListener('click', () => {
             sounds.init();
             sounds.playCardSelect();
+            const techCap = this.getDailyAdCapState('tech_boost', 5);
+            if (techCap.remaining <= 0) {
+              this.showToast(t('ad_daily_cap_reached'), '#ffbe0b');
+              this.renderTechUpgrades();
+              return;
+            }
             if (window.showRewardedAd) {
               adBtn.disabled = true;
-              adBtn.textContent = 'REKLAM...';
+              adBtn.textContent = t('ad_still_loading') || '...';
               window.showRewardedAd(
                 () => {
+                  this.incrementDailyAdCap('tech_boost');
                   this.addGoldReward(125, true);
                   this.renderTechUpgrades();
-                  this.showToast('[KRİSTAL] +125 Kristal Yüklendi!', '#05ffa1');
+                  this.showToast(t('toast_ad_crystals_added'), '#05ffa1');
                 },
                 (err) => {
                   this.renderTechUpgrades();
                   noteAdMiss(this, err);
-                }
+                },
+                window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+                'tech_boost'
               );
             }
           });
@@ -6175,7 +7859,32 @@ class Game {
       sensBtns.forEach(btn => {
         btn.classList.toggle('active', Math.abs(Number(btn.getAttribute('data-sens')) - currentSens) < 0.05);
       });
+
+      const qpEnabled = localStorage.getItem('neon_quick_pick_enabled') !== 'false';
+      this.quickPickEnabled = qpEnabled;
+      const qpValEl = document.getElementById('quick-pick-setting-val');
+      if (qpValEl) {
+        qpValEl.textContent = qpEnabled ? (t('settings_on') || 'AÇIK') : (t('settings_off') || 'KAPALI');
+        qpValEl.style.color = qpEnabled ? '#00f0ff' : '#94a3b8';
+      }
+      const btnQpOn = document.getElementById('btn-quick-pick-on');
+      const btnQpOff = document.getElementById('btn-quick-pick-off');
+      if (btnQpOn) btnQpOn.classList.toggle('active', qpEnabled);
+      if (btnQpOff) btnQpOff.classList.toggle('active', !qpEnabled);
     };
+
+    const btnQpOnEl = document.getElementById('btn-quick-pick-on');
+    const btnQpOffEl = document.getElementById('btn-quick-pick-off');
+    if (btnQpOnEl) btnQpOnEl.addEventListener('click', () => {
+      sounds.init(); sounds.playCardSelect(); vibrate.light();
+      this.setQuickPickEnabled(true);
+      updateControlSettingsUI();
+    });
+    if (btnQpOffEl) btnQpOffEl.addEventListener('click', () => {
+      sounds.init(); sounds.playCardSelect(); vibrate.light();
+      this.setQuickPickEnabled(false);
+      updateControlSettingsUI();
+    });
 
     const offsetBtns = document.querySelectorAll('#touch-offset-presets .ctrl-preset-btn');
     offsetBtns.forEach(btn => {
@@ -6373,31 +8082,50 @@ class Game {
 
     const updateNoAdsUI = () => {
       const isNoAds = localStorage.getItem('neon_no_ads') === 'true';
+      if (!this.billingManager) this.billingManager = new BillingManager(this);
+      const billingAvailable = this.billingManager.isBillingAvailable();
       if (btnBuyNoAds) {
         if (isNoAds) {
+          btnBuyNoAds.disabled = false;
+          btnBuyNoAds.style.opacity = '1';
           btnBuyNoAds.classList.add('is-active');
           if (iconBuyNoAds) {
             iconBuyNoAds.innerHTML = '<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M10 2L4 8 2 6l-1 1 3 3 7-7z" fill="#05ffa1"/></svg>';
           }
           if (txtBuyNoAds) {
-            txtBuyNoAds.textContent = t('settings_no_ads_active') || 'KALKAN AKTİF';
+            txtBuyNoAds.textContent = t('settings_no_ads_active');
           }
           if (badgeNoAds) {
-            badgeNoAds.textContent = t('settings_no_ads_active') || 'AKTİF';
+            badgeNoAds.textContent = t('settings_no_ads_active');
             badgeNoAds.style.color = '#05ffa1';
             badgeNoAds.style.borderColor = 'rgba(5, 255, 161, 0.4)';
             badgeNoAds.style.background = 'rgba(5, 255, 161, 0.12)';
           }
+        } else if (!billingAvailable) {
+          btnBuyNoAds.disabled = true;
+          btnBuyNoAds.classList.remove('is-active', 'pulse');
+          btnBuyNoAds.style.opacity = '0.55';
+          if (txtBuyNoAds) {
+            txtBuyNoAds.textContent = t('billing_coming_soon');
+          }
+          if (badgeNoAds) {
+            badgeNoAds.textContent = t('billing_coming_soon');
+            badgeNoAds.style.color = '#94a3b8';
+            badgeNoAds.style.borderColor = 'rgba(148, 163, 184, 0.35)';
+            badgeNoAds.style.background = 'rgba(148, 163, 184, 0.1)';
+          }
         } else {
+          btnBuyNoAds.disabled = false;
+          btnBuyNoAds.style.opacity = '1';
           btnBuyNoAds.classList.remove('is-active');
           if (iconBuyNoAds) {
             iconBuyNoAds.innerHTML = '<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M5 0h2v12H5zM0 5h12v2H0z" fill="#050b18"/></svg>';
           }
           if (txtBuyNoAds) {
-            txtBuyNoAds.textContent = t('settings_no_ads_btn') || 'REKLAMLARI KALDIR • 49.99 ₺';
+            txtBuyNoAds.textContent = t('settings_no_ads_btn');
           }
           if (badgeNoAds) {
-            badgeNoAds.textContent = t('settings_no_ads_badge') || 'KALICI';
+            badgeNoAds.textContent = t('settings_no_ads_badge');
             badgeNoAds.style.color = 'var(--accent-gold)';
             badgeNoAds.style.borderColor = 'rgba(255, 190, 11, 0.4)';
             badgeNoAds.style.background = 'rgba(255, 190, 11, 0.12)';
@@ -6407,55 +8135,199 @@ class Game {
     };
     this.updateNoAdsUI = updateNoAdsUI;
 
+    const updateStarterPackUI = () => {
+      const isStarterOwned = localStorage.getItem('neon_starter_pack_purchased') === 'true';
+      if (!this.billingManager) this.billingManager = new BillingManager(this);
+      const billingAvailable = this.billingManager.isBillingAvailable();
+      const btnEl = document.getElementById('btn-buy-starter-pack');
+      const txtEl = document.getElementById('txt-buy-starter-pack');
+      const badgeEl = document.getElementById('badge-starter-pack');
+      const cardEl = document.getElementById('starter-pack-card');
+      if (btnEl) {
+        if (isStarterOwned) {
+          btnEl.disabled = true;
+          btnEl.classList.remove('pulse');
+          btnEl.classList.add('is-owned');
+          btnEl.style.opacity = '0.65';
+          if (txtEl) txtEl.textContent = t('starter_pack_owned');
+          if (badgeEl) {
+            badgeEl.textContent = t('starter_pack_owned');
+            badgeEl.style.color = '#05ffa1';
+            badgeEl.style.borderColor = '#05ffa1';
+          }
+          if (cardEl) cardEl.classList.add('is-owned');
+        } else if (!billingAvailable) {
+          btnEl.disabled = true;
+          btnEl.classList.remove('pulse', 'is-owned');
+          btnEl.style.opacity = '0.55';
+          if (txtEl) txtEl.textContent = t('billing_coming_soon');
+          if (badgeEl) {
+            badgeEl.textContent = t('billing_coming_soon');
+            badgeEl.style.color = '#94a3b8';
+            badgeEl.style.borderColor = '#94a3b8';
+          }
+          if (cardEl) cardEl.classList.remove('is-owned');
+        } else {
+          btnEl.disabled = false;
+          btnEl.classList.add('pulse');
+          btnEl.classList.remove('is-owned');
+          btnEl.style.opacity = '1';
+          if (txtEl) txtEl.textContent = t('starter_pack_btn');
+          if (badgeEl) {
+            badgeEl.textContent = t('starter_pack_badge');
+            badgeEl.style.color = '#ffbe0b';
+            badgeEl.style.borderColor = '#ffbe0b';
+          }
+          if (cardEl) cardEl.classList.remove('is-owned');
+        }
+      }
+    };
+    this.updateStarterPackUI = updateStarterPackUI;
+
+    const btnBuyStarterPack = document.getElementById('btn-buy-starter-pack');
     if (btnBuyNoAds) {
       btnBuyNoAds.addEventListener('click', () => {
-        if (import.meta.env.PROD) return;
-        sounds.playCardSelect();
-        const isNoAds = localStorage.getItem('neon_no_ads') === 'true';
-        if (isNoAds) {
-          this.showToast(t('toast_no_ads_success') || 'Reklam kalkanı aktif! Geçiş reklamları engellendi.', '#05ffa1');
-          return;
-        }
+        this.purchaseNoAds();
+      });
+    }
 
-        // Satın alma işlemi (Yerel ve Firebase Analytics kaydı)
-        localStorage.setItem('neon_no_ads_purchased', 'true');
-        localStorage.setItem('neon_no_ads', 'true');
-        try {
-          analytics.logNoAdsPurchased();
-        } catch (e) {
-          console.warn('[NoAds] Analytics error:', e);
-        }
-        updateNoAdsUI();
-        if (sounds.playPowerup) sounds.playPowerup();
-        if (vibrate.success) vibrate.success();
-        this.showToast(t('toast_no_ads_success') || 'Reklam kalkanı aktif! Geçiş reklamları engellendi.', '#05ffa1');
+    if (btnBuyStarterPack) {
+      btnBuyStarterPack.addEventListener('click', () => {
+        this.purchaseStarterPack();
       });
     }
 
     if (btnRestoreNoAds) {
       btnRestoreNoAds.addEventListener('click', () => {
-        sounds.playCardSelect();
-        const hasPurchased = localStorage.getItem('neon_no_ads_purchased') === 'true';
-        if (hasPurchased) {
-          localStorage.setItem('neon_no_ads', 'true');
-          try {
-            analytics.logNoAdsPurchased();
-          } catch (e) {}
-          updateNoAdsUI();
-          if (vibrate.success) vibrate.success();
-          this.showToast(t('toast_restore_success') || 'VIP lisansı başarıyla doğrulandı!', '#05ffa1');
-        } else {
-          if (vibrate.medium) vibrate.medium();
-          this.showToast(t('toast_restore_not_found') || 'Bu cihazda kayıtlı bir VIP satın alımı bulunamadı.', '#ff5500');
-        }
+        this.restorePurchases();
       });
     }
 
     updateSettingsToggles();
     updateNoAdsUI();
+    updateStarterPackUI();
+  }
+
+  getNoAdsCrystalBonusMultiplier() {
+    return localStorage.getItem('neon_no_ads') === 'true' ? 1.20 : 1.0;
+  }
+
+  purchaseNoAds() {
+    if (!this.billingManager) this.billingManager = new BillingManager(this);
+    return this.billingManager.purchase('neon_no_ads');
+  }
+
+  purchaseStarterPack() {
+    if (!this.billingManager) this.billingManager = new BillingManager(this);
+    return this.billingManager.purchase('neon_starter_pack');
+  }
+
+  restorePurchases() {
+    if (!this.billingManager) this.billingManager = new BillingManager(this);
+    return this.billingManager.restorePurchases();
+  }
+
+  initMoreGamesModal() {
+    const moreGamesModal = document.getElementById('more-games-modal');
+    if (!moreGamesModal) return;
+
+    const btnMoreGames = document.getElementById('btn-more-games');
+    const btnSettingsMoreGames = document.getElementById('btn-settings-more-games');
+    const btnCloseX = document.getElementById('btn-more-games-close-x');
+    const btnClose = document.getElementById('btn-more-games-close');
+    const btnAll = document.getElementById('btn-more-games-all');
+    const installBtns = moreGamesModal.querySelectorAll('.btn-game-install');
+
+    const openMoreGames = () => {
+      const host = document.getElementById('app-container') || document.body;
+      if (moreGamesModal.parentElement !== host) {
+        host.appendChild(moreGamesModal);
+      }
+      moreGamesModal.style.position = 'fixed';
+      moreGamesModal.style.zIndex = '20000';
+      moreGamesModal.style.inset = '0';
+      try {
+        history.pushState({ modal: 'more_games' }, '');
+      } catch (e) {}
+      moreGamesModal.classList.remove('hidden');
+    };
+
+    const closeMoreGames = () => {
+      moreGamesModal.classList.add('hidden');
+    };
+
+    this.openMoreGamesModal = openMoreGames;
+    this.closeMoreGamesModal = closeMoreGames;
+
+    if (btnMoreGames) {
+      btnMoreGames.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        sounds.init();
+        sounds.playCardSelect();
+        vibrate.light?.();
+        openMoreGames();
+      });
+    }
+
+    if (btnSettingsMoreGames) {
+      btnSettingsMoreGames.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        sounds.init();
+        sounds.playCardSelect();
+        vibrate.light?.();
+        openMoreGames();
+      });
+    }
+
+    if (btnCloseX) {
+      btnCloseX.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        sounds.playCardSelect();
+        vibrate.light?.();
+        closeMoreGames();
+      });
+    }
+
+    if (btnClose) {
+      btnClose.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        sounds.playCardSelect();
+        vibrate.light?.();
+        closeMoreGames();
+      });
+    }
+
+    if (btnAll) {
+      btnAll.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        sounds.playCardSelect();
+        vibrate.light?.();
+        const target = btnAll.getAttribute('data-target') || 'market://developer?id=Kaunos+Games';
+        const fallback = btnAll.getAttribute('data-fallback') || 'https://play.google.com/store/apps/developer?id=Kaunos+Games';
+        openKaunosAppUrl(target, fallback, this);
+      });
+    }
+
+    installBtns.forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        sounds.playCardSelect();
+        vibrate.light?.();
+        const target = btn.getAttribute('data-target');
+        const fallback = btn.getAttribute('data-fallback');
+        openKaunosAppUrl(target, fallback, this);
+      });
+    });
   }
 
   // === TACTILE JUICE MICRO-INTERACTIONS ENGINE (1-6) ===
+
   initJuiceMicroInteractions() {
     if (typeof document === 'undefined') return;
 
@@ -6838,73 +8710,361 @@ class Game {
   }
 
   dismissTutorial() {
+    if (this._tutorialDismissed) return;
+    this._tutorialDismissed = true;
     const tut = document.getElementById('tutorial-overlay');
     if (tut && !tut.classList.contains('hidden')) {
-      tut.style.opacity = '0';
-      tut.style.transform = 'translate(-50%, -50%) scale(0.9)';
-      setTimeout(() => tut.classList.add('hidden'), 400);
-      localStorage.setItem('neon_tutorial_seen', 'true');
+      tut.classList.add('hidden');
     }
   }
 
   showTutorialIfNeeded() {
-    if (localStorage.getItem('neon_tutorial_seen') === 'true') return;
+    // Eski statik metin kutusunu gizli tut; yerine oyun içi diegetik rehberi (ftueGuide) başlat
     const tut = document.getElementById('tutorial-overlay');
-    if (tut) {
-      tut.style.opacity = '1';
-      tut.style.transform = 'translate(-50%, -50%) scale(1)';
-      tut.classList.remove('hidden');
-      setTimeout(() => this.dismissTutorial(), 9000);
+    if (tut) tut.classList.add('hidden');
+    this._tutorialDismissed = true;
+    this.initFtueGuide();
+  }
+
+  initFtueGuide() {
+    const alreadySeen = localStorage.getItem('neon_tutorial_seen') === 'true';
+    const isTouch = (typeof window !== 'undefined') && ('ontouchstart' in window || (navigator && navigator.maxTouchPoints > 0));
+    this.ftueGuide = {
+      active: !alreadySeen,
+      step: alreadySeen ? 'done' : 'move',
+      startX: this.player ? this.player.x : this.width / 2,
+      startY: this.player ? this.player.y : this.height * 0.8,
+      movedDist: 0,
+      xpCollected: 0,
+      ultPromptTimer: 0,
+      fadeAlpha: alreadySeen ? 0 : 1,
+      isTouch
+    };
+  }
+
+  updateFtueGuide(dt) {
+    const g = this.ftueGuide;
+    if (!g || !g.active || this.state !== 'PLAYING' || !this.player) return;
+
+    if (g.step === 'move') {
+      const dist = Math.hypot(this.player.x - g.startX, this.player.y - g.startY);
+      g.movedDist = Math.max(g.movedDist, dist);
+      if (g.movedDist >= 45) {
+        g.step = 'xp';
+        if (sounds && typeof sounds.playTactilePop === 'function') sounds.playTactilePop();
+      }
+    } else if (g.step === 'xp') {
+      if (g.xpCollected >= 2 || (this.player.level || 1) >= 2) {
+        g.step = 'wait_ult';
+        if (this.particles && typeof this.particles.spawnFloatingText === 'function') {
+          this.particles.spawnFloatingText(this.player.x, this.player.y - 44, t('ftue_xp_done'), '#05ffa1', 14);
+        }
+        if (sounds && typeof sounds.playRewardingChime === 'function') sounds.playRewardingChime(1.1);
+        localStorage.setItem('neon_tutorial_seen', 'true');
+      }
+    } else if (g.step === 'wait_ult') {
+      if ((this.player.feverCharge || 0) >= 100) {
+        g.step = 'ult';
+        g.ultPromptTimer = 300;
+      }
+    } else if (g.step === 'ult') {
+      g.ultPromptTimer = Math.max(0, g.ultPromptTimer - dt);
+      if (g.ultPromptTimer <= 0 || (this.player.feverCharge || 0) < 100) {
+        g.step = 'done';
+        g.active = false;
+      }
     }
   }
 
-  checkDailyMissionsReset() {
-    return this.initMissions();
+  drawFtueGuide(ctx) {
+    const g = this.ftueGuide;
+    if (!g || !g.active || this.state !== 'PLAYING' || !this.player) return;
+
+    const pulse = 0.55 + 0.45 * Math.sin((this.frames || 0) * 0.14);
+
+    if (g.step === 'move') {
+      const px = Math.round(this.player.x);
+      const py = Math.round(this.player.y);
+      const ringR = Math.round(38 + pulse * 8);
+
+      ctx.save();
+      // Gemi etrafında diegetik hareket halkası ve yön okları
+      ctx.strokeStyle = `rgba(0, 240, 255, ${(0.45 + pulse * 0.4).toFixed(2)})`;
+      ctx.lineWidth = 2;
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(px, py, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+
+      // 4 yön mikro okları
+      ctx.fillStyle = '#05ffa1';
+      const arrowOffset = ringR + 8;
+      // Sol / Sağ / Yukarı / Aşağı küçük piksel oklar
+      ctx.fillRect(px - arrowOffset - 4, py - 2, 6, 4);
+      ctx.fillRect(px + arrowOffset - 2, py - 2, 6, 4);
+      ctx.fillRect(px - 2, py - arrowOffset - 4, 4, 6);
+      ctx.fillRect(px - 2, py + arrowOffset - 2, 4, 6);
+
+      // Kısa tek satır etiket (metin duvarı yok, dar ekranda kenardan taşmaz)
+      const label = g.isTouch ? t('ftue_move_touch') : t('ftue_move_desktop');
+      ctx.font = '800 11px "Rajdhani", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const maxBoxW = Math.max(120, (this.width || 360) - 16);
+      const tw = Math.min(maxBoxW, ctx.measureText(label).width + 20);
+      const lx = Math.max(tw / 2 + 8, Math.min((this.width || 360) - tw / 2 - 8, px));
+      const by = Math.min((this.height || 640) - 28, py + ringR + 28);
+      ctx.fillStyle = 'rgba(3, 8, 22, 0.86)';
+      ctx.fillRect(Math.round(lx - tw / 2), Math.round(by - 12), Math.round(tw), 24);
+      ctx.strokeStyle = '#00f0ff';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(Math.round(lx - tw / 2), Math.round(by - 12), Math.round(tw), 24);
+      ctx.fillStyle = '#e2f8ff';
+      ctx.fillText(label, lx, by, Math.max(80, tw - 12));
+      ctx.restore();
+      return;
+    }
+
+    if (g.step === 'xp' && Array.isArray(this.gems) && this.gems.length > 0) {
+      let nearest = null;
+      let bestDist = Infinity;
+      for (let i = 0; i < this.gems.length; i++) {
+        const gem = this.gems[i];
+        if (!gem || gem.toRemove) continue;
+        const d = Math.hypot(gem.x - this.player.x, gem.y - this.player.y);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = gem;
+        }
+      }
+      if (!nearest) return;
+
+      const gx = Math.round(nearest.x);
+      const gy = Math.round(nearest.y);
+      ctx.save();
+      // Oyuncudan en yakın XP kristaline ince kesikli kılavuz çizgisi
+      ctx.strokeStyle = `rgba(5, 255, 161, ${(0.35 + pulse * 0.35).toFixed(2)})`;
+      ctx.lineWidth = 1.5;
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(Math.round(this.player.x), Math.round(this.player.y));
+      ctx.lineTo(gx, gy);
+      ctx.stroke();
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+
+      // Kristal etrafında hedef halkası
+      ctx.strokeStyle = '#05ffa1';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(gx, gy, Math.round(14 + pulse * 5), 0, Math.PI * 2);
+      ctx.stroke();
+
+      const label = t('ftue_collect_xp');
+      ctx.font = '800 10px "Rajdhani", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const maxBoxW = Math.max(100, (this.width || 360) - 16);
+      const tw = Math.min(maxBoxW, ctx.measureText(label).width + 16);
+      const ly = Math.max(76, gy - 26);
+      const lx = Math.max(tw / 2 + 8, Math.min((this.width || 360) - tw / 2 - 8, gx));
+      ctx.fillStyle = 'rgba(3, 8, 22, 0.88)';
+      ctx.fillRect(Math.round(lx - tw / 2), Math.round(ly - 10), Math.round(tw), 20);
+      ctx.strokeStyle = '#05ffa1';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(Math.round(lx - tw / 2), Math.round(ly - 10), Math.round(tw), 20);
+      ctx.fillStyle = '#05ffa1';
+      ctx.fillText(label, lx, ly, Math.max(70, tw - 10));
+      ctx.restore();
+      return;
+    }
+
+    if (g.step === 'ult') {
+      const label = t('ftue_ult_ready');
+      ctx.save();
+      ctx.font = '900 11px "Rajdhani", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const maxBoxW = Math.max(120, (this.width || 360) - 16);
+      const tw = Math.min(maxBoxW, ctx.measureText(label).width + 20);
+      const lx = Math.round((this.width || 360) / 2);
+      const ly = Math.round((this.height || 640) - 96);
+      ctx.globalAlpha = 0.75 + pulse * 0.25;
+      ctx.fillStyle = 'rgba(3, 8, 22, 0.9)';
+      ctx.fillRect(Math.round(lx - tw / 2), Math.round(ly - 12), Math.round(tw), 24);
+      ctx.strokeStyle = '#ffbe0b';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(Math.round(lx - tw / 2), Math.round(ly - 12), Math.round(tw), 24);
+      ctx.fillStyle = '#ffbe0b';
+      ctx.fillText(label, lx, ly, Math.max(80, tw - 12));
+      ctx.restore();
+    }
   }
 
-  initMissions() {
+  addDirectionalShake(dx, dy, magnitude = 6) {
+    if (this.screenShakeEnabled === false) return;
+    const len = Math.hypot(dx, dy) || 1;
+    const clampedMag = Math.min(14, Math.max(0, magnitude));
+    this.shakeOffsetX = (this.shakeOffsetX || 0) + (dx / len) * clampedMag;
+    this.shakeOffsetY = (this.shakeOffsetY || 0) + (dy / len) * clampedMag;
+    const total = Math.hypot(this.shakeOffsetX, this.shakeOffsetY);
+    if (total > 16) {
+      this.shakeOffsetX = (this.shakeOffsetX / total) * 16;
+      this.shakeOffsetY = (this.shakeOffsetY / total) * 16;
+    }
+  }
+
+  instantRestart() {
+    if (typeof document !== 'undefined' && document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    this.keys = {};
+    this.pendingHybridUpgrade = null;
+    this.modalTransition = null;
+    this.isMerchantActive = false;
+    this.resumeRampTimer = 0;
+    this.hitStopTimer = 0;
+    this.slowMoTimer = 0;
+    this.slowMoFactor = 0.25;
+    this.screenShake = 0;
+    this.shakeTrauma = 0;
+    this.shakeOffsetX = 0;
+    this.shakeOffsetY = 0;
+    this.whiteFlash = 0;
+    this.damageFlash = 0;
+    this.deathPop = 0;
+    if (this._scorePopTimer) {
+      clearTimeout(this._scorePopTimer);
+      this._scorePopTimer = null;
+    }
+    if (typeof scoreDisplay !== 'undefined' && scoreDisplay) {
+      scoreDisplay.classList.remove('score-odometer-pop');
+    }
+    const modalIds = [
+      'gameover-modal',
+      'pause-modal',
+      'level-modal',
+      'level-complete-modal',
+      'relic-modal',
+      'route-modal',
+      'lucky-chest-modal',
+      'merchant-modal',
+      'settings-modal',
+      'evolution-showcase-modal'
+    ];
+    for (const id of modalIds) {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('hidden');
+    }
+    if (typeof gameoverModal !== 'undefined' && gameoverModal) gameoverModal.classList.add('hidden');
+    if (typeof pauseModal !== 'undefined' && pauseModal) pauseModal.classList.add('hidden');
+    if (typeof startScreen !== 'undefined' && startScreen) startScreen.classList.add('hidden');
+    if (typeof hud !== 'undefined' && hud) hud.classList.remove('hidden');
+    sounds.init();
+    this.startNewGame();
+  }
+
+  checkDailyMissionsReset() {
+    const today = this.getLocalTodayStr();
+    const savedDate = localStorage.getItem('neon_missions_date');
+    if (savedDate !== today) {
+      this.initMissions(true);
+      return true;
+    }
+    return false;
+  }
+
+  getMissionsTimeUntilReset(d = new Date()) {
+    const nextMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0);
+    const diffMs = Math.max(0, nextMidnight.getTime() - d.getTime());
+    const totalSecs = Math.floor(diffMs / 1000);
+    const hours = Math.floor(totalSecs / 3600);
+    const minutes = Math.floor((totalSecs % 3600) / 60);
+    const seconds = totalSecs % 60;
+    const formatted = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    return { diffMs, totalSecs, hours, minutes, seconds, formatted };
+  }
+
+  updateMissionsCountdownClock() {
+    const clockEl = document.getElementById('missions-countdown-clock');
+    const timeInfo = this.getMissionsTimeUntilReset();
+    if (clockEl) {
+      clockEl.textContent = timeInfo.formatted;
+    }
+    if (timeInfo.totalSecs <= 0) {
+      const didReset = this.checkDailyMissionsReset();
+      if (didReset && this.renderMissions) {
+        this.renderMissions();
+      }
+    }
+  }
+
+  startMissionsCountdown() {
+    this.stopMissionsCountdown();
+    this.updateMissionsCountdownClock();
+    this._missionsCountdownTimer = setInterval(() => {
+      this.updateMissionsCountdownClock();
+    }, 1000);
+  }
+
+  stopMissionsCountdown() {
+    if (this._missionsCountdownTimer) {
+      clearInterval(this._missionsCountdownTimer);
+      this._missionsCountdownTimer = null;
+    }
+  }
+
+  initMissions(force = false) {
     const today = this.getLocalTodayStr();
     const savedDate = localStorage.getItem('neon_missions_date');
     const savedMissions = localStorage.getItem('neon_daily_missions');
 
     const poolMap = {
-      kill_asteroids: { goal: 350, reward: 70, desc: '350 adet meteor yok et' },
-      collect_crystals: { goal: 800, reward: 80, desc: '800 kristal topla' },
-      survive_time: { goal: 240, reward: 85, desc: 'Tek oyunda 240 saniye dayan' },
-      reach_combo: { goal: 50, reward: 75, desc: '50x veya üzeri kombo yap' },
-      defeat_boss: { goal: 4, reward: 100, desc: '4 Amiral Boss yok et' },
-      detonate_bomb: { goal: 30, reward: 75, desc: '30 bomba asteroid patlat' }
+      kill_asteroids: { goal: 120, reward: 70, desc: '120 adet meteor yok et' },
+      collect_crystals: { goal: 300, reward: 80, desc: '300 kristal topla' },
+      survive_time: { goal: 120, reward: 85, desc: 'Tek oyunda 120 saniye dayan' },
+      reach_combo: { goal: 30, reward: 75, desc: '30x veya üzeri kombo yap' },
+      defeat_boss: { goal: 2, reward: 100, desc: '2 Amiral Boss yok et' },
+      detonate_bomb: { goal: 15, reward: 75, desc: '15 bomba asteroid patlat' }
     };
 
-    if (savedDate === today && savedMissions) {
+    if (!force && savedDate === today && savedMissions) {
       try {
-        this.dailyMissions = JSON.parse(savedMissions);
-        if (Array.isArray(this.dailyMissions)) {
-          this.dailyMissions.forEach(m => {
+        const parsed = JSON.parse(savedMissions);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          parsed.forEach(m => {
             if (poolMap[m.id]) {
               m.goal = poolMap[m.id].goal;
               m.reward = poolMap[m.id].reward;
               m.desc = poolMap[m.id].desc;
             }
+            m.progress = typeof m.progress === 'number' && !isNaN(m.progress) ? Math.max(0, m.progress) : 0;
+            m.claimed = Boolean(m.claimed);
           });
+          this.dailyMissions = parsed;
           localStorage.setItem('neon_daily_missions', JSON.stringify(this.dailyMissions));
+        } else {
+          this.dailyMissions = null;
         }
       } catch (e) {
         this.dailyMissions = null;
       }
+    } else {
+      // Date rolled over or forced reset: wipe stale missions from RAM and disk
+      this.dailyMissions = null;
     }
 
     if (!this.dailyMissions || this.dailyMissions.length === 0) {
       const pool = [
-        { id: 'kill_asteroids', icon: 'target', name: 'Asteroit Avcısı', desc: '350 adet meteor yok et', goal: 350, progress: 0, reward: 70, claimed: false },
-        { id: 'collect_crystals', icon: 'crystal', name: 'Kristal Madencisi', desc: '800 kristal topla', goal: 800, progress: 0, reward: 80, claimed: false },
-        { id: 'survive_time', icon: 'speed', name: 'Hayatta Kalan', desc: 'Tek oyunda 240 saniye dayan', goal: 240, progress: 0, reward: 85, claimed: false },
-        { id: 'reach_combo', icon: 'energy', name: 'Kombo Ustası', desc: '50x veya üzeri kombo yap', goal: 50, progress: 0, reward: 75, claimed: false },
-        { id: 'defeat_boss', icon: 'skull', name: 'Amiral Avcısı', desc: '4 Amiral Boss yok et', goal: 4, progress: 0, reward: 100, claimed: false },
-        { id: 'detonate_bomb', icon: 'bomb', name: 'Patlayıcı Uzmanı', desc: '30 bomba asteroid patlat', goal: 30, progress: 0, reward: 75, claimed: false }
+        { id: 'kill_asteroids', icon: 'target', name: 'Asteroit Avcısı', desc: '120 adet meteor yok et', goal: 120, progress: 0, reward: 70, claimed: false },
+        { id: 'collect_crystals', icon: 'crystal', name: 'Kristal Madencisi', desc: '300 kristal topla', goal: 300, progress: 0, reward: 80, claimed: false },
+        { id: 'survive_time', icon: 'speed', name: 'Hayatta Kalan', desc: 'Tek oyunda 120 saniye dayan', goal: 120, progress: 0, reward: 85, claimed: false },
+        { id: 'reach_combo', icon: 'energy', name: 'Kombo Ustası', desc: '30x veya üzeri kombo yap', goal: 30, progress: 0, reward: 75, claimed: false },
+        { id: 'defeat_boss', icon: 'skull', name: 'Amiral Avcısı', desc: '2 Amiral Boss yok et', goal: 2, progress: 0, reward: 100, claimed: false },
+        { id: 'detonate_bomb', icon: 'bomb', name: 'Patlayıcı Uzmanı', desc: '15 bomba asteroid patlat', goal: 15, progress: 0, reward: 75, claimed: false }
       ];
 
-      this.dailyMissions = pool.sort(() => 0.5 - Math.random()).slice(0, 3);
+      this.dailyMissions = fisherYatesShuffle(pool).slice(0, 3);
       localStorage.setItem('neon_daily_missions', JSON.stringify(this.dailyMissions));
       localStorage.setItem('neon_missions_date', today);
     }
@@ -6969,12 +9129,15 @@ class Game {
     try { history.pushState({ modal: 'missions' }, ''); } catch(e) {}
     this.state = 'MENU';
     if (startScreen) startScreen.classList.remove('hidden', 'launching');
+    this.checkDailyMissionsReset();
     this.renderMissions();
+    this.startMissionsCountdown();
     if (missionsModal) missionsModal.classList.remove('hidden');
     if (this.updateDockActiveTab) this.updateDockActiveTab(1);
   }
 
   closeMissions() {
+    this.stopMissionsCountdown();
     if (missionsModal) missionsModal.classList.add('hidden');
     if (this.updateDockActiveTab) this.updateDockActiveTab(2);
   }
@@ -6997,7 +9160,9 @@ class Game {
       if (m.claimed) {
         btnHtml = `<button class="btn-mission-claim" disabled>${t('mission_claimed')}</button>`;
       } else if (isCompleted) {
-        btnHtml = `<button class="btn-mission-claim">${(t('mission_claim') || 'CLAIM +{n} CR').replace('{n}', m.reward)}</button>`;
+        const isVip = localStorage.getItem('neon_no_ads') === 'true';
+        const doubleLbl = isVip ? t('mission_claim_2x_vip') : t('mission_claim_2x_ad');
+        btnHtml = `<div class="mission-claim-group"><button class="btn-mission-claim">${(t('mission_claim') || 'CLAIM +{n} CR').replace('{n}', m.reward)}</button><button class="btn-mission-claim-ad pulse" type="button">${doubleLbl} (+${m.reward * 2})</button></div>`;
       } else {
         btnHtml = `<button class="btn-mission-claim" disabled>${m.progress}/${m.goal}</button>`;
       }
@@ -7026,19 +9191,60 @@ class Game {
       `;
 
       if (isCompleted && !m.claimed) {
+        const finalizeClaim = (mult = 1) => {
+          if (m.claimed) return;
+          m.claimed = true;
+          const gain = m.reward * mult;
+          this.totalCrystals += gain;
+          if (this.pilotStats) {
+            this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + gain;
+            this.savePilotStats();
+          }
+          localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+          localStorage.setItem('neon_daily_missions', JSON.stringify(this.dailyMissions));
+          sounds.playLevelUp();
+          vibrate.success();
+          this.updateCrystalsDisplay();
+          this.checkMissionsBadge();
+          this.renderMissions();
+          if (mult > 1) {
+            this.showToast(t('toast_mission_2x_claimed', { n: gain }), '#ffd700');
+          }
+        };
+
         const claimBtn = item.querySelector('.btn-mission-claim');
         if (claimBtn) {
           claimBtn.addEventListener('click', () => {
             sounds.init();
-            m.claimed = true;
-            this.totalCrystals += m.reward;
-            localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
-            localStorage.setItem('neon_daily_missions', JSON.stringify(this.dailyMissions));
-            sounds.playLevelUp();
-            vibrate.success();
-            this.updateCrystalsDisplay();
-            this.checkMissionsBadge();
-            this.renderMissions();
+            finalizeClaim(1);
+          });
+        }
+
+        const claimAdBtn = item.querySelector('.btn-mission-claim-ad');
+        if (claimAdBtn) {
+          claimAdBtn.addEventListener('click', () => {
+            sounds.init();
+            sounds.playCardSelect();
+            if (m.claimed) return;
+            const isVip = localStorage.getItem('neon_no_ads') === 'true';
+            if (isVip) {
+              finalizeClaim(2);
+              return;
+            }
+            if (!window.showRewardedAd) {
+              this.showToast(t('toast_ad_not_ready'), '#ffbe0b');
+              return;
+            }
+            claimAdBtn.disabled = true;
+            window.showRewardedAd(
+              () => finalizeClaim(2),
+              (err) => {
+                claimAdBtn.disabled = false;
+                noteAdMiss(this, err);
+              },
+              window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+              'mission_2x'
+            );
           });
         }
       }
@@ -7088,6 +9294,98 @@ class Game {
     if (this.pilotStats) {
       localStorage.setItem('neon_pilot_stats', JSON.stringify(this.pilotStats));
       this.updateTrophiesBadge();
+      this.scheduleCloudBackup();
+    }
+  }
+
+  buildCloudBackupPayload() {
+    return JSON.stringify({
+      version: 1,
+      updatedAt: Date.now(),
+      totalCrystals: this.totalCrystals || 0,
+      unlockedLevel: this.unlockedLevel || 1,
+      highScores: this.highScores || {},
+      pilotStats: this.pilotStats || {},
+      currentSkinId: this.currentSkinId || 'cyberpunk',
+      unlockedSkins: JSON.parse(localStorage.getItem('neon_unlocked_skins') || '["cyberpunk"]'),
+      techLevels: JSON.parse(localStorage.getItem('neon_tech_levels') || '{}'),
+      levelStars: JSON.parse(localStorage.getItem('neon_level_stars') || '{}'),
+      noAds: localStorage.getItem('neon_no_ads') === 'true',
+      starterPack: localStorage.getItem('neon_starter_pack_purchased') === 'true'
+    });
+  }
+
+  scheduleCloudBackup() {
+    if (typeof autoSaveBackupToCloud !== 'function') return;
+    if (this._cloudBackupTimer) clearTimeout(this._cloudBackupTimer);
+    this._cloudBackupTimer = setTimeout(() => {
+      this._cloudBackupTimer = null;
+      try {
+        autoSaveBackupToCloud(this.buildCloudBackupPayload()).catch(() => {});
+      } catch (e) {}
+    }, 4000);
+    if (this._cloudBackupTimer && typeof this._cloudBackupTimer.unref === 'function') {
+      this._cloudBackupTimer.unref();
+    }
+  }
+
+  async restoreFromCloudIfFresh() {
+    if (typeof autoRestoreBackupFromCloud !== 'function') return false;
+    try {
+      const isFreshState = () => {
+        const flights = (this.pilotStats && this.pilotStats.totalFlights) || 0;
+        const crystals = this.totalCrystals || 0;
+        return this.state !== 'PLAYING' && flights === 0 && crystals === 0 && (this.unlockedLevel || 1) <= 1;
+      };
+      if (!isFreshState()) return false;
+      const raw = await autoRestoreBackupFromCloud();
+      if (!raw || !isFreshState()) return false;
+      const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!data || typeof data !== 'object') return false;
+      const localCrystals = this.totalCrystals || 0;
+      if (typeof data.totalCrystals === 'number' && data.totalCrystals > localCrystals) {
+        this.totalCrystals = data.totalCrystals;
+        localStorage.setItem('neon_total_crystals', String(this.totalCrystals));
+      }
+      if (typeof data.unlockedLevel === 'number' && data.unlockedLevel > (this.unlockedLevel || 1)) {
+        this.unlockedLevel = data.unlockedLevel;
+        localStorage.setItem('neon_unlocked_level', String(this.unlockedLevel));
+      }
+      if (data.highScores && typeof data.highScores === 'object') {
+        this.highScores = { ...(this.highScores || {}), ...data.highScores };
+        if (typeof data.highScores.classic === 'number') localStorage.setItem('neon_high_score_classic', String(data.highScores.classic));
+        if (typeof data.highScores.storm === 'number') localStorage.setItem('neon_high_score_storm', String(data.highScores.storm));
+      }
+      if (Array.isArray(data.unlockedSkins) && data.unlockedSkins.length > 0) {
+        const mergedSkins = Array.from(new Set(['cyberpunk', ...data.unlockedSkins]));
+        localStorage.setItem('neon_unlocked_skins', JSON.stringify(mergedSkins));
+        if (Array.isArray(this.unlockedSkins)) this.unlockedSkins = mergedSkins;
+      }
+      if (data.techLevels && typeof data.techLevels === 'object') {
+        localStorage.setItem('neon_tech_levels', JSON.stringify(data.techLevels));
+        if (this.techLevels) this.techLevels = { ...this.techLevels, ...data.techLevels };
+      }
+      if (data.levelStars && typeof data.levelStars === 'object') {
+        localStorage.setItem('neon_level_stars', JSON.stringify(data.levelStars));
+        if (this.levelStars) this.levelStars = { ...this.levelStars, ...data.levelStars };
+      }
+      if (data.pilotStats && typeof data.pilotStats === 'object') {
+        this.pilotStats = { ...this.pilotStats, ...data.pilotStats };
+        localStorage.setItem('neon_pilot_stats', JSON.stringify(this.pilotStats));
+      }
+      if (data.noAds) {
+        localStorage.setItem('neon_no_ads', 'true');
+        localStorage.setItem('neon_no_ads_purchased', 'true');
+      }
+      if (data.starterPack) {
+        localStorage.setItem('neon_starter_pack_purchased', 'true');
+      }
+      if (this.updateCrystalsDisplay) this.updateCrystalsDisplay();
+      if (this.updateNoAdsUI) this.updateNoAdsUI();
+      if (this.updateStarterPackUI) this.updateStarterPackUI();
+      return true;
+    } catch (e) {
+      return false;
     }
   }
 
@@ -7150,6 +9448,7 @@ class Game {
     }
     this.updateHighScoreDisplay();
     this.updateLevelDisplay();
+    this.applyMenuProgression();
   }
 
   updateHighScoreDisplay() {
@@ -7298,7 +9597,7 @@ class Game {
               <svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10"><polygon points="5,0 6.5,3.5 10,5 6.5,6.5 5,10 3.5,6.5 0,5 3.5,3.5" fill="${stars >= 3 ? '#ffbe0b' : '#334155'}"/></svg>
             </div>`;
         } else {
-          starsHtml = `<div class="level-cell-sector">${cfg.sector.toUpperCase()}</div>`;
+          starsHtml = `<div class="level-cell-sector">${tSafe('sector_' + cfg.sector + '_name') || cfg.sector.toUpperCase()}</div>`;
         }
       } else {
         starsHtml = `
@@ -7358,6 +9657,7 @@ class Game {
   triggerLevelVictory() {
     this.flushMissionSave();
     const completedLevel = this.selectedLevel || 1;
+    this.lastCompletedLevel = completedLevel;
     analytics.logLevelVictory(completedLevel, this.player ? this.player.score : 0, this.gameTime || 0, this.crystalsCollected || 0);
     sounds.playJackpot();
     sounds.playLevelUp();
@@ -7388,8 +9688,11 @@ class Game {
       this.savePilotStats();
     }
 
-    // Kristal Ganimeti (Ustalık Ağacı Kristal Bonusu Dahil)
-    const crystalBonusMult = 1 + (this.masteryTree?.crystalBonus || 0) * 0.10;
+    // Welcome bonus is claimed explicitly by the player via welcome-pilot-modal on return to Menu
+
+    // Kristal Ganimeti (Ustalık Ağacı + VIP Reklamsız +%20 Kristal Bonusu Dahil)
+    const crystalBonusMult = (1 + (this.masteryTree?.crystalBonus || 0) * 0.10) * this.getNoAdsCrystalBonusMultiplier();
+
     let firstClearBonus = 0;
     if (isFirstClear) {
       if (completedLevel === 1) firstClearBonus = 350;
@@ -7399,13 +9702,14 @@ class Game {
     const rewardCrystals = Math.round(baseReward * crystalBonusMult);
     if (firstClearBonus > 0) {
       setTimeout(() => {
-        this.showToast(`+${firstClearBonus} CR İlk Zafer Bonusu!`, '#ffd700');
+        this.showToast(`+${firstClearBonus} CR ${t('toast_first_clear_bonus') || 'İlk Zafer Bonusu!'}`, '#ffd700');
       }, 500);
     }
     this.lastVictoryReward = rewardCrystals;
     this.victoryAdUsed = false;
     this.totalCrystals += rewardCrystals;
     this.crystalsEarnedThisRun = (this.crystalsEarnedThisRun || 0) + rewardCrystals;
+
     if (this.pilotStats) {
       this.pilotStats.lifetimeCrystals += rewardCrystals;
       this.savePilotStats();
@@ -7418,79 +9722,106 @@ class Game {
       this.unlockedLevel = Math.min(38, completedLevel + 1);
       localStorage.setItem('neon_unlocked_level', this.unlockedLevel.toString());
     }
+    this.selectedLevel = Math.min(38, completedLevel + 1);
+    localStorage.setItem('neon_selected_level', this.selectedLevel.toString());
+    this.updateLevelDisplay();
     this.applyMenuProgression();
-    if (isFirstClear) {
-      if (completedLevel === 1) {
-        setTimeout(() => {
-          this.showToast(t('toast_unlocked_celebration', { name: `${t('dock_missions') || 'GÖREVLER'} & ${t('dock_supply') || 'İKMAL'}` }), '#05ffa1');
-        }, 1200);
-      } else if (completedLevel === 3) {
-        setTimeout(() => {
-          this.showToast(t('toast_unlocked_celebration', { name: `${t('mode_storm_title') || 'FIRTINA'} & ${t('dock_leaderboard') || 'LİDERLER'}` }), '#ffd700');
-        }, 1200);
-      }
+
+    if (isFirstClear && completedLevel === 1) {
+      setTimeout(() => {
+        this.showToast(t('toast_unlocked_celebration', { name: `${t('dock_missions') || 'GÖREVLER'}, ${t('mode_storm_title') || 'FIRTINA'} & ${t('dock_leaderboard') || 'LİDERLER'}` }), '#05ffa1');
+      }, 1200);
     }
     this.syncSubmitCurrentScores();
 
     // Tek Ekranlı Zafer Özeti (Kristaller + Günlük Görev İlerlemesi + Kupa İlerlemesi + Lig Rakibi)
     this.renderVictoryDebriefSummary(completedLevel, rewardCrystals);
 
-    // Seviye 2 biter bitmez bildirim motorunu ve puanlama penceresini hazırla
+    // Bildirim motorunu hazırla (puanlama penceresi en erken Seviye 5 sonrasında ve sadece MENU durumunda açılır)
     if (completedLevel >= 2) {
       try {
         const flightsCount = (this.pilotStats && this.pilotStats.totalFlights) || 1;
         notifications.requestPermissionAfterFlight(flightsCount);
         notifications.scheduleRetentionNotifications();
-        this.checkRatingPrompt(completedLevel);
       } catch (e) {}
     }
 
-    // Sefer Sonu (Bölüm 38 Tamamlandıysa)
-    if (completedLevel >= 38) {
-      this.clearSuspendedRun();
-      this.state = 'VICTORY';
-      this.releaseWakeLock();
-      hud.classList.add('hidden');
-      const victoryRewardCrystals = document.getElementById('victory-reward-crystals');
-      if (victoryRewardCrystals) {
-        victoryRewardCrystals.textContent = `+${rewardCrystals.toLocaleString()} CR`;
-      }
-      const btnVictoryDouble = document.getElementById('btn-victory-double');
-      if (btnVictoryDouble) {
-        btnVictoryDouble.disabled = false;
-        btnVictoryDouble.classList.add('pulse');
-        btnVictoryDouble.textContent = txt('go_victory_double');
-      }
-      const btnNextLvl = document.getElementById('btn-next-level');
-      if (btnNextLvl) {
-        btnNextLvl.innerHTML = `${getPixelIconSvg('crown', 'sm')} <span>SEFER TAMAMLANDI</span>`;
-      }
-      if (levelCompleteModal) levelCompleteModal.classList.remove('hidden');
-      if (victoryTitle) victoryTitle.textContent = `TÜM SEFER TAMAMLANDI!`;
-      if (victorySubtitle) victorySubtitle.textContent = `Efsanevi Amiral Zaferi`;
-      this.particles.startWarp(180);
-      return;
-    }
-
-    const btnNextLvl = document.getElementById('btn-next-level');
-    if (btnNextLvl) {
-      btnNextLvl.textContent = t('victory_next') || 'SONRAKİ BÖLÜM';
-    }
-
-    this.selectedLevel = Math.min(38, completedLevel + 1);
-    localStorage.setItem('neon_selected_level', this.selectedLevel.toString());
-    this.updateLevelDisplay();
-
-    // Açık kart, sandık veya kaçakçı modalı varsa kapat ki rota seçimi çakışmasın
+    // Açık kart, sandık veya kaçakçı modalı varsa kapat
     this.isMerchantActive = false;
     this.modalTransition = null;
     this.resumeRampTimer = 0;
     if (typeof levelModal !== 'undefined' && levelModal) levelModal.classList.add('hidden');
     if (typeof luckyChestModal !== 'undefined' && luckyChestModal) luckyChestModal.classList.add('hidden');
     if (typeof merchantModal !== 'undefined' && merchantModal) merchantModal.classList.add('hidden');
+    const relicModalEl = document.getElementById('relic-modal');
+    if (relicModalEl) relicModalEl.classList.add('hidden');
+    if (typeof routeModal !== 'undefined' && routeModal) routeModal.classList.add('hidden');
 
-    // Bölüm Sonu Taktiksel Rota Seçimi (Route Choice - Roguelite Seçimi)
-    this.showRouteSelection(completedLevel, rewardCrystals);
+    // 1-38 arası her bölüm zaferinde #level-complete-modal açılır
+    this.clearSuspendedRun();
+    this.state = 'VICTORY';
+    this.releaseWakeLock();
+    hud.classList.add('hidden');
+
+    const victoryRewardCrystals = document.getElementById('victory-reward-crystals');
+    if (victoryRewardCrystals) {
+      victoryRewardCrystals.textContent = `+${rewardCrystals.toLocaleString()} CR`;
+    }
+    const starsRowEl = document.getElementById('victory-stars-row');
+    if (starsRowEl) {
+      starsRowEl.innerHTML = [1, 2, 3].map((sIdx) => {
+        const isFilled = sIdx <= stars;
+        const sizeCls = sIdx === 2 ? 'pixel-icon-xxl' : 'pixel-icon-xl';
+        const marginStyle = sIdx === 2 ? 'margin: 0 6px;' : '';
+        const fillCol = isFilled ? (sIdx === 2 ? '#ffd700' : '#ffbe0b') : '#334155';
+        return `<svg class="pixel-icon ${sizeCls} star-icon ${isFilled ? 'filled' : ''}" viewBox="0 0 12 12" style="${marginStyle}"><polygon points="6,1 7.5,4.5 11,5 8.5,7.5 9,11 6,9 3,11 3.5,7.5 1,5 4.5,4.5" fill="${fillCol}"/></svg>`;
+      }).join('');
+    }
+    const btnVictoryDouble = document.getElementById('btn-victory-double');
+    if (btnVictoryDouble) {
+      btnVictoryDouble.disabled = false;
+      btnVictoryDouble.classList.add('pulse');
+      btnVictoryDouble.innerHTML = `
+        <span class="btn-shimmer-badge"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="margin-right:2px"><polygon points="2,1 8,1 8,5 5,8 2,5" fill="#ffd700"/></svg> 2X ZAFER</span>
+        <span id="btn-victory-double-text">${t('victory_double_ad', { n: rewardCrystals }) || 'GANİMETİ KATLA (REKLAM)'}</span>
+      `;
+    }
+    const btnNextLvl = document.getElementById('btn-next-level');
+    if (btnNextLvl) {
+      if (completedLevel >= 38) {
+        btnNextLvl.innerHTML = `${getPixelIconSvg('crown', 'sm')} <span>SEFER TAMAMLANDI</span>`;
+      } else if (completedLevel === 1) {
+        btnNextLvl.innerHTML = `<svg class="pixel-icon pixel-icon-md" viewBox="0 0 12 12"><polygon points="3,1 10,6 3,11" fill="#030816"/></svg> <span>2. BÖLÜME GEÇ (ÖDÜL: +500 CR)</span>`;
+      } else {
+        const nextLvl = completedLevel + 1;
+        const nextCfg = this.getLevelConfig(nextLvl);
+        const nextBonus = !(this.levelStars && this.levelStars[nextLvl]) && nextLvl === 2 ? 500 : nextCfg.reward;
+        btnNextLvl.innerHTML = `<svg class="pixel-icon pixel-icon-md" viewBox="0 0 12 12"><polygon points="3,1 10,6 3,11" fill="#030816"/></svg> <span>${nextLvl}. BÖLÜME GEÇ (ÖDÜL: +${nextBonus} CR)</span>`;
+      }
+    }
+    const btnVicHangar = document.getElementById('btn-victory-hangar');
+    if (btnVicHangar) {
+      const labelSpan = btnVicHangar.querySelector('span');
+      if (completedLevel === 1) {
+        btnVicHangar.classList.add('ftue-stage2-guide-glow', 'pulse');
+        if (labelSpan) labelSpan.textContent = 'ATÖLYEDE GÜÇLEN & 2. BÖLÜME GEÇ';
+      } else {
+        btnVicHangar.classList.remove('ftue-stage2-guide-glow', 'pulse');
+        if (labelSpan) labelSpan.textContent = t('dock_hangar') || 'ATÖLYE & HANGAR';
+      }
+    }
+    if (victoryTitle) {
+      victoryTitle.textContent = completedLevel >= 38 ? 'TÜM SEFER TAMAMLANDI!' : `BÖLÜM ${completedLevel} TAMAMLANDI!`;
+    }
+    if (victorySubtitle) {
+      victorySubtitle.textContent = completedLevel >= 38
+        ? 'Efsanevi Amiral Zaferi'
+        : (completedLevel === 1 ? 'ATÖLYEDE GÜÇLEN VEYA DOĞRUDAN 2. BÖLÜME GEÇ (+500 CR ÖDÜLLÜ)' : `Sektör ${completedLevel} Başarıyla Temizlendi`);
+    }
+    this.autoSynergyEnabled = false;
+    if (this._autoSynergyTimer) { clearTimeout(this._autoSynergyTimer); this._autoSynergyTimer = null; }
+    if (levelCompleteModal) levelCompleteModal.classList.remove('hidden');
+    this.particles.startWarp(140);
   }
 
   renderVictoryDebriefSummary(completedLevel, rewardCrystals) {
@@ -7671,7 +10002,11 @@ class Game {
     this.currentLevelBoss = null;
     this.levelBossSpawned = false;
     this.levelBossWarningTriggered = false;
+    this.midStageEliteSpawned = false;
+    this.stageRelicDrafted = false;
     this.bossArenaActive = false;
+    this.autoSynergyEnabled = false;
+    if (this._autoSynergyTimer) { clearTimeout(this._autoSynergyTimer); this._autoSynergyTimer = null; }
     this.gameTime = 0;
     this.wave = 1;
     this.nextEventTime = 35;
@@ -7681,7 +10016,9 @@ class Game {
       swarmStrike: false,
       cruiserRaid: false,
       hazardCore: false,
-      eliteDuel: false
+      eliteDuel: false,
+      stage1MiniBoss: false,
+      midStageChestDropped: false
     };
 
     this.updateLevelDisplay();
@@ -7840,8 +10177,15 @@ class Game {
         menuShipStatus.textContent = t('status_ready');
         menuShipStatus.className = 'menu-ship-status unlocked';
       } else {
-        menuShipStatus.textContent = `${t('status_locked')} (${skin.cost} CR)`;
-        menuShipStatus.className = 'menu-ship-status locked';
+        const isReferralOnly = skin.id === 'nexus' || skin.unpurchasable || skin.cost === null;
+        if (isReferralOnly) {
+          menuShipStatus.textContent = `${t('status_locked')} (${t('hangar_referral') || 'ARKADAŞ DAVETİ'})`;
+          menuShipStatus.className = 'menu-ship-status locked';
+        } else {
+          const shipCost = skin.cost || 0;
+          menuShipStatus.textContent = `${t('status_locked')} (${shipCost} CR)`;
+          menuShipStatus.className = 'menu-ship-status locked';
+        }
       }
     }
 
@@ -7853,9 +10197,13 @@ class Game {
       } else if (isUnlocked) {
         btnMenuShipAction.className = 'menu-ship-action-btn btn-menu-equip';
         menuShipActionText.innerHTML = `${getPixelIconSvg('energy', 'sm')} <span>${t('btn_equip') || 'KUŞAN'}</span>`;
+      } else if (skin.id === 'nexus' || skin.unpurchasable || skin.cost === null) {
+        btnMenuShipAction.className = 'menu-ship-action-btn btn-menu-referral pulse';
+        menuShipActionText.innerHTML = `${getPixelIconSvg('sparkles', 'sm')} <span>${t('hangar_nexus_unlock_btn') || 'ARKADAŞINI DAVET ET / KOD GİREREK AÇ'}</span>`;
       } else {
-        const canAfford = this.totalCrystals >= skin.cost;
-        const buyLabel = t('btn_buy_ship', { c: skin.cost.toLocaleString() }) || `${skin.cost.toLocaleString()} CR SATIN AL`;
+        const shipCost = skin.cost || 0;
+        const canAfford = this.totalCrystals >= shipCost;
+        const buyLabel = t('btn_buy_ship', { c: shipCost.toLocaleString() }) || `${shipCost.toLocaleString()} CR SATIN AL`;
         if (canAfford) {
           btnMenuShipAction.className = 'menu-ship-action-btn btn-menu-buy';
           menuShipActionText.innerHTML = `${getPixelIconSvg('crystal', 'sm')} <span>${buyLabel}</span>`;
@@ -7913,9 +10261,16 @@ class Game {
       return;
     }
 
-    // Kilitli: Satın alma kontrolü
-    if (this.totalCrystals >= skin.cost) {
-      const cost = skin.cost;
+    // Kilitli: Arkadaş Gemisi (Nexus) veya Satın alma kontrolü
+    const isReferralOnly = skin.id === 'nexus' || skin.unpurchasable || skin.cost === null;
+    if (isReferralOnly) {
+      this.openReferralModal();
+      return;
+    }
+
+    const shipCost = skin.cost || 0;
+    if (this.totalCrystals >= shipCost) {
+      const cost = shipCost;
       this.totalCrystals -= cost;
       localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
       this.unlockedSkins.push(skin.id);
@@ -7924,6 +10279,8 @@ class Game {
       if (this.unlockedSkins.length >= 6) unlockPlayGamesAchievement('fleet_commander');
       this.currentSkinId = skin.id;
       localStorage.setItem('neon_equipped_skin', skin.id);
+      localStorage.setItem('neon_current_skin', skin.id);
+      analytics.logShipUnlock(skin.id, cost);
 
       // Kristal / Altın harcama patlama efekti
       const targetBtn = btnMenuShipAction || menuShipCard;
@@ -7934,14 +10291,20 @@ class Game {
       sounds.playLevelUp();
       this.showToast(t('toast_ship_bought', { name: t('ship_' + skin.id + '_name') }), '#ffd700');
       this.updateCrystalsDisplay();
+      this.updateHangarStage2Guide();
 
       setTimeout(() => {
         this.updateMenuShipPreview();
         if (this.renderHangarSkins) this.renderHangarSkins();
+        this.updateHangarStage2Guide();
       }, 300);
     } else {
+      if (skin.id === 'nexus') {
+        this.openReferralModal();
+        return;
+      }
       vibrate.medium();
-      const diff = skin.cost - this.totalCrystals;
+      const diff = shipCost - this.totalCrystals;
       this.showToast(t('toast_short_cr', { n: diff.toLocaleString() }), '#ff0055');
       // Kullanıcı isterse hangara gidip diğer geliştirmelerine bakabilsin
       this.openHangar(skin.id);
@@ -8157,7 +10520,7 @@ class Game {
           this.equippedDroneId = 'striker';
           localStorage.setItem('neon_equipped_drone', 'striker');
         }
-        this.showToast('Vurucu Drone Açıldı & Kuşanıldı!', '#00f0ff');
+        this.showToast(t('toast_striker_unlocked'), '#00f0ff');
       }
     } else {
       const rewards = [100, 400, 280, 420, 600, 850, 1250];
@@ -8168,6 +10531,7 @@ class Game {
     localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
     localStorage.setItem('neon_daily_reward_date', today);
     localStorage.setItem('neon_daily_streak', info.streak.toString());
+    analytics.logDailyClaim(info.streak, baseGain, false);
 
     sounds.playLevelUp();
     vibrate.success();
@@ -8228,7 +10592,9 @@ class Game {
           this.openDailyRewardModal();
           noteAdMiss(this, err);
           vibrate.medium();
-        }
+        },
+        window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+        'daily_login_2x'
       );
     } else {
       // Reklam desteği olmayan ortamda doğrudan ödülü ver
@@ -8239,6 +10605,7 @@ class Game {
   executeAdDailyReward(gain, info) {
     const today = this.getLocalTodayStr();
     const ownsStriker = (this.droneLevels && (this.droneLevels.striker || 0) > 0) || (localStorage.getItem('neon_drone_striker_bought') === 'true');
+    analytics.logDailyClaim(info.streak, gain, true);
 
     if (info.streak === 2 && !ownsStriker) {
       this.droneLevels.striker = 1;
@@ -8262,7 +10629,7 @@ class Game {
     this.updateCrystalsDisplay();
     this.checkDailyReward();
     if (info.streak === 2 && !ownsStriker) {
-      this.showToast('Vurucu Drone + 400 CR Kazanıldı!', '#ffd700');
+      this.showToast(t('toast_drone_bonus_claimed'), '#ffd700');
     } else {
       this.showToast(t('toast_reward_cr', { n: gain }), '#ffd700');
     }
@@ -8567,11 +10934,11 @@ class Game {
       const labelShield = t('odds_shield') || 'KALKAN:';
       const labelCharge = t('odds_charge') || 'ŞARJ:';
       oddsBar.innerHTML = `
-        <span><span style="color:#ffd700;">★ 500 CR:</span> 7%</span>
-        <span><span style="color:#ff0055;"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 12 12" style="vertical-align:middle; margin-right:2px;"><path d="M2 1h3v2H2zM7 1h3v2H7zM1 3h10v3H1zM2 6h8v2H2zM3 8h6v2H3zM4 10h4v1H4zM5 11h2v1H5z" fill="#ff0055"/></svg>${labelLife}</span> 10%</span>
-        <span><span style="color:#00f0ff;">◆ ${labelCrystals}</span> 61%</span>
-        <span><span style="color:#38bdf8;"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 12 12" style="vertical-align:middle; margin-right:2px;"><path d="M2 1h8v2H2zM1 3h10v4H1zM2 7h8v2H2zM3 9h6v1H3zM4 10h4v1H4zM5 11h2v1H5z" fill="#00f0ff"/><path d="M3 3h6v4H3z" fill="#0077ff"/></svg>${labelShield}</span> 14%</span>
-        <span><span style="color:#c084fc;"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="vertical-align:middle; margin-right:2px;"><path d="M5 0L1 6h4l-1 4 5-6H5l1-4z" fill="#c084fc"/></svg>${labelCharge}</span> 8%</span>
+        <span><span style="color:#ffd700;">500 CR</span> 7%</span>
+        <span><span style="color:#ff0055;">${labelLife}</span> 10%</span>
+        <span><span style="color:#38bdf8;">${labelCrystals}</span> 61%</span>
+        <span><span style="color:#00f0ff;">${labelShield}</span> 14%</span>
+        <span><span style="color:#c084fc;">${labelCharge}</span> 8%</span>
       `;
     }
 
@@ -8638,9 +11005,34 @@ class Game {
     localStorage.setItem('neon_reactor_cycle_start', Date.now().toString());
     this.updateCrystalsDisplay();
     sounds.playLevelUp();
-    vibrate.medium();
+    vibrate.success();
+    this.triggerReactorCelebration(`+${harvestCrystals} CR`, '#00f0ff');
     this.showToast(t('toast_offline_claimed', { n: harvestCrystals }) || `+${harvestCrystals} Kristal toplandı!`, '#00f0ff');
     this.updateWheelUI();
+  }
+
+  triggerReactorCelebration(rewardText = '+150 CR', color = '#ffd700') {
+    if (typeof document === 'undefined') return;
+    const host = document.getElementById('lucky-wheel-modal') || document.body;
+    const burst = document.createElement('div');
+    burst.className = 'reactor-burst-overlay';
+    let sparksHtml = '';
+    for (let i = 0; i < 20; i++) {
+      const ang = (i / 20) * Math.PI * 2 + (Math.random() * 0.2);
+      const dist = 65 + Math.random() * 85;
+      const dx = Math.round(Math.cos(ang) * dist);
+      const dy = Math.round(Math.sin(ang) * dist);
+      const c = i % 3 === 0 ? '#ffffff' : (i % 2 === 0 ? color : '#ffd700');
+      sparksHtml += `<span class="reactor-spark" style="--dx:${dx}px;--dy:${dy}px;background:${c};box-shadow:0 0 8px ${c};"></span>`;
+    }
+    burst.innerHTML = `
+      <div class="reactor-shockwave" style="border-color:${color};box-shadow:0 0 28px ${color};"></div>
+      <div class="reactor-shockwave reactor-shockwave-2" style="border-color:#ffd700;"></div>
+      <div class="reactor-reward-pop" style="color:${color};text-shadow:0 0 18px ${color}, 0 2px 10px #000;">${rewardText}</div>
+      ${sparksHtml}
+    `;
+    host.appendChild(burst);
+    setTimeout(() => burst.remove(), 1450);
   }
 
   checkOfflineEarnings() {
@@ -8724,15 +11116,23 @@ class Game {
     }
 
     if (btnDouble) {
+      btnDouble.disabled = false;
       btnDouble.onclick = () => {
         sounds.init();
+        if (isClaimed) return;
         if (window.showRewardedAd) {
+          btnDouble.disabled = true;
           window.showRewardedAd(
             () => claimReward(2),
-            () => claimReward(1)
+            (err) => {
+              btnDouble.disabled = false;
+              noteAdMiss(this, err);
+            },
+            window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+            'offline_2x'
           );
         } else {
-          claimReward(2);
+          this.showToast(t('toast_ad_not_ready'), '#ffbe0b');
         }
       };
     }
@@ -8742,7 +11142,7 @@ class Game {
 
   checkRatingPrompt(completedLevel) {
     if (localStorage.getItem('neon_rating_prompted') === '1') return;
-    if (completedLevel < 2) return;
+    if ((completedLevel || 0) < 5) return;
 
     const dismissedLvl = parseInt(localStorage.getItem('neon_rating_dismissed_level') || '0', 10);
     if (dismissedLvl && completedLevel < dismissedLvl + 3) return;
@@ -8751,8 +11151,8 @@ class Game {
     if (!modal) return;
 
     setTimeout(() => {
-      // Guard: do not interrupt combat if player launched into a flight
-      if (this.state === 'PLAYING') return;
+      // Guard: Sadece ana menüdeyken (this.state === 'MENU') açılsın; oyun, zafer veya rota ekranında açılmasın
+      if (this.state !== 'MENU') return;
 
       let selectedRating = 5;
       const starBtns = modal.querySelectorAll('.pixel-star-btn');
@@ -8790,15 +11190,17 @@ class Game {
           localStorage.setItem('neon_rating_prompted', '1');
           modal.classList.add('hidden');
 
-          if (selectedRating === 5) {
+          if (selectedRating >= 4) {
             try {
               if (window.Capacitor?.Plugins?.InAppReview) {
-                window.Capacitor.Plugins.InAppReview.requestReview();
-              } else {
+                Promise.resolve(window.Capacitor.Plugins.InAppReview.requestReview()).catch(() => {});
+              } else if (!window.Capacitor?.isNativePlatform?.()) {
                 window.open('https://play.google.com/store/apps/details?id=com.kaunos.neonspace', '_system');
               }
             } catch (e) {
-              window.open('https://play.google.com/store/apps/details?id=com.kaunos.neonspace', '_system');
+              if (!window.Capacitor?.isNativePlatform?.()) {
+                window.open('https://play.google.com/store/apps/details?id=com.kaunos.neonspace', '_system');
+              }
             }
 
             this.totalCrystals += 100;
@@ -8843,6 +11245,40 @@ class Game {
     return code;
   }
 
+  getPilotReferralCode() {
+    return this.getOrCreatePilotCode();
+  }
+
+  redeemPilotCode(code) {
+    if (!code) return false;
+    const rawVal = String(code).trim().toUpperCase();
+    if (!rawVal) return false;
+    const myCode = (this.getOrCreatePilotCode() || '').toUpperCase();
+    const cleanCode = rawVal.startsWith('#') ? rawVal : `#${rawVal}`;
+    if (cleanCode === myCode) return false;
+    if (localStorage.getItem('neon_redeemed_referral_code')) return false;
+    if (!/^#NEON-[A-Z0-9]{4,8}$/.test(cleanCode)) return false;
+
+    localStorage.setItem('neon_redeemed_referral_code', cleanCode);
+    this.totalCrystals += 500;
+    if (this.pilotStats) {
+      this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + 500;
+      this.savePilotStats();
+    }
+    localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+    this.updateCrystalsDisplay();
+
+    if (!this.unlockedSkins.includes('nexus')) {
+      this.unlockedSkins.push('nexus');
+      localStorage.setItem('neon_unlocked_skins', JSON.stringify(this.unlockedSkins));
+      analytics.logShipUnlock('nexus', 0);
+    }
+    if (this.syncRedeemedInputs) this.syncRedeemedInputs(cleanCode);
+    if (this.renderHangarSkins) this.renderHangarSkins();
+    this.updateMenuShipPreview();
+    return true;
+  }
+
   setupPilotReferralSystem() {
     const pilotCode = this.getOrCreatePilotCode();
     const lbTag = document.getElementById('lb-pilot-code-tag');
@@ -8850,13 +11286,72 @@ class Game {
     if (lbTag) lbTag.textContent = pilotCode;
     if (profileTag) profileTag.textContent = pilotCode;
 
+    // Dedicated Pilot Code Copy Button
+    const btnCopy = document.getElementById('btn-copy-pilot-code');
+    if (btnCopy && !btnCopy._boundCopy) {
+      btnCopy._boundCopy = true;
+      btnCopy.addEventListener('click', async () => {
+        sounds.init();
+        if (sounds.playButton) sounds.playButton();
+        const code = this.getOrCreatePilotCode();
+        let copied = false;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          try {
+            await navigator.clipboard.writeText(code);
+            copied = true;
+          } catch (e) {}
+        }
+        if (!copied && typeof document !== 'undefined') {
+          try {
+            const dummy = document.createElement('textarea');
+            dummy.value = code;
+            document.body.appendChild(dummy);
+            dummy.select();
+            document.execCommand('copy');
+            document.body.removeChild(dummy);
+            copied = true;
+          } catch (e) {}
+        }
+        vibrate.light();
+        const toastMsg = t('referral_code_copied', { code }) || `${code} panoya kopyalandı!`;
+        this.showToast(toastMsg, '#00f0ff');
+      });
+    }
+
+    const updateChallengeBtnState = () => {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const lastRewardDate = localStorage.getItem('neon_referral_reward_date');
+      const btnShareChallenge = document.getElementById('btn-share-pilot-challenge');
+      if (btnShareChallenge) {
+        if (lastRewardDate === todayStr) {
+          btnShareChallenge.textContent = t('lb_btn_challenge_shared') || 'MEYDAN OKUNDU (+150 CR)';
+          btnShareChallenge.classList.remove('pulse');
+        } else {
+          btnShareChallenge.textContent = t('lb_btn_challenge_share') || 'MEYDAN OKU (+150 CR)';
+          btnShareChallenge.classList.add('pulse');
+        }
+      }
+    };
+    updateChallengeBtnState();
+
     const shareHandler = async () => {
       if (this._isSharingPilotCode) return;
       this._isSharingPilotCode = true;
       sounds.init();
       const code = this.getOrCreatePilotCode();
-      const rawText = t('referral_share_text', { code }) ||
-        `Neon Space: Galaxy Survivor'da rekorumu geçebilir misin? Pilot Kodum: ${code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace`;
+
+      const classicScore = parseInt(localStorage.getItem('neon_high_score_classic') || '0', 10);
+      const stormScore = parseInt(localStorage.getItem('neon_high_score_storm') || '0', 10);
+      const maxScore = Math.max(classicScore, stormScore);
+
+      let rawText;
+      if (maxScore > 0) {
+        rawText = t('referral_share_challenge_score', { score: maxScore.toLocaleString(), code }) ||
+          `Neon Space: Galaxy Survivor rekorum ${maxScore.toLocaleString()} PTS! Beni geçebilir misin? Pilot Kodum: ${code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace`;
+      } else {
+        rawText = t('referral_share_text', { code }) ||
+          `Neon Space: Galaxy Survivor'da rekorumu geçebilir misin? Pilot Kodum: ${code} https://play.google.com/store/apps/details?id=com.kaunos.neonspace`;
+      }
 
       let shared = false;
       if (navigator.share) {
@@ -8895,6 +11390,7 @@ class Game {
         vibrate.light();
         this.showToast(t('referral_toast_already_claimed') || 'Meydan okuma paylaşıldı! (Günün bonusu daha önce alındı)', '#38bdf8');
       }
+      updateChallengeBtnState();
       this._isSharingPilotCode = false;
     };
 
@@ -8909,13 +11405,193 @@ class Game {
       btnProfileShare._boundShare = true;
       btnProfileShare.addEventListener('click', shareHandler);
     }
+
+    const redeemHandler = (inputEl) => {
+      sounds.init();
+      if (!inputEl) return;
+      const rawVal = (inputEl.value || '').trim().toUpperCase();
+      if (!rawVal) {
+        if (sounds.playError) sounds.playError();
+        vibrate.light();
+        this.showToast(t('referral_err_empty') || 'Lütfen bir pilot kodu girin.', '#ff0055');
+        return;
+      }
+      const myCode = (this.getOrCreatePilotCode() || '').toUpperCase();
+      const cleanCode = rawVal.startsWith('#') ? rawVal : `#${rawVal}`;
+      if (cleanCode === myCode) {
+        if (sounds.playError) sounds.playError();
+        vibrate.light();
+        this.showToast(t('referral_err_self') || 'Kendi pilot kodunu kullanamazsın!', '#ff0055');
+        return;
+      }
+      const alreadyRedeemed = localStorage.getItem('neon_redeemed_referral_code');
+      if (alreadyRedeemed) {
+        if (sounds.playError) sounds.playError();
+        vibrate.light();
+        this.showToast(t('referral_err_already_used') || 'Daha önce bir davet kodu kullandın!', '#ffbe0b');
+        return;
+      }
+      if (!/^#NEON-[A-Z0-9]{4,8}$/.test(cleanCode)) {
+        if (sounds.playError) sounds.playError();
+        vibrate.light();
+        this.showToast(t('referral_err_invalid') || 'Geçersiz pilot kodu formatı!', '#ff0055');
+        return;
+      }
+
+      localStorage.setItem('neon_redeemed_referral_code', cleanCode);
+      this.totalCrystals += 500;
+      if (this.pilotStats) {
+        this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + 500;
+        this.savePilotStats();
+      }
+      localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+      this.updateCrystalsDisplay();
+
+      if (!this.unlockedSkins.includes('nexus')) {
+        this.unlockedSkins.push('nexus');
+        localStorage.setItem('neon_unlocked_skins', JSON.stringify(this.unlockedSkins));
+      }
+
+      if (sounds.playJackpot) sounds.playJackpot();
+      else if (sounds.playLevelUp) sounds.playLevelUp();
+      vibrate.heavy();
+
+      syncRedeemedInputs(cleanCode);
+
+      this.showToast(t('referral_success_ship') || 'NEXUS PHOENIX filona eklendi ve +500 Kristal aktarıldı!', '#05ffa1');
+      this.renderHangarSkins();
+      this.updateMenuShipPreview();
+    };
+
+    const syncRedeemedInputs = (code) => {
+      const inputSettings = document.getElementById('input-referral-code-settings');
+      const btnSettings = document.getElementById('btn-redeem-pilot-code-settings');
+      const settingsClaimedBox = document.getElementById('settings-redeem-claimed-box');
+      const inputLb = document.getElementById('input-referral-code');
+      const btnLb = document.getElementById('btn-redeem-pilot-code');
+      const lbRedeemForm = document.getElementById('lb-redeem-form');
+      const lbClaimedBox = document.getElementById('lb-redeem-claimed-box');
+      const lbHintText = document.getElementById('lb-redeem-hint-text');
+      const btnToggleRedeem = document.getElementById('btn-toggle-lb-redeem');
+      const redeemSection = document.getElementById('lb-redeem-section');
+
+      if (inputSettings) {
+        inputSettings.value = code;
+        inputSettings.disabled = true;
+        inputSettings.style.opacity = '0.7';
+      }
+      if (btnSettings) {
+        btnSettings.disabled = true;
+        btnSettings.textContent = t('status_owned') || 'KULLANILDI';
+        btnSettings.classList.remove('pulse');
+      }
+      if (settingsClaimedBox) {
+        settingsClaimedBox.classList.remove('hidden');
+      }
+
+      if (inputLb) {
+        inputLb.value = code;
+        inputLb.disabled = true;
+        inputLb.style.opacity = '0.7';
+      }
+      if (btnLb) {
+        btnLb.disabled = true;
+        btnLb.textContent = t('status_owned') || 'KULLANILDI';
+      }
+      if (btnToggleRedeem) {
+        btnToggleRedeem.classList.add('hidden');
+      }
+      if (redeemSection) {
+        redeemSection.classList.add('hidden');
+      }
+      if (lbClaimedBox) {
+        lbClaimedBox.classList.remove('hidden');
+      }
+      if (lbRedeemForm) {
+        lbRedeemForm.classList.add('hidden');
+      }
+      if (lbHintText) {
+        lbHintText.classList.add('hidden');
+      }
+    };
+
+    const redeemed = localStorage.getItem('neon_redeemed_referral_code');
+    if (redeemed) {
+      syncRedeemedInputs(redeemed);
+    }
+
+    const btnToggleRedeem = document.getElementById('btn-toggle-lb-redeem');
+    const redeemSection = document.getElementById('lb-redeem-section');
+    if (btnToggleRedeem && redeemSection && !btnToggleRedeem._boundToggle) {
+      btnToggleRedeem._boundToggle = true;
+      btnToggleRedeem.addEventListener('click', () => {
+        sounds.init();
+        if (sounds.playButton) sounds.playButton();
+        const isHidden = redeemSection.classList.contains('hidden');
+        if (isHidden) {
+          redeemSection.classList.remove('hidden');
+          btnToggleRedeem.textContent = t('lb_btn_toggle_redeem_close') || 'KAPAT ▴';
+          const input = document.getElementById('input-referral-code');
+          if (input && typeof input.focus === 'function') input.focus();
+        } else {
+          redeemSection.classList.add('hidden');
+          btnToggleRedeem.textContent = t('lb_btn_toggle_redeem') || 'KOD GİR ▾';
+        }
+      });
+    }
+
+    const inputSettings = document.getElementById('input-referral-code-settings');
+    const btnSettings = document.getElementById('btn-redeem-pilot-code-settings');
+    if (btnSettings && !btnSettings._boundRedeem) {
+      btnSettings._boundRedeem = true;
+      btnSettings.addEventListener('click', () => redeemHandler(inputSettings));
+    }
+    if (inputSettings && !inputSettings._boundKey) {
+      inputSettings._boundKey = true;
+      inputSettings.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') redeemHandler(inputSettings);
+      });
+    }
+
+    const inputLb = document.getElementById('input-referral-code');
+    const btnLb = document.getElementById('btn-redeem-pilot-code');
+    if (btnLb && !btnLb._boundRedeem) {
+      btnLb._boundRedeem = true;
+      btnLb.addEventListener('click', () => redeemHandler(inputLb));
+    }
+    if (inputLb && !inputLb._boundKey) {
+      inputLb._boundKey = true;
+      inputLb.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') redeemHandler(inputLb);
+      });
+    }
+  }
+
+  openReferralModal() {
+    sounds.init();
+    if (sounds.playModalOpen) sounds.playModalOpen();
+    else if (sounds.playCardSelect) sounds.playCardSelect();
+    const settingsModal = document.getElementById('settings-modal');
+    if (settingsModal) {
+      settingsModal.classList.remove('hidden');
+      if (this.updateSettingsToggles) this.updateSettingsToggles();
+      const input = document.getElementById('input-referral-code-settings');
+      if (input) {
+        setTimeout(() => {
+          if (typeof input.focus === 'function') input.focus();
+          if (typeof input.scrollIntoView === 'function') input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          input.classList.add('pulse');
+          setTimeout(() => input.classList.remove('pulse'), 1500);
+        }, 150);
+      }
+    }
   }
 
   drawLuckyWheel() {
     const wCanvas = document.getElementById('lucky-wheel-canvas');
     if (!wCanvas) return;
     const wCtx = wCanvas.getContext('2d');
-    const cssSize = 260;
+    const cssSize = 248;
     const dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 2));
     if (wCanvas.width !== Math.round(cssSize * dpr) || wCanvas.height !== Math.round(cssSize * dpr)) {
       wCanvas.width = Math.round(cssSize * dpr);
@@ -8928,7 +11604,7 @@ class Game {
 
     const cx = cssSize / 2;
     const cy = cssSize / 2;
-    const radius = cx - 10;
+    const radius = cx - 8;
     const sectors = this.wheelSectors;
     if (!sectors) {
       wCtx.restore();
@@ -8939,69 +11615,41 @@ class Game {
 
     wCtx.clearRect(0, 0, cssSize, cssSize);
 
-    // 1. Dış Titanyum Şasi & Neon Enerji Halkası
-    wCtx.save();
-    const rimGrad = wCtx.createRadialGradient(cx, cy, radius - 4, cx, cy, radius + 6);
-    rimGrad.addColorStop(0, '#0a1426');
-    rimGrad.addColorStop(0.6, '#060b18');
-    rimGrad.addColorStop(1, '#02040a');
+    // 1. Matte dark-titanium outer chassis
     wCtx.beginPath();
-    wCtx.arc(cx, cy, radius + 5, 0, Math.PI * 2);
-    wCtx.fillStyle = rimGrad;
+    wCtx.arc(cx, cy, radius + 4, 0, Math.PI * 2);
+    wCtx.fillStyle = '#090e1a';
     wCtx.fill();
-
-    wCtx.lineWidth = 2.5;
-    wCtx.strokeStyle = 'rgba(0, 240, 255, 0.85)';
-    wCtx.shadowColor = '#00f0ff';
-    wCtx.shadowBlur = 10;
+    wCtx.lineWidth = 2;
+    wCtx.strokeStyle = '#1e293b';
     wCtx.stroke();
-    wCtx.restore();
 
-    // 2. Kuantum Reaktör Hazneleri (Slices)
+    // 2. Clean alternating matte sectors with crisp outer color bars
     for (let i = 0; i < numSectors; i++) {
       const s = sectors[i];
       const startAngle = this.wheelRotation + i * sliceAngle;
       const endAngle = startAngle + sliceAngle;
       const midAngle = startAngle + sliceAngle / 2;
 
-      // Derin Siber Plazma Odası Zemini
-      wCtx.save();
       wCtx.beginPath();
       wCtx.moveTo(cx, cy);
       wCtx.arc(cx, cy, radius, startAngle, endAngle);
       wCtx.closePath();
-
-      const sliceGrad = wCtx.createRadialGradient(cx, cy, 26, cx, cy, radius);
-      if (i % 2 === 0) {
-        sliceGrad.addColorStop(0, '#0b162c');
-        sliceGrad.addColorStop(0.7, '#070f1f');
-        sliceGrad.addColorStop(1, '#030711');
-      } else {
-        sliceGrad.addColorStop(0, '#10203e');
-        sliceGrad.addColorStop(0.7, '#0a1427');
-        sliceGrad.addColorStop(1, '#040814');
-      }
-      wCtx.fillStyle = sliceGrad;
+      wCtx.fillStyle = i % 2 === 0 ? '#0d1526' : '#111c33';
       wCtx.fill();
-
-      // Enerji İletim Hatları (Ayrım Çizgisi)
-      wCtx.strokeStyle = 'rgba(0, 240, 255, 0.4)';
-      wCtx.lineWidth = 1.5;
+      wCtx.strokeStyle = '#1e293b';
+      wCtx.lineWidth = 1.2;
       wCtx.stroke();
-      wCtx.restore();
 
-      // Dış Çeper Plazma Arkı (Ödül Renginde Parlayan Yay)
-      wCtx.save();
+      // Crisp outer accent bar per sector
+      const accent = s.glow || s.color || '#00f0ff';
       wCtx.beginPath();
-      wCtx.arc(cx, cy, radius - 3, startAngle + 0.03, endAngle - 0.03);
-      wCtx.strokeStyle = s.glow || s.color;
-      wCtx.lineWidth = 3;
-      wCtx.shadowColor = s.glow || s.color;
-      wCtx.shadowBlur = 8;
+      wCtx.arc(cx, cy, radius - 3, startAngle + 0.04, endAngle - 0.04);
+      wCtx.strokeStyle = accent;
+      wCtx.lineWidth = 3.5;
       wCtx.stroke();
-      wCtx.restore();
 
-      // Hazne Metni & Göstergesi
+      // Sector label
       wCtx.save();
       wCtx.translate(cx, cy);
       wCtx.rotate(midAngle);
@@ -9009,130 +11657,60 @@ class Game {
       wCtx.textBaseline = 'middle';
 
       const isGold = s.type === 'crystals' && s.value >= 500;
-      const isRevive = s.type === 'revive';
-      const isOverdrive = s.type === 'overdrive';
-      const isShield = s.type === 'shield';
-
       if (isGold) {
         wCtx.fillStyle = '#ffd700';
-        wCtx.font = '800 13px "Rajdhani", sans-serif';
-        wCtx.shadowColor = '#ffd700';
-        wCtx.shadowBlur = 6;
-      } else if (isRevive) {
-        wCtx.fillStyle = '#ff0055';
-        wCtx.font = '800 12px "Rajdhani", sans-serif';
-        wCtx.shadowColor = '#ff0055';
-        wCtx.shadowBlur = 6;
-      } else if (isOverdrive) {
+        wCtx.font = '800 12.5px "Rajdhani", sans-serif';
+      } else if (s.type === 'revive') {
+        wCtx.fillStyle = '#ff4d79';
+        wCtx.font = '800 11.5px "Rajdhani", sans-serif';
+      } else if (s.type === 'overdrive') {
         wCtx.fillStyle = '#c084fc';
-        wCtx.font = '800 12px "Rajdhani", sans-serif';
-        wCtx.shadowColor = '#c084fc';
-        wCtx.shadowBlur = 6;
-      } else if (isShield) {
+        wCtx.font = '800 11.5px "Rajdhani", sans-serif';
+      } else if (s.type === 'shield') {
         wCtx.fillStyle = '#38bdf8';
-        wCtx.font = '800 12px "Rajdhani", sans-serif';
-        wCtx.shadowColor = '#38bdf8';
-        wCtx.shadowBlur = 6;
+        wCtx.font = '800 11.5px "Rajdhani", sans-serif';
       } else {
-        wCtx.fillStyle = '#ffffff';
-        wCtx.font = '700 12px "Rajdhani", sans-serif';
-        wCtx.shadowColor = 'rgba(0, 240, 255, 0.5)';
-        wCtx.shadowBlur = 4;
+        wCtx.fillStyle = '#e2e8f0';
+        wCtx.font = '700 11.5px "Rajdhani", sans-serif';
       }
 
-      wCtx.fillText(s.label, radius - 16, 0);
-
-      // Hazne Plazma Pipi & İkon Göstergesi
-      wCtx.beginPath();
-      wCtx.arc(radius - 7, 0, 3, 0, Math.PI * 2);
-      wCtx.fillStyle = s.glow || s.color;
-      wCtx.shadowColor = s.glow || s.color;
-      wCtx.shadowBlur = 8;
-      wCtx.fill();
-
-      // İç Işık Parıltısı
-      wCtx.beginPath();
-      wCtx.arc(radius - 7, 0, 1.2, 0, Math.PI * 2);
-      wCtx.fillStyle = '#ffffff';
-      wCtx.fill();
+      wCtx.fillText(s.label, radius - 14, 0);
       wCtx.restore();
     }
 
-    // 3. Çevreleyen Mekanik Çentikler & Kalibrasyon Göstergeleri
-    wCtx.save();
-    for (let j = 0; j < 32; j++) {
-      const angle = (Math.PI * 2 / 32) * j;
-      const isMajor = j % 4 === 0;
-      const x1 = cx + Math.cos(angle) * (radius - (isMajor ? 4 : 2));
-      const y1 = cy + Math.sin(angle) * (radius - (isMajor ? 4 : 2));
-      const x2 = cx + Math.cos(angle) * (radius + 4);
-      const y2 = cy + Math.sin(angle) * (radius + 4);
+    // 3. Minimalist mechanical rim ticks
+    for (let j = 0; j < numSectors; j++) {
+      const angle = this.wheelRotation + j * sliceAngle;
       wCtx.beginPath();
-      wCtx.moveTo(x1, y1);
-      wCtx.lineTo(x2, y2);
-      wCtx.strokeStyle = isMajor ? '#00f0ff' : 'rgba(0, 240, 255, 0.4)';
-      wCtx.lineWidth = isMajor ? 2 : 1;
-      if (isMajor) {
-        wCtx.shadowColor = '#00f0ff';
-        wCtx.shadowBlur = 4;
-      } else {
-        wCtx.shadowBlur = 0;
-      }
+      wCtx.moveTo(cx + Math.cos(angle) * (radius - 5), cy + Math.sin(angle) * (radius - 5));
+      wCtx.lineTo(cx + Math.cos(angle) * (radius + 2), cy + Math.sin(angle) * (radius + 2));
+      wCtx.strokeStyle = '#334155';
+      wCtx.lineWidth = 1.5;
       wCtx.stroke();
     }
-    wCtx.restore();
 
-    // 4. Merkezi Dönen Kuantum Tekillik Çekirdeği (Singularity Core)
-    wCtx.save();
+    // 4. Crisp matte center hub
     wCtx.beginPath();
-    wCtx.arc(cx, cy, 28, 0, Math.PI * 2);
-    wCtx.fillStyle = '#030612';
+    wCtx.arc(cx, cy, 24, 0, Math.PI * 2);
+    wCtx.fillStyle = '#090e1a';
     wCtx.fill();
-    wCtx.strokeStyle = 'rgba(0, 240, 255, 0.6)';
+    wCtx.strokeStyle = '#334155';
     wCtx.lineWidth = 2;
-    wCtx.shadowColor = '#00f0ff';
-    wCtx.shadowBlur = 8;
     wCtx.stroke();
 
-    // Ters Yönde Dönen Kuantum Halka
-    const rotCounter = -this.wheelRotation * 1.5;
-    wCtx.save();
-    wCtx.translate(cx, cy);
-    wCtx.rotate(rotCounter);
-    for (let k = 0; k < 4; k++) {
-      wCtx.beginPath();
-      wCtx.arc(0, 0, 21, k * Math.PI / 2 + 0.15, (k + 1) * Math.PI / 2 - 0.15);
-      wCtx.strokeStyle = (k % 2 === 0) ? '#c084fc' : '#00f0ff';
-      wCtx.lineWidth = 2;
-      wCtx.shadowColor = (k % 2 === 0) ? '#c084fc' : '#00f0ff';
-      wCtx.shadowBlur = 6;
-      wCtx.stroke();
-    }
-    wCtx.restore();
-
-    // İç Manyetik Boşluk
     wCtx.beginPath();
-    wCtx.arc(cx, cy, 14, 0, Math.PI * 2);
-    wCtx.fillStyle = '#020308';
+    wCtx.arc(cx, cy, 12, 0, Math.PI * 2);
+    wCtx.fillStyle = '#0f172a';
     wCtx.fill();
-    wCtx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
-    wCtx.lineWidth = 1;
+    wCtx.strokeStyle = '#00f0ff';
+    wCtx.lineWidth = 1.5;
     wCtx.stroke();
 
-    // Korona Plazma Küresi
-    const coreGrad = wCtx.createRadialGradient(cx, cy, 0, cx, cy, 10);
-    coreGrad.addColorStop(0, '#ffffff');
-    coreGrad.addColorStop(0.35, '#00f0ff');
-    coreGrad.addColorStop(0.7, '#d946ef');
-    coreGrad.addColorStop(1, '#ff0055');
     wCtx.beginPath();
-    wCtx.arc(cx, cy, 10, 0, Math.PI * 2);
-    wCtx.fillStyle = coreGrad;
-    wCtx.shadowColor = '#00f0ff';
-    wCtx.shadowBlur = 14;
+    wCtx.arc(cx, cy, 4, 0, Math.PI * 2);
+    wCtx.fillStyle = '#00f0ff';
     wCtx.fill();
 
-    wCtx.restore();
     wCtx.restore();
   }
 
@@ -9164,7 +11742,9 @@ class Game {
             console.warn('Çark reklamı tamamlanmadı:', err);
             noteAdMiss(this, err);
             vibrate.medium();
-          }
+          },
+          window.ADMOB_CONFIG ? window.ADMOB_CONFIG.economyMenuId : null,
+          'lucky_wheel'
         );
       } else {
         state.spinsUsed += 1;
@@ -9247,6 +11827,9 @@ class Game {
 
   claimWheelPrize(prize) {
     try {
+      analytics.logWheelSpin(prize.type, prize.value || 1);
+    } catch (e) {}
+    try {
       const spins = (parseInt(localStorage.getItem('neon_wheel_spins_count') || '0', 10)) + 1;
       localStorage.setItem('neon_wheel_spins_count', spins.toString());
       incrementPlayGamesAchievement('wheel_10', 1);
@@ -9259,11 +11842,13 @@ class Game {
       if (prize.value >= 500) {
         sounds.playVictory();
         vibrate.heavy();
+        this.triggerReactorCelebration(`JACKPOT +${prize.value} CR!`, '#ffd700');
         this.showToast(t('toast_jackpot_2x', { n: prize.value }), '#ffd700');
         this.particles.spawnExplosion(this.width / 2, this.height * 0.45, '#ffd700', 40, 5);
       } else {
         sounds.playLevelUp();
         vibrate.success();
+        this.triggerReactorCelebration(`+${prize.value} CR`, prize.color || '#00f0ff');
         this.showToast(t('toast_reward_cr', { n: prize.value }), prize.color);
         this.particles.spawnExplosion(this.width / 2, this.height * 0.45, prize.color, 25, 4);
       }
@@ -9272,14 +11857,17 @@ class Game {
       localStorage.setItem('neon_bonus_revives', currentRevives.toString());
       sounds.playLevelUp();
       vibrate.success();
+      this.triggerReactorCelebration('+1 EK CAN', '#ff0055');
       this.showToast(t('toast_wheel_revive'), '#ff0055');
     } else if (prize.type === 'shield') {
       this.bonusShield = true;
       localStorage.setItem('neon_bonus_shield', '1');
       sounds.playLevelUp();
       vibrate.success();
+      this.triggerReactorCelebration('KALKAN +1', '#38bdf8');
       this.showToast(t('toast_wheel_shield'), '#38bdf8');
     } else if (prize.type === 'overdrive') {
+      this.triggerReactorCelebration('AŞIRI ŞARJ!', '#c084fc');
       this.bonusOverdrive = true;
       localStorage.setItem('neon_bonus_overdrive', '1');
       sounds.playLevelUp();
@@ -9327,7 +11915,10 @@ class Game {
 
     this.setupLeaderboardEvents();
     this.updateMainMenuProfileBar();
+    this.checkAndClaimWeeklySeasonReward();
+    this.updateSeasonCountdown();
   }
+
 
   setupLeaderboardEvents() {
     if (this._lbEventsBound) return;
@@ -9347,6 +11938,17 @@ class Game {
     const lbCareerView = document.getElementById('lb-career-view');
 
     const playerBanner = document.getElementById('leaderboard-player-banner');
+    if (playerBanner && !playerBanner._boundScrollToMe) {
+      playerBanner._boundScrollToMe = true;
+      playerBanner.addEventListener('click', (e) => {
+        if (e.target.closest('#lb-btn-edit-profile')) return;
+        const list = document.getElementById('leaderboard-list');
+        const myRow = list?.querySelector('.leaderboard-row.is-current-player');
+        if (myRow) {
+          myRow.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      });
+    }
 
     if (lbMainTabLeague) {
       lbMainTabLeague.addEventListener('click', () => {
@@ -9704,11 +12306,11 @@ class Game {
         const norm = Math.max(0, 1 - Math.min(1, score / Math.max(1, lowestLiveScore)));
         return Math.min(total, liveList.length + 1 + Math.round((total - liveList.length) * Math.pow(norm, 2)));
       } else {
-        const clearedLevel = Math.max(1, (this.unlockedLevel || 1) - 1);
-        const totalStars = this.getTotalStars ? this.getTotalStars() : clearedLevel * 3;
+        const clearedLevel = this.getHighestClearedLevel ? this.getHighestClearedLevel() : Math.max(0, (this.unlockedLevel || 1) - 1);
+        const totalStars = this.getTotalStars ? this.getTotalStars() : 0;
         for (let i = 0; i < liveList.length; i++) {
           const itemLvl = liveList[i].level || 1;
-          const itemStars = liveList[i].stars || (itemLvl * 3);
+          const itemStars = liveList[i].stars !== undefined ? liveList[i].stars : (itemLvl * 3);
           if (clearedLevel > itemLvl || (clearedLevel === itemLvl && totalStars >= itemStars)) {
             return i + 1;
           }
@@ -9725,14 +12327,31 @@ class Game {
       const norm = 1 - Math.pow(Math.min(1, Math.max(0, score / 298500)), 1 / 2.85);
       return Math.max(1, Math.min(total, Math.round(1 + (total - 1) * norm)));
     } else {
-      const clearedLevel = Math.max(1, (this.unlockedLevel || 1) - 1);
-      const totalStars = this.getTotalStars ? this.getTotalStars() : clearedLevel * 3;
+      const clearedLevel = this.getHighestClearedLevel ? this.getHighestClearedLevel() : Math.max(0, (this.unlockedLevel || 1) - 1);
+      const totalStars = this.getTotalStars ? this.getTotalStars() : 0;
       const power = clearedLevel * 10 + totalStars; // max ~ 520
       if (power <= 10) return total - 250;
       if (power >= 520) return 1;
       const norm = 1 - Math.pow(Math.min(1, Math.max(0, power / 520)), 1 / 1.75);
       return Math.max(1, Math.min(total, Math.round(1 + (total - 1) * norm)));
     }
+  }
+
+  getTotalStars() {
+    if (!this.levelStars || typeof this.levelStars !== 'object') return 0;
+    return Object.values(this.levelStars).reduce((sum, val) => sum + (Math.max(0, Number(val) || 0)), 0);
+  }
+
+  getHighestClearedLevel() {
+    if (this.levelStars && typeof this.levelStars === 'object') {
+      const clearedKeys = Object.keys(this.levelStars)
+        .map(k => parseInt(k, 10))
+        .filter(lvl => !isNaN(lvl) && (Number(this.levelStars[lvl]) || 0) > 0);
+      if (clearedKeys.length > 0) {
+        return Math.max(...clearedKeys);
+      }
+    }
+    return Math.max(0, (this.unlockedLevel || 1) - 1);
   }
 
   getTierInfo(rank) {
@@ -9797,7 +12416,8 @@ class Game {
         if (this.updateMainMenuProfileBar) this.updateMainMenuProfileBar();
         const activeCountEl = document.getElementById('lb-active-count');
         if (activeCountEl) {
-          activeCountEl.innerHTML = `<span style="color:#05ffa1; font-weight:700;">● CANLI BULUT LİGİ (${realScores.length} ÇEVRİMİÇİ)</span>`;
+          const liveText = tSafe('lb_live_cloud_online', { n: realScores.length }) || `LIVE CLOUD LEAGUE (${realScores.length} ONLINE)`;
+          activeCountEl.innerHTML = `<span style="color:#05ffa1; font-weight:700;">● ${liveText}</span>`;
         }
       }
     } catch (err) {
@@ -9807,10 +12427,11 @@ class Game {
 
   syncSubmitCurrentScores() {
     try {
-      const callsign = localStorage.getItem('neon_player_callsign') || 'PILOT_ALPHA';
-      const countryCode = localStorage.getItem('neon_player_country') || 'TUR';
-      const pilotCountry = (this.lbCountries && this.lbCountries.find(c => c.code === countryCode)) || { code: 'TUR', flag: 'TR' };
-      const currentSkinName = t('ship_' + (this.currentSkinId || 'cyberpunk') + '_name');
+      const callsign = sanitizeCallsign(localStorage.getItem('neon_player_callsign') || 'PILOT_ALPHA');
+      const defaultCountry = inferDefaultCountry();
+      const countryCode = localStorage.getItem('neon_player_country') || defaultCountry.code;
+      const pilotCountry = (this.lbCountries && this.lbCountries.find(c => c.code === countryCode)) || defaultCountry;
+      const canonicalShipId = this.currentSkinId || 'cyberpunk';
 
       const stormScore = this.highScores.storm || 0;
       if (stormScore > 0) {
@@ -9818,35 +12439,32 @@ class Game {
           name: callsign,
           country: pilotCountry,
           score: stormScore,
-          ship: currentSkinName
+          ship: canonicalShipId,
+          shipId: canonicalShipId
         });
         this.submitToPlayGames('storm', stormScore);
       }
 
-      const clearedLevel = Math.max(1, this.unlockedLevel || 1);
-      const totalStars = this.getTotalStars ? this.getTotalStars() : (clearedLevel * 3);
-      submitScoreToFirestore('campaign', {
-        name: callsign,
-        country: pilotCountry,
-        level: clearedLevel,
-        stars: totalStars,
-        ship: currentSkinName
-      });
-      this.submitToPlayGames('campaign', clearedLevel * 1000 + totalStars);
+      const clearedLevel = this.getHighestClearedLevel ? this.getHighestClearedLevel() : Math.max(0, (this.unlockedLevel || 1) - 1);
+      const totalStars = this.getTotalStars ? this.getTotalStars() : 0;
+      if (clearedLevel > 0 || totalStars > 0) {
+        submitScoreToFirestore('campaign', {
+          name: callsign,
+          country: pilotCountry,
+          level: clearedLevel,
+          stars: totalStars,
+          ship: canonicalShipId,
+          shipId: canonicalShipId
+        });
+        this.submitToPlayGames('campaign', clearedLevel * 1000 + totalStars);
+      }
     } catch (e) {
       console.warn('[Leaderboard] syncSubmitCurrentScores error:', e);
     }
   }
 
   submitToPlayGames(mode, score) {
-    const lbId = mode === 'storm' ? PGS_CONFIG.leaderboards.storm : PGS_CONFIG.leaderboards.campaign;
-    if (window.Capacitor && window.Capacitor.isNativePlatform && window.PlayGames) {
-      try {
-        window.PlayGames.submitScore({ leaderboardId: lbId, score: Math.round(score) });
-      } catch (e) {
-        console.log('[PGS] Score submit:', e);
-      }
-    }
+    return submitPlayGamesScore(mode, score);
   }
 
   getCountryFlagBadge(c) {
@@ -9871,11 +12489,111 @@ class Game {
     }
   }
 
-  updateSeasonCountdown() {
-    const el = document.getElementById('lb-season-countdown');
-    if (!el) return;
-    el.textContent = t('rec_local_hint');
+  getCurrentSeasonId(nowInput = new Date()) {
+    return getCurrentSeasonId(nowInput);
   }
+
+  updateSeasonCountdown(nowInput = new Date()) {
+    const info = getSeasonCountdownInfo(nowInput);
+    const formatted = t('lb_season_live_timer', {
+      season: info.displaySeason,
+      d: info.days,
+      h: info.hoursPadded,
+      m: info.minutesPadded
+    }) || `Season ${info.displaySeason} • Resets in ${info.days}d ${info.hoursPadded}h ${info.minutesPadded}m`;
+
+    this.lastSeasonCountdown = {
+      ...info,
+      text: formatted
+    };
+
+    const el = document.getElementById('lb-season-countdown');
+    if (el) {
+      el.textContent = formatted;
+    }
+    const seasonPill = document.querySelector('.lb-season-pill');
+    if (seasonPill) {
+      seasonPill.textContent = formatted;
+    }
+    return formatted;
+  }
+
+  checkAndClaimWeeklySeasonReward(nowInput = new Date()) {
+    const currentSeasonId = this.getCurrentSeasonId(nowInput);
+    const storedSeasonId = localStorage.getItem('neon_leaderboard_season_id');
+
+    if (!storedSeasonId) {
+      localStorage.setItem('neon_leaderboard_season_id', currentSeasonId);
+      return {
+        transitioned: false,
+        seasonId: currentSeasonId,
+        rewardCrystals: 0,
+        chestAwarded: false
+      };
+    }
+
+    if (storedSeasonId === currentSeasonId) {
+      return {
+        transitioned: false,
+        seasonId: currentSeasonId,
+        rewardCrystals: 0,
+        chestAwarded: false
+      };
+    }
+
+    // Haftalık sezon devri gerçekleşti! Oyuncunun lig kademesine göre Kristal + Sezon Şampiyonu Sandığı ver
+    const rank = this.calculatePlayerRank ? this.calculatePlayerRank('storm') : 5000;
+    const tier = this.getTierInfo ? this.getTierInfo(rank) : { name: 'BRONZ' };
+    let rewardCrystals = 120;
+    if (rank <= 50) rewardCrystals = 1000;
+    else if (rank <= 500) rewardCrystals = 600;
+    else if (rank <= 2500) rewardCrystals = 400;
+    else if (rank <= 7500) rewardCrystals = 250;
+    else if (rank <= 13000) rewardCrystals = 175;
+
+    this.totalCrystals = (this.totalCrystals || 0) + rewardCrystals;
+    localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+    if (this.pilotStats) {
+      this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + rewardCrystals;
+      this.pilotStats.totalChests = (this.pilotStats.totalChests || 0) + 1;
+      if (this.savePilotStats) this.savePilotStats();
+    }
+
+    // Sezon Şampiyonu Sandığı bonusu (+1 Acil Diriliş Jetonu & Sandık Sayacı)
+    const prevRevives = parseInt(localStorage.getItem('neon_bonus_revives') || '0', 10);
+    localStorage.setItem('neon_bonus_revives', (prevRevives + 1).toString());
+    const prevChests = parseInt(localStorage.getItem('neon_season_chests_earned') || '0', 10);
+    localStorage.setItem('neon_season_chests_earned', (prevChests + 1).toString());
+
+    localStorage.setItem('neon_leaderboard_season_id', currentSeasonId);
+    const rewardSummary = {
+      transitioned: true,
+      previousSeasonId: storedSeasonId,
+      seasonId: currentSeasonId,
+      rank,
+      tier: tier.name,
+      rewardCrystals,
+      chestAwarded: true,
+      timestamp: Date.now()
+    };
+    try {
+      localStorage.setItem('neon_last_season_reward', JSON.stringify(rewardSummary));
+    } catch (e) {}
+
+    this.lastSeasonReward = rewardSummary;
+    if (this.updateCrystalsDisplay) this.updateCrystalsDisplay();
+    if (sounds && sounds.playJackpot) sounds.playJackpot();
+    if (vibrate && vibrate.success) vibrate.success();
+    if (this.showToast) {
+      const displayPrev = storedSeasonId.replace('_', '-');
+      this.showToast(
+        t('season_reward_toast', { season: displayPrev, tier: tier.name, cr: rewardCrystals, n: rewardCrystals }),
+        '#ffd700'
+      );
+    }
+    return rewardSummary;
+  }
+
 
   renderCareerRecords() {
     const careerView = document.getElementById('lb-career-view');
@@ -9989,8 +12707,8 @@ class Game {
     const currentSkinName = t('ship_' + (this.currentSkinId || 'cyberpunk') + '_name');
 
     const stormScore = this.highScores.storm || 0;
-    const clearedLevel = Math.max(1, this.unlockedLevel || 1);
-    const totalStars = this.getTotalStars ? this.getTotalStars() : clearedLevel * 3;
+    const clearedLevel = this.getHighestClearedLevel ? this.getHighestClearedLevel() : Math.max(0, (this.unlockedLevel || 1) - 1);
+    const totalStars = this.getTotalStars ? this.getTotalStars() : 0;
 
     const playerRank = this.calculatePlayerRank(mode);
     const tier = this.getTierInfo(playerRank);
@@ -10198,6 +12916,18 @@ class Game {
           list.appendChild(this.createLeaderboardRow(p, mode));
         }
       }
+    }
+
+    // Auto-scroll to player's row in "around" mode so the user instantly sees where they rank ("nerelerdeyim")
+    if (view === 'around' && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        const myRow = list.querySelector('.leaderboard-row.is-current-player');
+        if (myRow) {
+          myRow.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      });
+    } else {
+      list.scrollTop = 0;
     }
   }
 
@@ -10545,6 +13275,7 @@ class Game {
     if (sounds.setPauseFilter) sounds.setPauseFilter(false);
     sounds.playWarpDrive();
     if (this.state === 'MERCHANT' || this.state === 'PLAYING') {
+      this.modalCooldownTimer = 150;
       this.startSmoothResume(34);
     }
     this.updateHUD();
@@ -10555,16 +13286,16 @@ class Game {
     merchantItemsContainer.innerHTML = '';
 
     const catalog = [
-      { id: 'repair', name: 'Nanobot Tamir Paketi', icon: 'repair', price: 25, desc: 'Tüm Can ve Kalkanı anında %100 tamir eder.' },
-      { id: 'overdrive', name: 'Hiper Overdrive Şarjı', icon: 'energy', price: 35, desc: 'Nihai Güç (Ultimate) barını anında %100 doldurur.' },
-      { id: 'emp_shield', name: 'Taktiksel EMP Kalkanı', icon: 'shield', price: 30, desc: 'Tüm düşman mermilerini anında siler ve 4 sn acil durum dokunulmazlığı verir.' },
-      { id: 'damage', name: 'Plazma Katalizörü', icon: 'fire', price: 50, desc: 'Koşu boyunca silah hasarını kalıcı +%25 artırır.' },
-      { id: 'shield_boost', name: 'Kalkan Çekirdeği', icon: 'shield', price: 40, desc: 'Maksimum Kalkanı +30 artırır ve anında tam doldurur.' },
-      { id: 'magnet_storm', name: 'Kristal Vakum Dalgası', icon: 'magnet', price: 20, desc: '15 sn boyunca ekrandaki tüm kristalleri anında gemiye çeker.' },
-      { id: 'chrono_warp', name: 'Zaman Yavaşlatıcı', icon: 'freeze', price: 45, desc: '12 saniye boyunca tüm düşman ve mermileri %65 dondurur.' }
+      { id: 'repair', name: t('merch_repair_name'), icon: 'repair', price: 25, desc: t('merch_repair_desc') },
+      { id: 'overdrive', name: t('merch_overdrive_name'), icon: 'energy', price: 35, desc: t('merch_overdrive_desc') },
+      { id: 'emp_shield', name: t('merch_emp_shield_name'), icon: 'shield', price: 30, desc: t('merch_emp_shield_desc') },
+      { id: 'damage', name: t('merch_damage_name'), icon: 'fire', price: 50, desc: t('merch_damage_desc') },
+      { id: 'shield_boost', name: t('merch_shield_boost_name'), icon: 'shield', price: 40, desc: t('merch_shield_boost_desc') },
+      { id: 'magnet_storm', name: t('merch_magnet_storm_name'), icon: 'magnet', price: 20, desc: t('merch_magnet_storm_desc') },
+      { id: 'chrono_warp', name: t('merch_chrono_warp_name'), icon: 'freeze', price: 45, desc: t('merch_chrono_warp_desc') }
     ];
 
-    const shuffled = catalog.sort(() => 0.5 - Math.random()).slice(0, 3);
+    const shuffled = fisherYatesShuffle(catalog).slice(0, 3);
     shuffled.forEach((item, idx) => {
       const card = document.createElement('div');
       card.className = 'merchant-item-card';
@@ -10677,6 +13408,13 @@ class Game {
     vibrate.heavy();
     this.hitStopTimer = Math.max(this.hitStopTimer || 0, 3);
     this.screenShake = 12;
+    this.addDirectionalShake(0, 1, 9);
+    this.player.squashX = 1.32;
+    this.player.squashY = 0.72;
+    if (this.ftueGuide && this.ftueGuide.step === 'ult') {
+      this.ftueGuide.step = 'done';
+      this.ftueGuide.active = false;
+    }
     this.whiteFlash = 0.52;
 
     // Taktiksel EMP Alanı (Çift kademeli keskin piksel darbe dalgası)
@@ -10727,54 +13465,127 @@ class Game {
   }
 
   triggerPilotAbility() {
-    if (this.state !== 'PLAYING' || !this.player || this.player.hp <= 0) return;
+    if (this.state !== 'PLAYING' || !this.player || this.player.hp <= 0 || this.modalTransition || this.player.deathPop) return;
     if (this.player.abilityCooldown > 0) {
       sounds.playCardSelect();
       return;
     }
 
-    const pilotId = this.player.pilotId || this.activeArchetype || 'interceptor';
+    this.player._abilityWasOnCooldown = true;
+    this.player.squashX = 0.78;
+    this.player.squashY = 1.28;
+
+    const pilotId = this.selectedPilot || (this.player && this.player.pilotId) || this.activeArchetype || 'interceptor';
     const pilotCfg = this.pilots[pilotId] || this.pilots.interceptor;
 
-    if (pilotId === 'interceptor') {
-      // VEGA: Pasif Odaklı Hız & Atış Hızı Doktrini
-      return;
-    }
-
     // Bekleme süresini başlat
-    this.player.abilityCooldown = this.player.abilityCooldownMax || pilotCfg.cooldown;
-    if (btnAbility) btnAbility.classList.remove('ready');
+    this.player.abilityCooldown = this.player.abilityCooldownMax || pilotCfg.cooldown || 600;
+    const btnAbi = document.getElementById('btn-ability');
+    if (btnAbi) btnAbi.classList.remove('ready');
 
-    sounds.playPowerup();
-    vibrate.medium();
+    if (pilotId === 'interceptor') {
+      // 1. VEGA - KUANTUM ATILMASI / CHRONO DASH (130px hyper-dash, 50 frames i-frames, EMP wake & pulse damage)
+      const startX = this.player.x;
+      const startY = this.player.y;
+      const dashDist = (typeof PILOT_BALANCE !== 'undefined' && PILOT_BALANCE.interceptor && PILOT_BALANCE.interceptor.dashDistance) || 130;
+      const minY = Math.max(36, this.height * 0.38);
+      const newY = Math.max(minY, startY - dashDist);
 
-    if (pilotId === 'dreadnought') {
-      // 2. TITAN - ÇİFT KALKAN (Kalkanı anında doldurur + 5 sn %50 hasar azaltma)
-      this.player.shield = this.player.maxShield;
-      this.player.titanShieldTimer = 300; // 5s
+      this.player.y = newY;
+      this.player.targetY = newY;
+      this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, (typeof PILOT_BALANCE !== 'undefined' && PILOT_BALANCE.interceptor && PILOT_BALANCE.interceptor.dashInvulnFrames) || 50);
+
+      // Holografik hayalet izleri (Afterimages)
+      this.player.afterimages = this.player.afterimages || [];
+      const stepY = (newY - startY) || -dashDist;
+      for (let s = 0; s <= 4; s++) {
+        const tStep = s / 4;
+        this.player.afterimages.push({
+          x: startX,
+          y: startY + stepY * tStep,
+          tilt: this.player.tilt || 0,
+          alpha: 0.85 - s * 0.12,
+          color: s % 2 === 0 ? '#00f0ff' : '#7000ff'
+        });
+      }
+
+      // EMP / İyon İzi: Koridordaki düşman mermilerini temizle
+      const corridorMinY = Math.min(startY, newY, startY - dashDist) - 24;
+      const corridorMaxY = Math.max(startY, newY) + 24;
+      const corridorHalfWidth = 48;
+
+      if (this.enemyProjectiles && this.enemyProjectiles.length > 0) {
+        for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+          const ep = this.enemyProjectiles[i];
+          if (!ep) continue;
+          if (Math.abs(ep.x - startX) <= corridorHalfWidth && ep.y >= corridorMinY && ep.y <= corridorMaxY) {
+            this.particles.spawnExplosion(ep.x, ep.y, '#00f0ff', 4, 1.2);
+            this.removeEnemyProjectile(i);
+          }
+        }
+      }
+
+      // EMP / İyon Şok Dalgası Hasarı: Koridordaki düşmanlara darbe indir
+      for (let enemy of this.enemies) {
+        if (!enemy || enemy.hp <= 0 || enemy.toRemove) continue;
+        const eRad = enemy.radius || 18;
+        if (Math.abs(enemy.x - startX) <= (corridorHalfWidth + eRad) && enemy.y >= (corridorMinY - eRad) && enemy.y <= (corridorMaxY + eRad)) {
+          this.applyCappedEnemyDamage(enemy, (typeof PILOT_BALANCE !== 'undefined' && PILOT_BALANCE.interceptor && PILOT_BALANCE.interceptor.dashEmpDamage) || 30);
+          this.particles.spawnHitSparks(enemy.x, enemy.y, 0, 4, '#00f0ff');
+          if (enemy.hp <= 0) {
+            this.handleEnemyDeath(enemy);
+          }
+        }
+      }
+
+      // Görsel Parçacık Patlamaları & Şok Dalgaları
+      for (let step = 0; step <= 8; step++) {
+        const py = startY + (newY - startY) * (step / 8);
+        this.particles.spawnExplosion(startX + (Math.random() * 24 - 12), py, '#00f0ff', 3, 1.3);
+        if (step % 2 === 0) {
+          this.particles.spawnHitSparks(startX, py, 0, 3, '#7000ff');
+        }
+      }
+      this.particles.spawnShockwave(startX, startY, '#00f0ff', 130);
+      this.particles.spawnShockwave(startX, newY, '#7000ff', 170);
+      this.particles.spawnFloatingText(startX, newY - 40, t('float_vega') || 'CHRONO DASH', '#00f0ff', 16);
+
+      this.screenShake = 7;
+      if (sounds.playChronoDash) sounds.playChronoDash();
+      else if (sounds.playDash) sounds.playDash();
+      else sounds.playLaser();
+    } else if (pilotId === 'dreadnought') {
+      // 2. TITAN - ÇİFT KALKAN
+      const restoreRatio = (typeof PILOT_BALANCE !== 'undefined' && PILOT_BALANCE.dreadnought && PILOT_BALANCE.dreadnought.shieldRestoreRatio) || 0.65;
+      const expectedRestore = Math.max(25, Math.round(this.player.maxShield * restoreRatio));
+      this.player.shield = Math.min(this.player.maxShield, expectedRestore);
+      this.player.titanShieldTimer = (typeof PILOT_BALANCE !== 'undefined' && PILOT_BALANCE.dreadnought && PILOT_BALANCE.dreadnought.titanShieldTimer) || 240;
+      sounds.playPowerup();
       sounds.playDeflect();
+      vibrate.medium();
       this.screenShake = 8;
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ffbe0b', 220);
       this.particles.spawnFloatingText(this.player.x, this.player.y - 40, t('float_titan'), '#ffbe0b', 16);
     } else if (pilotId === 'technician') {
-      // 3. NOVA - KUANTUM TEKİLLİK & KRİSTAL VAKUMU (20s CD)
-      const vx = this.width / 2;
-      const vy = this.height * 0.35;
+      // 3. NOVA - KUANTUM TEKİLLİK & KRİSTAL VAKUMU
+      const vx = Math.max(60, Math.min(this.width - 60, this.player.x));
+      const vy = Math.max(90, this.player.y - 145);
       this.vortices.push({
         x: vx,
         y: vy,
-        timer: 240, // 4 saniye aktif kuantum tekillik girdabı
-        radius: 95,
+        timer: (typeof PILOT_BALANCE !== 'undefined' && PILOT_BALANCE.technician && PILOT_BALANCE.technician.singularityDuration) || 180,
+        radius: (typeof PILOT_BALANCE !== 'undefined' && PILOT_BALANCE.technician && PILOT_BALANCE.technician.singularityRadius) || 95,
         isNovaVortex: true
       });
-      this.player.vacuumTimer = Math.max(this.player.vacuumTimer || 0, 210);
-      // Ekrandaki en yakın 12 düşman mermisini kristale dönüştür!
+
+      this.player.vacuumTimer = 150;
+      // Ekrandaki en yakın 8 düşman mermisini kristale dönüştür!
       let converted = 0;
-      for (let i = this.enemyProjectiles.length - 1; i >= 0 && converted < 12; i--) {
+      for (let i = this.enemyProjectiles.length - 1; i >= 0 && converted < 8; i--) {
         const ep = this.enemyProjectiles[i];
         this.gems.push(new Gem(ep.x, ep.y, 2));
         this.particles.spawnExplosion(ep.x, ep.y, '#d946ef', 4, 1.5);
-        this.enemyProjectiles.splice(i, 1);
+        this.removeEnemyProjectile(i);
         converted++;
       }
       sounds.playEvolution();
@@ -10783,15 +13594,96 @@ class Game {
       this.particles.spawnShockwave(vx, vy, '#d946ef', 260);
       this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 220);
       this.particles.spawnFloatingText(this.player.x, this.player.y - 40, t('float_nova'), '#d946ef', 16);
+      this.triggerRadioCallout('singularity_active');
     }
 
     this.updateHUD();
+  }
+
+  // === BİLİM-KURGU VOKODER TELSİZ ANONSCUSU & HUD İLETİŞİM ŞERİDİ ===
+  triggerRadioCallout(eventKey) {
+    const validKey = String(eventKey || 'overdrive_ready');
+    const i18nKey = `radio_${validKey}`;
+    const fallbackMap = {
+      hull_breach: 'WARNING: HULL BREACH — ADRENALINE OVERDRIVE!',
+      boss_detected: 'WARNING: SECTOR FLAGSHIP DETECTED!',
+      boss_enraged: 'ALERT: BOSS PHASE TWO — RAGE PROTOCOL!',
+      overdrive_ready: 'OVERDRIVE CHARGED!',
+      singularity_active: 'SINGULARITY VORTEX DEPLOYED!'
+    };
+    const rawMsg = t(i18nKey);
+    const msg = (rawMsg && rawMsg !== i18nKey) ? rawMsg : (fallbackMap[validKey] || validKey.toUpperCase());
+    const rawKicker = t('radio_kicker');
+    const kicker = (rawKicker && rawKicker !== 'radio_kicker') ? rawKicker : 'COMMS // TACTICAL VOCODER';
+
+    if (sounds && typeof sounds.playRadioAnnouncer === 'function') {
+      sounds.playRadioAnnouncer(validKey, msg);
+    }
+
+    const bannerEl = document.getElementById('radio-transmission-banner');
+    const kickerEl = document.getElementById('radio-banner-kicker');
+    const textEl = document.getElementById('radio-banner-text');
+
+    const colorMap = {
+      hull_breach: '#ff0055',
+      boss_detected: '#ffbe0b',
+      boss_enraged: '#ff1744',
+      overdrive_ready: '#00f0ff',
+      singularity_active: '#d946ef'
+    };
+    const accent = colorMap[validKey] || '#00f0ff';
+
+    if (kickerEl) {
+      kickerEl.textContent = kicker;
+      kickerEl.style.color = accent;
+    }
+    if (textEl) {
+      textEl.textContent = msg;
+    }
+    if (bannerEl) {
+      bannerEl.classList.remove('hidden');
+      bannerEl.setAttribute('data-event', validKey);
+      bannerEl.style.borderColor = accent;
+    }
+
+    this.radioBannerTimer = 190;
+    const record = {
+      key: validKey,
+      text: msg,
+      kicker,
+      accent,
+      timestamp: Date.now()
+    };
+    this.lastRadioCallout = record;
+    if (!Array.isArray(this.radioCalloutHistory)) {
+      this.radioCalloutHistory = [];
+    }
+    this.radioCalloutHistory.push(record);
+    if (this.radioCalloutHistory.length > 25) {
+      this.radioCalloutHistory.shift();
+    }
+    return record;
   }
 
   // 10-15 kırmızıya karşı 1 mor (veya daha az) oranı: %6 olasılıkla Mor, %94 Kırmızı
   getRandomBombType() {
     return Math.random() < 0.06 ? 'asteroid_purple' : 'asteroid_bomb';
   }
+
+  spawnEmergencyRepairWrench() {
+    const hasRepair = this.powerups.some(p => p.type === 'nano_repair' && !p.toRemove);
+    if (!hasRepair && this.powerups.length < 4) {
+      const px = Math.max(35, Math.min(this.width - 35, this.player.x + (Math.random() * 80 - 40)));
+      const py = -25;
+      const repairDrop = new PowerUp(px, py, 'nano_repair');
+      repairDrop.speedY = 1.35; // Hızla sahneye iner ki oyuncu anında ulaşabilsin
+      this.powerups.push(repairDrop);
+      if (this.particles && this.particles.spawnFloatingText) {
+        this.particles.spawnFloatingText(px, 70, t('pickup_nano_repair') || 'NANO ONARIM', '#05ffa1', 14);
+      }
+    }
+  }
+
 
   spawnOpeningMeteorCluster(waveNum = 1, isEncore = false, band = 0) {
     if (!isEncore) {
@@ -10810,11 +13702,11 @@ class Game {
     const usable = Math.max(140, this.width - margin * 2);
     const step = usable / cols;
 
-    const add = (x, y, type, hp, core = false) => {
+    const add = (x, y, type, hpScale, core = false) => {
       const clampedX = Math.max(24, Math.min(this.width - 24, x));
-      const e = new Enemy(clampedX, y, type, 1, 0.5);
-      e.hp = hp;
-      e.maxHp = hp;
+      const e = new Enemy(clampedX, y, type, hpScale, 0.5);
+      e.hp = Math.max(4, Math.round(e.hp));
+      e.maxHp = e.hp;
       e.isOpeningCluster = true;
       e.speedX = (Math.random() - 0.5) * 0.35;
       e.speedY = 0.42 + Math.random() * 0.2;
@@ -10826,10 +13718,10 @@ class Game {
       for (let c = 0; c < cols; c++) {
         const x = margin + step * (c + 0.5) + (Math.random() - 0.5) * 18;
         const y = -40 - r * 70 - Math.random() * 36;
-        add(x, y, c % 3 === 0 ? 'asteroid_gold' : 'asteroid_s', 1);
+        add(x, y, c % 3 === 0 ? 'asteroid_gold' : 'asteroid_s', 0.85);
       }
     }
-    add(cx, -80, 'asteroid_bomb', 2, true);
+    add(cx, -80, 'asteroid_bomb', 0.85, true);
   }
 
   spawnScatteredHook(waveNum = 1) {
@@ -10839,49 +13731,60 @@ class Game {
     this.openingHookGap = 0;
 
     const cx = this.width / 2;
-    const count = (this.openingHooksLeft === 2) ? 6 : (8 + ((waveNum - 1) % 3));
+    const count = 5;
     for (let i = 0; i < count; i++) {
-      let x = 50 + Math.random() * Math.max(20, this.width - 100);
-      if (this.openingHooksLeft === 1 && Math.abs(x - cx) < 22) {
-        x += (x >= cx ? 24 : -24);
-      }
-      const y = -12 - Math.random() * 68;
+      // Tek taktiksel acilis V-formasyonu: Gercek HP (0.85x) ile ucu ucuna baslangic
+      const spreadIdx = i - Math.floor(count / 2);
+      let x = Math.max(36, Math.min(this.width - 36, cx + spreadIdx * 48 + (Math.random() - 0.5) * 14));
+      const y = -20 - Math.abs(spreadIdx) * 26 - Math.random() * 16;
       const roll = Math.random();
-      let type = 'asteroid_s';
-      let hp = 1;
-      if (this.openingHooksLeft !== 2) {
-        if (roll > 0.84) {
-          type = 'asteroid_m';
-          hp = 2;
-        } else if (roll > 0.68) {
-          type = 'asteroid_gold';
-        }
+      let type = 'scout';
+      if (roll < 0.25) {
+        type = roll < 0.10 ? 'asteroid_gold' : 'asteroid_s';
       }
-      const e = new Enemy(x, y, type, 1, 0.72);
-      e.hp = hp;
-      e.maxHp = hp;
+      const e = new Enemy(x, y, type, 0.85, 0.92);
       e.isOpeningCluster = true;
-      e.speedX = (Math.random() - 0.5) * 0.55;
-      e.speedY = 0.82 + Math.random() * 0.38;
+      e.speedY = type === 'scout' ? (1.15 + Math.random() * 0.30) : (0.95 + Math.random() * 0.30);
       this.enemies.push(e);
     }
-    const isCoreHook = (this.openingHooksLeft === 3 || this.openingHooksLeft === 1);
-    if (waveNum % 2 === 1 && isCoreHook) {
-      const bomb = new Enemy(cx, -20, 'asteroid_bomb', 1, 0.75);
-      bomb.hp = 2;
-      bomb.maxHp = 2;
+    if (this.openingHooksLeft === 1) {
+      const bomb = new Enemy(cx, -24, 'asteroid_bomb', 0.85, 0.78);
       bomb.isOpeningCluster = true;
       bomb.isCoreBomb = true;
       bomb.speedX = 0;
-      bomb.speedY = 0.88;
+      bomb.speedY = 0.85;
       this.enemies.push(bomb);
     }
   }
 
   startNewGame() {
+    if (typeof document !== 'undefined' && document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    this.keys = {};
+    this.shakeOffsetX = 0;
+    this.shakeOffsetY = 0;
+    this.displayedScore = 0;
+    this._hudScore = -1;
+    if (this._scorePopTimer) {
+      clearTimeout(this._scorePopTimer);
+      this._scorePopTimer = null;
+    }
+    if (typeof scoreDisplay !== 'undefined' && scoreDisplay) {
+      scoreDisplay.classList.remove('score-odometer-pop');
+    }
+    this.checkDailyMissionsReset();
+    this.autoSynergyEnabled = false;
+    if (this._autoSynergyTimer) { clearTimeout(this._autoSynergyTimer); this._autoSynergyTimer = null; }
     this.state = 'PLAYING';
-    analytics.logGameStart(this.currentMode, this.selectedSkin, this.selectedPilot, this.player ? this.player.level : 1);
-    this.showTutorialIfNeeded();
+    this._firstLevelUpLogged = false;
+    const activeSkinForTelemetry = (this.pendingResume && this.pendingResume.skin) || this.currentSkinId || 'cyberpunk';
+    const activePilotForTelemetry = this.selectedPilot || this.activeArchetype || 'interceptor';
+    if (this.isTestFlight) {
+      analytics.logTestFlightStart(activeSkinForTelemetry);
+    } else {
+      analytics.logGameStart(this.currentMode, activeSkinForTelemetry, activePilotForTelemetry, this.selectedLevel || 1);
+    }
     this.gameTime = 0;
     this.frames = 0;
     this.wave = 1;
@@ -10894,17 +13797,25 @@ class Game {
     this.currentLevelBoss = null;
     this.levelBossSpawned = false;
     this.levelBossWarningTriggered = false;
+    this.midStageEliteSpawned = false;
+    this.stageRelicDrafted = false;
     this.introBossDefeated = false;
     this.introBossWarningTriggered = false;
     this.firstBossDefeated = false;
     this.stormBossIndex = 0;
-    this.nextStormBossTime = 55;
+    this.nextStormBossTime = 45;
     this.nextStormFleetTime = 28;
+    this.nextStormSwarmTime = 16;
+    this.nextStormGoldVeinTime = 20;
+    this.nextStormDominoTime = 26;
+    this.nextStormCargoTime = 34;
     this.stormBossWarningTriggered = false;
     this._pendingVictory = false;
     this.initialHighScore = this.highScores[this.currentMode] || 0;
     this.isNewRecordSet = false;
+    this.isCriticalBreach = false;
     this.nextHazardTime = 22;
+
     this.hitStopTimer = 0;
     this.deathPop = 0;
     this.deathPopMax = 36;
@@ -10923,6 +13834,9 @@ class Game {
     this.merchantAdUsed = false;
     this.gameOverAdUsed = false;
     this.victoryAdUsed = false;
+    this.pauseRepairUsedThisRun = false;
+    this.adRerollsUsedThisRun = 0;
+    this.overclockActiveThisRun = false;
     this.runSawRewardedAd = false;
     this.menuBreakAdOffered = false;
     this.adGapCounted = false;
@@ -10935,9 +13849,13 @@ class Game {
     this.player.y = this.height * 0.8;
     this.player.targetX = this.player.x;
     this.player.targetY = this.player.y;
+    this.showTutorialIfNeeded();
     this.player.radius = 16;
     this.player.visualRadius = 26;
     this.player.tilt = 0;
+    this.player.squashX = 1;
+    this.player.squashY = 1;
+    this.player.afterimages = [];
     this.player.combatZone = 'rear';
     this.player.activeRelics = {};
     this.player.relicKills = 0;
@@ -10956,21 +13874,38 @@ class Game {
     const skinCfg = this.skins[this.currentSkinId] || this.skins.cyberpunk;
     this.player.skinCfg = skinCfg;
 
-    // Başlangıç Statları (Hissedilir doğrusal atölye güç artışları: TECH_WORKSHOP_CONFIG)
+    // Pilot Seçimi & Yetenek Durumu
+    const arch = this.selectedPilot || this.activeArchetype || 'interceptor';
+    this.player.pilotId = arch;
+    const pilotCfg = (typeof PILOT_BALANCE !== 'undefined' && PILOT_BALANCE[arch]) || (this.pilots && this.pilots[arch]) || {};
+
+    // Başlangıç Statları (PLAYER_BASE_CONFIG + Atölye + Pilot Pasifleri)
     this.bossEntryDimTimer = 0;
-    this.player.maxHp = Math.round((PLAYER_BASE_CONFIG.baseHp || 60) + (tech.hullMax || 0) * TECH_WORKSHOP_CONFIG.hullMax.perLevelFlat);
+    const baseHpVal = (typeof PLAYER_BASE_CONFIG !== 'undefined' && PLAYER_BASE_CONFIG.baseHp) || 60;
+    const bonusHp = (pilotCfg && pilotCfg.bonusMaxHp) || 0;
+    this.player.maxHp = Math.round(baseHpVal + (tech.hullMax || 0) * TECH_WORKSHOP_CONFIG.hullMax.perLevelFlat + bonusHp);
     this.player.hp = this.player.maxHp;
+
     this.player.critChance = 0.05 + (tech.critChance || 0) * TECH_WORKSHOP_CONFIG.critChance.perLevelAdd;
-    this.player.maxShield = Math.round(((PLAYER_BASE_CONFIG.baseShield || 40) + (tech.shieldMax || 0) * TECH_WORKSHOP_CONFIG.shieldMax.perLevelFlat) * (skinCfg.shieldMult || 1.0));
-    this.player.shield = (this.currentSkinId === 'phantom') ? (this.player.maxShield || 20) : 0;
+
+    const baseShieldVal = (typeof PLAYER_BASE_CONFIG !== 'undefined' && PLAYER_BASE_CONFIG.baseShield) || 40;
+    const bonusShield = (pilotCfg && pilotCfg.bonusMaxShield) || 0;
+    this.player.maxShield = Math.round((baseShieldVal + (tech.shieldMax || 0) * TECH_WORKSHOP_CONFIG.shieldMax.perLevelFlat + bonusShield) * (skinCfg.shieldMult || 1.0));
+    this.player.shield = (pilotCfg && typeof pilotCfg.startingShield === 'number') ? pilotCfg.startingShield : this.player.maxShield;
+
     this.player.level = 1;
     this.player.xp = 0;
-    this.player.nextXp = this.getNextLevelXp(1); // 14 XP (XP_CURVE ile ilk 30-40 saniyede akıcı muharebe)
-    this.levelUpGraceTimer = 0;
+    this.player.nextXp = this.getNextLevelXp(1); // 8 XP (XP_CURVE ile ilk 6-8 saniyede akıcı ilk seçim)
     this.player.score = 0;
-    this.player.magnetRange = Math.round(((PLAYER_BASE_CONFIG.baseMagnet || 130) + (tech.magnet || 0) * TECH_WORKSHOP_CONFIG.magnet.perLevelFlat) * (skinCfg.magnetMult || 1.0));
+
+    const baseMagVal = (typeof PLAYER_BASE_CONFIG !== 'undefined' && PLAYER_BASE_CONFIG.baseMagnet) || 130;
+    const bonusMag = (pilotCfg && pilotCfg.bonusMagnetRange) || 0;
+    this.player.magnetRange = Math.round((baseMagVal + (tech.magnet || 0) * TECH_WORKSHOP_CONFIG.magnet.perLevelFlat + bonusMag) * (skinCfg.magnetMult || 1.0));
+
     const masteryCrystalBonus = (this.masteryTree && this.masteryTree.crystalBonus) ? this.masteryTree.crystalBonus * 0.10 : 0;
-    this.player.crystalMultiplier = (1 + (tech.crystalBoost || 0) * TECH_WORKSHOP_CONFIG.crystalBoost.perLevelMult) * (1 + masteryCrystalBonus);
+    const pilotCrysMult = (pilotCfg && pilotCfg.crystalMult) || 1.0;
+    this.player.crystalMultiplier = (1 + (tech.crystalBoost || 0) * TECH_WORKSHOP_CONFIG.crystalBoost.perLevelMult) * (1 + masteryCrystalBonus) * this.getNoAdsCrystalBonusMultiplier() * pilotCrysMult;
+
     this.player.hasPhoenix = (tech.phoenix || 0) >= 1;
     this.player.phoenixUsed = false;
     this.player.lastStandUsed = false;
@@ -10979,7 +13914,7 @@ class Game {
     this.player.isFever = false;
     this.player.feverTimer = 0;
     this.player.overchargeTimer = 0;
-    this.player.vacuumTimer = 0; // Başlangıçta otomatik çekim yok, oyuncu kristallere gitmeli
+    this.player.vacuumTimer = 0;
     this.player.solarShotCount = 0;
     this.player.phaseCooldown = 0;
     this.player.phaseTimer = 0;
@@ -10987,31 +13922,58 @@ class Game {
     this.player.tetherHitCooldown = 0;
     this.player.knockY = 0;
     this.player.cryoSlowTimer = 0;
-    this.player.speedMultiplier = skinCfg.speedMult || 1.0;
+
+    const pilotSpeedMult = (pilotCfg && pilotCfg.speedMult) || 1.0;
+    this.player.speedMultiplier = (skinCfg.speedMult || 1.0) * pilotSpeedMult;
     this.player.shootCooldown = 60;
     this.player.isStationary = false;
     this.player.stationaryTimer = 0;
+
+    this.player.magnetPulseTimer = 0;
+    this.player.overflowGemsCollected = 0;
+    this.player.shieldRechargeDelay = 0;
+    this.player.shieldPulseTimer = 0;
+    this.player.emergencyPlatingCooldown = 0;
+    this.player.emergencyPlatingTimer = 0;
+    this.player.emergencyPlatingHp = 0;
+    this.player.dronePhalanxCounter = 0;
+    this.radioBannerTimer = 0;
+    const radioBannerEl = document.getElementById('radio-transmission-banner');
+    if (radioBannerEl) radioBannerEl.classList.add('hidden');
+
+    this.player.armor = 0;
+    this.player.luck = 1.0;
+    this.player.areaMultiplier = 1.0;
+    this.player.banishCharges = 2;
+    this.player.banishedUpgrades = new Set();
+    this.banishModeActive = false;
+    this.shakeTrauma = 0;
+    this.touchNudgeRemaining = 0;
+
     this.player.upgrades = {
       laser: 1,
       fireRate: 1,
       missiles: 0,
       drones: 0,
       emp: 0,
-      shield: 0, // Kalkan geliştirmesiyle veya sandıktan sonradan açılır
+      shield: 0,
       magnet: 1,
       tesla: 0,
       hull: 0,
-      wingman: 0
+      wingman: 0,
+      plasmaSaw: 0,
+      proximityMines: 0,
+      thermalBeam: 0,
+      cryoShards: 0
     };
+
     this.player.wingmen = [];
 
-    // Pilot Seçimi & Yetenek Durumu
-    const arch = this.activeArchetype || 'interceptor';
-    this.player.fireRateBonus = (arch === 'interceptor') ? 1.15 : 1.0;
-    this.player.pilotId = arch;
-    const pilotCfg = this.pilots[arch] || this.pilots.interceptor;
-    this.player.abilityCooldownMax = pilotCfg.cooldown;
-    this.player.abilityCooldown = 0; // Başlangıçta yetenek hazır!
+    const pilotFireMult = (pilotCfg && pilotCfg.fireRateMult) || 1.0;
+    this.player.fireRateBonus = 1.0;
+    this.player.archetypeFireRateBonus = pilotFireMult;
+    this.player.abilityCooldownMax = (pilotCfg && pilotCfg.cooldownFrames) || (this.pilots && this.pilots[arch] && this.pilots[arch].cooldown) || 600;
+    this.player.abilityCooldown = 0;
     this.player.titanShieldTimer = 0;
 
     // Kalıcı Hangar Yoldaş Drone Başlatması (Sadece oyuncu hangardan donandıysa devreye girer)
@@ -11037,6 +13999,9 @@ class Game {
 
     // Gemi Pasif Yeteneği
     this.player.skinPassive = this.currentSkinId;
+
+    // Kalıcı Atölye (Tech Tree) temel hasar çarpanı — Mastery Tree'den önce hesaplanır ki offense_dmg ezilmesin
+    this.player.damageMultiplier = (1 + (tech.damageBoost || 0) * TECH_WORKSHOP_CONFIG.damageBoost.perLevelMult) * (skinCfg.dmgMult || 1.0);
 
     // Mastery Tree Bonuslarını Uygula
     if (this.masteryTree) {
@@ -11072,22 +14037,10 @@ class Game {
       if (mCryBonus > 0) this.player.crystalMultiplier = (this.player.crystalMultiplier || 1.0) * (1 + mCryBonus);
     }
 
-    if (arch === 'interceptor') {
-      this.player.speedMultiplier = (this.player.speedMultiplier || 1.0) * 1.12;
-    } else if (arch === 'dreadnought') {
-      this.player.maxShield += 25;
-      this.player.maxHp += 15;
-      this.player.hp = this.player.maxHp;
-    } else if (arch === 'technician') {
-      this.player.upgrades.drones = 0;
-      this.player.magnetRange += 45;
-      this.player.crystalMultiplier *= 1.20;
-    }
-
-    // Kalıcı Atölye (Tech Tree) & Mastery Reroll Bonusları
-    this.player.damageMultiplier = (1 + (tech.damageBoost || 0) * TECH_WORKSHOP_CONFIG.damageBoost.perLevelMult) * (skinCfg.dmgMult || 1.0);
+    // Kalıcı Atölye (Tech Tree) & Mastery Reroll Bonusları (+1 VIP Ücretsiz Reroll)
     this.player.reactorChargeMult = (this.player.reactorChargeMult || 1.0) * (1 + (tech.reactorCharge || 0) * TECH_WORKSHOP_CONFIG.reactorCharge.perLevelMult);
-    this.player.rerollCount = 1 + (tech.rerollCount || 0) + (this.masteryTree ? ((this.masteryTree.tactics_reroll || 0) + (this.masteryTree.rerollStart || 0)) : 0);
+    const vipBonusReroll = localStorage.getItem('neon_no_ads') === 'true' ? 1 : 0;
+    this.player.rerollCount = 1 + vipBonusReroll + (tech.rerollCount || 0) + (this.masteryTree ? ((this.masteryTree.tactics_reroll || 0) + (this.masteryTree.rerollStart || 0)) : 0);
 
     // Gemi Yıldız Yükseltmesi (★1 to ★5 Ascension Bonusları)
     const shipStars = this.getShipStars(this.currentSkinId);
@@ -11109,6 +14062,11 @@ class Game {
       this.player.hp = this.player.maxHp;
     }
     if (ocCry > 0) this.player.crystalMultiplier = (this.player.crystalMultiplier || 1.0) * (1 + ocCry);
+    this.player.shield = (pilotCfg && typeof pilotCfg.startingShield === 'number') ? pilotCfg.startingShield : this.player.maxShield;
+    this.player.nexusRebirthUsed = false;
+    this.chronoDilationTimer = 0;
+    this.acidSpores = [];
+    this.spectralDecoy = null;
 
     // Eklenti Yuvaları (Ship Augments)
     const eqAugments = this.getEquippedAugments();
@@ -11135,10 +14093,10 @@ class Game {
     }
     this.player.grazePhaseCounter = 0;
 
-    // İlk Kez Oynayan Yeni Pilotlar için 12 Saniyelik Hyper-Start Overdrive
+    // İlk Kez Oynayan Yeni Pilotlar için 4 Saniyelik Hızlı Giriş Overdrive'ı
     const flightCount = (this.pilotStats && this.pilotStats.totalFlights) || parseInt(localStorage.getItem('neon_games_played') || '0', 10);
     if (flightCount === 0) {
-      this.player.overchargeTimer = 720;
+      this.player.overchargeTimer = 240;
       sounds.playWarpDrive();
       vibrate.heavy();
       this.particles.spawnFloatingText(this.player.x, this.player.y - 45, t('ftue_overdrive_active'), '#00f0ff', 20);
@@ -11167,40 +14125,43 @@ class Game {
     }
 
     // Taktiksel Mühimmat & Sarf Malzemesi Takviyelerini Uygula (Pre-Flight Boosters)
+    const armedBoosters = this.getArmedBoosters ? this.getArmedBoosters() : {
+      overdrive: true, reroll: true, crystal: true, damage: true, magnet: true, shield: true
+    };
     const bOverdrive = parseInt(localStorage.getItem('neon_boost_overdrive') || '0', 10);
-    if (bOverdrive > 0) {
+    if (armedBoosters.overdrive !== false && bOverdrive > 0) {
       this.player.feverCharge = 50;
       localStorage.setItem('neon_boost_overdrive', (bOverdrive - 1).toString());
       this.particles.spawnFloatingText(this.player.x, this.player.y - 45, t('float_boost_battery'), '#ffd700', 16);
     }
     const bReroll = parseInt(localStorage.getItem('neon_boost_rerolls') || '0', 10);
-    if (bReroll > 0) {
+    if (armedBoosters.reroll !== false && bReroll > 0) {
       this.player.rerollCount = (this.player.rerollCount || 0) + 2;
       localStorage.setItem('neon_boost_rerolls', (bReroll - 1).toString());
       this.particles.spawnFloatingText(this.player.x, this.player.y - 65, t('float_boost_reroll'), '#38bdf8', 16);
     }
     const bCrystal = parseInt(localStorage.getItem('neon_boost_crystal') || '0', 10);
-    if (bCrystal > 0) {
+    if (armedBoosters.crystal !== false && bCrystal > 0) {
       this.player.crystalBoosterActive = true;
       localStorage.setItem('neon_boost_crystal', (bCrystal - 1).toString());
       this.particles.spawnFloatingText(this.player.x, this.player.y - 85, t('float_boost_radar'), '#bf5af2', 16);
     }
     const bDamage = parseInt(localStorage.getItem('neon_boost_damage') || '0', 10);
-    if (bDamage > 0) {
+    if (armedBoosters.damage !== false && bDamage > 0) {
       this.player.damageMultiplier = (this.player.damageMultiplier || 1.0) * 1.25;
       localStorage.setItem('neon_boost_damage', (bDamage - 1).toString());
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 105, '[BOOST] +%25 PLAZMA HASARI!', '#ff0055', 16);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 105, t('float_boost_damage'), '#ff0055', 16);
     }
     const bMagnet = parseInt(localStorage.getItem('neon_boost_magnet') || '0', 10);
-    if (bMagnet > 0) {
+    if (armedBoosters.magnet !== false && bMagnet > 0) {
       this.player.magnetRange = (this.player.magnetRange || 90) * 1.8;
       localStorage.setItem('neon_boost_magnet', (bMagnet - 1).toString());
       this.particles.spawnFloatingText(this.player.x, this.player.y - 125, t('float_boost_vacuum'), '#a855f7', 16);
     }
     const bShield = parseInt(localStorage.getItem('neon_boost_shield') || '0', 10);
-    if (bShield > 0) {
+    if (armedBoosters.shield !== false && bShield > 0) {
       this.player.maxShield += 30;
-      this.player.shield = Math.max(this.player.shield, 30);
+      this.player.shield = this.player.maxShield;
       localStorage.setItem('neon_boost_shield', (bShield - 1).toString());
       this.particles.spawnFloatingText(this.player.x, this.player.y - 25, t('float_boost_shield'), '#00f0ff', 16);
     }
@@ -11232,8 +14193,23 @@ class Game {
       supernova: false,
       doomsdayMatrix: false,
       hyperSaber: false,
-      voidDrones: false
+      voidDrones: false,
+      voidSaw: false,
+      solarVortexSaw: false,
+      singularityMine: false,
+      nanoClusterMine: false,
+      infernoRay: false,
+      plasmaPrism: false,
+      absoluteZero: false,
+      blizzardVolley: false
     };
+    this.proximityMines = [];
+    this.mineDeployTimer = 0;
+    this.cryoShardTimer = 0;
+    this.activeThermalBeam = null;
+    this.thermalLockTarget = null;
+    this.thermalLockTicks = 0;
+
     this.supernovaOrbs = [];
     this.supernovaWells = [];
     this.supernovaTimer = 0;
@@ -11292,17 +14268,25 @@ class Game {
       this.nextMeteorHookTime = (resume.gameTime || 0) + 70;
       this.writeSuspendSnapshot();
     } else {
-      this.openingHooksLeft = 3;
+      this.openingHooksLeft = 1;
       this.openingHookGap = 0;
       this.spawnOpeningMeteorCluster(1);
       this.nextMeteorHookTime = 0;
     }
+    this.modalCooldownTimer = 0;
+    this.nextStormMerchantTime = 38;
 
     this.gems = [];
     gemPool.releaseAll();
     PoolManager.releaseAll();
     this.powerups = [];
     this.luckyChests = [];
+    this.arenaObjects = [];
+    this.nextSwarmTime = HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
+    this.nextStormSwarmTime = HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
+    this.hordeFormationIndex = 0;
+    this.nextBarrelTime = 14 + Math.random() * 5;
+    this.nextMagnetOrbTime = 24 + Math.random() * 6;
     this.pendingChestRewards = [];
     if (this.chestVfx && this.chestVfx.active) {
       this.chestVfx.reset();
@@ -11310,6 +14294,7 @@ class Game {
     this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 240);
     if (luckyChestModal) luckyChestModal.classList.add('hidden');
     this.telegraphs = [];
+    this.sideEntryTelegraphs = [];
     this.activeBeams = [];
     const hasBonusShield = this.bonusShield || localStorage.getItem('neon_bonus_shield') === '1';
     if (hasBonusShield) {
@@ -11339,6 +14324,25 @@ class Game {
       this.showToast(this.pendingLaunchBonusToast, '#05ffa1');
       this.pendingLaunchBonusToast = null;
     }
+
+    // Uçuş Öncesi Overclock Booster (1/koşu): +%25 Kalkan, Mıknatıs ve anında Lv.2 Seçimi
+    let triggerOverclockLevelUp = false;
+    if (this.preRunOverclockArmed && !this.isTestFlight && !resume) {
+      this.preRunOverclockArmed = false;
+      this.overclockActiveThisRun = true;
+      this.runSawRewardedAd = true;
+      this.updatePreRunOverclockUI();
+      this.player.maxShield = Math.round((this.player.maxShield || 40) * 1.25);
+      this.player.shield = this.player.maxShield;
+      this.player.magnetRange = Math.round((this.player.magnetRange || 130) * 1.35);
+      this.player.upgrades.magnet = Math.max(1, (this.player.upgrades.magnet || 0) + 1);
+      this.player.level = 2;
+      this.player.xp = 0;
+      this.player.nextXp = this.getNextLevelXp(2);
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#ffbe0b', 280);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 55, 'OVERCLOCK ACTIVE!', '#ffbe0b', 20);
+      triggerOverclockLevelUp = true;
+    }
     this.vortices = [];
     this.fireZones = [];
     this.slowMoTimer = 0;
@@ -11360,7 +14364,9 @@ class Game {
       swarmStrike: false,
       cruiserRaid: false,
       hazardCore: false,
-      eliteDuel: false
+      eliteDuel: false,
+      stage1MiniBoss: false,
+      midStageChestDropped: false
     };
 
     if (!this.isTestFlight) {
@@ -11397,6 +14403,9 @@ class Game {
     this._hudScore = -1;
     this.updateHUD();
     this.updateStatusBarsOnly();
+    if (triggerOverclockLevelUp) {
+      this.triggerLevelUp(true);
+    }
   }
 
   updateStatusBarsOnly() {
@@ -11413,69 +14422,6 @@ class Game {
   }
 
   
-  // === SÜTUN 1: KOZMİK ESERLER (RELIC DRAFTING) SİSTEMİ ===
-  triggerRelicDraft() {
-    if (!this.player) return;
-    if (!this.player.activeRelics) this.player.activeRelics = {};
-
-    const choices = getRandomRelicChoices(this.player.activeRelics, 3);
-    if (!choices || choices.length === 0) return;
-
-    this.state = 'RELIC_DRAFT';
-    if (sounds.setPauseFilter) sounds.setPauseFilter(true);
-
-    if (!relicModal || !relicCardsContainer) return;
-    relicCardsContainer.innerHTML = '';
-
-    choices.forEach((relic, idx) => {
-      const card = document.createElement('div');
-      card.className = `upgrade-item-card relic-item-card tier-${relic.tier}`;
-      card.style.setProperty('--card-color', relic.color || '#00f0ff');
-      card.style.animation = `jackpotCardPop 0.42s cubic-bezier(0.22, 1, 0.36, 1) ${idx * 0.08}s both`;
-
-      const tierTag = relic.tier === 'cosmic' ? 'epic-tag' : (relic.tier === 'legendary' ? 'evolution-tag' : 'rare-tag');
-      const iconSvg = getPixelIconSvg(relic.icon, 'lg') || getPixelIconSvg('energy', 'lg');
-
-      card.innerHTML = `
-        <div class="card-art-box" style="color: ${relic.color};">
-          ${iconSvg}
-        </div>
-        <div class="card-content">
-          <div class="card-header-row">
-            <span class="card-title">${t(relic.nameKey)}</span>
-            <span class="card-level-badge ${tierTag}">${relic.tier.toUpperCase()}</span>
-          </div>
-          <div class="card-desc">${t(relic.descKey)}</div>
-        </div>
-      `;
-
-      card.addEventListener('click', () => {
-        if (performance.now() < (this.modalInputLockUntil || 0)) return;
-        this.modalInputLockUntil = performance.now() + 200;
-
-        sounds.playRelicAcquire();
-        vibrate.success();
-
-        const allCards = relicCardsContainer.querySelectorAll('.relic-item-card');
-        allCards.forEach(c => { if (c !== card) c.style.opacity = '0.25'; });
-        card.style.transform = 'scale(0.92)';
-
-        this.acquireRelic(relic);
-
-        setTimeout(() => {
-          relicModal.classList.add('hidden');
-          if (sounds.setPauseFilter) sounds.setPauseFilter(false);
-          this.startSmoothResume(6);
-          this.updateHUD();
-        }, 180);
-      });
-
-      relicCardsContainer.appendChild(card);
-    });
-
-    relicModal.classList.remove('hidden');
-  }
-
   acquireRelic(relic) {
     if (!this.player.activeRelics) this.player.activeRelics = {};
     this.player.activeRelics[relic.id] = true;
@@ -11493,6 +14439,23 @@ class Game {
     } else if (relic.id === 'astral_harvester') {
       this.player.magnetRange = Math.round(this.player.magnetRange * 1.5);
       this.player.crystalMultiplier = (this.player.crystalMultiplier || 1.0) * 1.25;
+    } else if (relic.id === 'photon_accelerator') {
+      this.player.fireRateBonus = (this.player.fireRateBonus || 1.0) + 0.22;
+    } else if (relic.id === 'cosmic_catalyst') {
+      this.player.relicXpMult = (this.player.relicXpMult || 1.0) * 1.35;
+      this.player.reactorChargeMult = (this.player.reactorChargeMult || 1.0) * 1.30;
+    } else if (relic.id === 'void_singularity') {
+      this.player.critChance = Math.min(0.85, (this.player.critChance || 0.05) + 0.18);
+      this.player.magnetRange = (this.player.magnetRange || 70) + 85;
+    } else if (relic.id === 'chrono_drift') {
+      this.player.enemyBulletSlowMult = 0.76;
+    } else if (relic.id === 'plasma_leech') {
+      this.player.maxShield = (this.player.maxShield || 0) + 20;
+      this.player.shield = Math.min(this.player.maxShield, (this.player.shield || 0) + 20);
+    } else if (relic.id === 'supercharged_dash') {
+      this.player.dashCooldown = 0;
+    } else if (relic.id === 'solar_flair') {
+      this.player.damageMultiplier = (this.player.damageMultiplier || 1.0) * 1.12;
     }
 
     this.particles.spawnShockwave(this.player.x, this.player.y, relic.color || '#00f0ff', 240);
@@ -11542,9 +14505,17 @@ class Game {
     const spawnX = fromLeft ? -25 : this.width + 25;
     const dirX = fromLeft ? 1 : -1;
     const speed = 1.8 * (this.waveSpeedBonus || 1.0);
+    if (!Array.isArray(this.sideEntryTelegraphs)) this.sideEntryTelegraphs = [];
+    this.sideEntryTelegraphs.push({
+      side: fromLeft ? 'left' : 'right',
+      y: this.height * 0.25 + 24,
+      timer: 65,
+      maxTimer: 65
+    });
     for (let i = 0; i < 3; i++) {
       const e = new Enemy(spawnX - dirX * (i * 32), this.height * 0.25 + (i * 24), 'scout', this.waveMultiplier || 1.0, speed);
       e.isSideFlanker = true;
+      e.enteredScreen = false;
       e.speedX = dirX * speed;
       e.speedY = 0.6;
       this.enemies.push(e);
@@ -11567,8 +14538,22 @@ class Game {
       levelBadge.textContent = `LVL ${this.player.level}`;
     }
     if (this._hudScore !== this.player.score) {
+      const prevScore = this._hudScore > 0 ? this._hudScore : 0;
       this._hudScore = this.player.score;
-      if (scoreDisplay) scoreDisplay.textContent = this.player.score.toLocaleString();
+      if (this.displayedScore === undefined || this.displayedScore > this.player.score) {
+        this.displayedScore = this.player.score;
+      }
+      if (scoreDisplay) {
+        const shown = Math.round(this.displayedScore);
+        scoreDisplay.textContent = shown.toLocaleString();
+        if (this.player.score - prevScore >= 50) {
+          scoreDisplay.classList.add('score-odometer-pop');
+          if (this._scorePopTimer) clearTimeout(this._scorePopTimer);
+          this._scorePopTimer = setTimeout(() => {
+            if (scoreDisplay) scoreDisplay.classList.remove('score-odometer-pop');
+          }, 140);
+        }
+      }
 
       if (hudRecordTarget) {
         const best = this.initialHighScore || this.highScores[this.currentMode] || 0;
@@ -11641,22 +14626,45 @@ class Game {
       }
     }
 
-    if (this.currentBoss && !this.currentBoss.toRemove) {
-      bossBarContainer.classList.remove('hidden');
-      const bossPercent = Math.max(0, (this.currentBoss.hp / this.currentBoss.maxHp) * 100);
-      bossBarFill.style.width = `${bossPercent}%`;
-      const titleEl = bossBarContainer.querySelector('.boss-title');
-      const bInfo = Enemy.getBossInfo(this.currentBoss.type);
-      if (this.currentBoss.isEnraged || this.currentBoss.phase === 2) {
-        bossBarFill.style.background = 'linear-gradient(90deg, #ff1744, #ffd700)';
-        bossBarFill.style.boxShadow = '0 0 10px rgba(255, 23, 68, 0.7)';
-        if (titleEl) titleEl.textContent = t('boss_phase_2', { name: bInfo.name });
-      } else {
-        bossBarFill.style.background = `linear-gradient(90deg, ${bInfo.color}, #bf5af2)`;
-        bossBarFill.style.boxShadow = 'none';
-        if (titleEl) titleEl.textContent = t('boss_phase_1', { name: bInfo.name });
+    const breachActive = !!this.isCriticalBreach;
+    if (this._hudBreachState !== breachActive) {
+      this._hudBreachState = breachActive;
+      if (!this._breachBadgeEl) this._breachBadgeEl = document.getElementById('breach-badge');
+      if (this._breachBadgeEl) {
+        this._breachBadgeEl.classList.toggle('hidden', !breachActive);
       }
-    } else {
+    }
+
+    if (this.currentBoss && !this.currentBoss.toRemove) {
+      if (!this._hudBossVisible) {
+        this._hudBossVisible = true;
+        bossBarContainer.classList.remove('hidden');
+      }
+      const bossPercent = Math.max(0, (this.currentBoss.hp / this.currentBoss.maxHp) * 100);
+      if (this._hudBossPct === undefined || Math.abs(this._hudBossPct - bossPercent) > 0.25) {
+        this._hudBossPct = bossPercent;
+        bossBarFill.style.width = `${bossPercent}%`;
+      }
+      const isPhase2 = !!(this.currentBoss.isEnraged || this.currentBoss.phase === 2);
+      const bossStyleKey = `${this.currentBoss.type}_${isPhase2 ? 2 : 1}`;
+      if (this._hudBossStyleKey !== bossStyleKey) {
+        this._hudBossStyleKey = bossStyleKey;
+        if (!this._bossTitleEl) this._bossTitleEl = bossBarContainer.querySelector('.boss-title');
+        const bInfo = Enemy.getBossInfo(this.currentBoss.type);
+        if (isPhase2) {
+          bossBarFill.style.background = 'linear-gradient(90deg, #ff1744, #ffd700)';
+          bossBarFill.style.boxShadow = '0 0 10px rgba(255, 23, 68, 0.7)';
+          if (this._bossTitleEl) this._bossTitleEl.textContent = t('boss_phase_2', { name: bInfo.name });
+        } else {
+          bossBarFill.style.background = `linear-gradient(90deg, ${bInfo.color}, #bf5af2)`;
+          bossBarFill.style.boxShadow = 'none';
+          if (this._bossTitleEl) this._bossTitleEl.textContent = t('boss_phase_1', { name: bInfo.name });
+        }
+      }
+    } else if (this._hudBossVisible !== false) {
+      this._hudBossVisible = false;
+      this._hudBossPct = undefined;
+      this._hudBossStyleKey = null;
       bossBarContainer.classList.add('hidden');
     }
 
@@ -11669,30 +14677,45 @@ class Game {
         ultimateChargeFill.style.background = `conic-gradient(from -90deg, rgba(0, 240, 255, 0.6) ${deg}deg, transparent ${deg}deg)`;
       }
       if (chargePct >= 100 && !this.player.isFever) {
+        if (!this.player._overdriveRadioAnnounced) {
+          this.player._overdriveRadioAnnounced = true;
+          this.triggerRadioCallout('overdrive_ready');
+        }
         if (btnUltimate && !btnUltimate.classList.contains('ready')) {
           btnUltimate.classList.add('ready');
           sounds.playUltimateReady();
           vibrate.success();
           if (ultimateLabel) ultimateLabel.textContent = t('hud_ready');
         }
-      } else if (btnUltimate && btnUltimate.classList.contains('ready') && !this.player.isFever) {
-        btnUltimate.classList.remove('ready');
-        if (ultimateLabel) ultimateLabel.textContent = t('hud_ultimate');
+      } else {
+        if (chargePct < 100 && this.player) {
+          this.player._overdriveRadioAnnounced = false;
+        }
+        if (btnUltimate && btnUltimate.classList.contains('ready') && !this.player.isFever) {
+          btnUltimate.classList.remove('ready');
+          if (ultimateLabel) ultimateLabel.textContent = t('hud_ultimate');
+        }
       }
+
     }
 
     // Aktif Pilot Yeteneği Butonu & Bekleme Süresi Göstergesi (Dairesel Dolum)
+    // Aktif Pilot Yeteneği Butonu & Bekleme Süresi Göstergesi (Dairesel Dolum)
     if (btnAbility) {
-      const pilotId = this.player.pilotId || this.activeArchetype || 'interceptor';
-      if (pilotId === 'interceptor') {
-        btnAbility.classList.add('hidden');
-      } else if (abilityCooldownFill) {
-        btnAbility.classList.remove('hidden');
+      const pilotId = this.selectedPilot || (this.player && this.player.pilotId) || this.activeArchetype || 'interceptor';
+      if (abilityCooldownFill) {
+        if (!this._abilityBtnVisible) {
+          this._abilityBtnVisible = true;
+          btnAbility.classList.remove('hidden');
+        }
         const cd = Math.max(0, this.player.abilityCooldown || 0);
-        const maxCd = this.player.abilityCooldownMax || 1200;
+        const maxCd = this.player.abilityCooldownMax || 600;
         const cdPct = (cd / maxCd) * 100;
-        const cdDeg = cdPct * 3.6;
-        abilityCooldownFill.style.background = `conic-gradient(from -90deg, rgba(0, 0, 0, 0.75) ${cdDeg}deg, transparent ${cdDeg}deg)`;
+        if (this._hudAbilityCdPct === undefined || Math.abs(this._hudAbilityCdPct - cdPct) > 0.5) {
+          this._hudAbilityCdPct = cdPct;
+          const cdDeg = cdPct * 3.6;
+          abilityCooldownFill.style.background = `conic-gradient(from -90deg, rgba(0, 0, 0, 0.75) ${cdDeg}deg, transparent ${cdDeg}deg)`;
+        }
 
         const pCfg = this.pilots[pilotId] || this.pilots.interceptor;
         if (abilityIcon && pCfg.icon && abilityIcon.dataset.pilotId !== pilotId) {
@@ -11703,18 +14726,33 @@ class Game {
         if (cd <= 0) {
           if (!btnAbility.classList.contains('ready')) {
             btnAbility.classList.add('ready');
-            sounds.playLaser();
-            vibrate.light();
+            if (this.player && this.player._abilityWasOnCooldown) {
+              this.player._abilityWasOnCooldown = false;
+              if (sounds && sounds.playUltimateReady) sounds.playUltimateReady();
+              else if (sounds && sounds.playPowerup) sounds.playPowerup();
+              vibrate.light();
+            }
           }
           if (abilityLabel) {
-            const abilityKey = pilotId === 'dreadnought' ? 'pilot_titan_ability' : pilotId === 'technician' ? 'pilot_nova_ability' : 'pilot_vega_ability';
-            abilityLabel.textContent = t(abilityKey);
+            const readyKey = `ready_${pilotId}`;
+            if (this._hudAbilityLabelKey !== readyKey) {
+              this._hudAbilityLabelKey = readyKey;
+              const abilityKey = pilotId === 'dreadnought' ? 'pilot_titan_ability' : pilotId === 'technician' ? 'pilot_nova_ability' : 'pilot_vega_ability';
+              abilityLabel.textContent = t(abilityKey) || pCfg.abilityName;
+            }
           }
         } else {
+          if (this.player) this.player._abilityWasOnCooldown = true;
           if (btnAbility.classList.contains('ready')) {
             btnAbility.classList.remove('ready');
           }
-          if (abilityLabel) abilityLabel.textContent = `${Math.ceil(cd / 60)}s`;
+          if (abilityLabel) {
+            const secText = `${Math.ceil(cd / 60)}s`;
+            if (this._hudAbilityLabelKey !== secText) {
+              this._hudAbilityLabelKey = secText;
+              abilityLabel.textContent = secText;
+            }
+          }
         }
       }
     }
@@ -11724,276 +14762,242 @@ class Game {
   }
 
   getUpgradeSvg(id) {
-    const P = 'viewBox="0 0 32 32" width="100%" height="100%" style="shape-rendering:crispEdges;display:block;"';
+    const P = 'viewBox="0 0 32 32" width="100%" height="100%" style="display:block;"';
     switch (id) {
       case 'laser':
-        // Plazma Lazeri: İkiz lazer emitörü, mavi/cyan enerji çekirdeği ve odaklama kristalleri
+        // Plazma Lazeri: İkiz odaklanmış iyon ışını rayı, plazma çekirdeği ve odaklama kristalleri
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#070b19"/>
-          <!-- Emitör gövdesi -->
-          <rect x="8" y="14" width="6" height="15" fill="#1e293b"/>
-          <rect x="18" y="14" width="6" height="15" fill="#1e293b"/>
-          <rect x="10" y="16" width="2" height="11" fill="#334155"/>
-          <rect x="20" y="16" width="2" height="11" fill="#334155"/>
-          <rect x="13" y="21" width="6" height="8" fill="#0f172a"/>
-          <!-- Güç kabloları -->
-          <rect x="7" y="23" width="18" height="2" fill="#0284c7"/>
-          <!-- Plazma Odaklama Ağzı -->
-          <rect x="9" y="10" width="4" height="4" fill="#0ea5e9"/>
-          <rect x="19" y="10" width="4" height="4" fill="#0ea5e9"/>
-          <!-- Lazer Işınları -->
-          <rect x="10" y="2" width="2" height="8" fill="#38bdf8"/>
-          <rect x="11" y="1" width="1" height="9" fill="#ffffff"/>
-          <rect x="20" y="2" width="2" height="8" fill="#38bdf8"/>
-          <rect x="21" y="1" width="1" height="9" fill="#ffffff"/>
-          <!-- Işık Saçılması / Flare -->
-          <rect x="9" y="1" width="4" height="2" fill="#bae6fd"/>
-          <rect x="19" y="1" width="4" height="2" fill="#bae6fd"/>
+          <rect width="32" height="32" rx="7" fill="rgba(7, 11, 25, 0.22)" stroke="rgba(0, 240, 255, 0.3)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13" fill="none" stroke="#00f0ff" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.8"/>
+          <circle cx="16" cy="16" r="8" fill="rgba(0, 240, 255, 0.15)"/>
+          <!-- İkiz Lazer Emitör Namluları -->
+          <rect x="10" y="8" width="3.5" height="16" rx="1.5" fill="#0284c7"/>
+          <rect x="18.5" y="8" width="3.5" height="16" rx="1.5" fill="#0284c7"/>
+          <rect x="11" y="9" width="1.5" height="14" fill="#38bdf8"/>
+          <rect x="19.5" y="9" width="1.5" height="14" fill="#38bdf8"/>
+          <!-- Enerji Çapraz Köprüsü & Odak Kristalleri -->
+          <rect x="11" y="14.5" width="10" height="3" rx="1" fill="#0ea5e9"/>
+          <!-- Merkez Plazma Reaktör Odak Çekirdeği -->
+          <circle cx="16" cy="16" r="4" fill="#00f0ff"/>
+          <circle cx="16" cy="16" r="2" fill="#ffffff"/>
+          <!-- Işın Çıkış Uçları & Flare -->
+          <polygon points="11.7,3 10,7 13.5,7" fill="#ffffff"/>
+          <polygon points="20.2,3 18.5,7 22,7" fill="#ffffff"/>
         </svg>`;
 
       case 'fireRate':
-        // Hızlandırıcı / Aşırı Yükleme: Retro turbo takometre & şimşek aşırı voltajı
+        // Hızlandırıcı / Aşırı Yükleme: Retro turbo takometre halkası & merkez şimşek aşırı voltajı
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#160e03"/>
-          <!-- Dış turbo çemberi -->
-          <rect x="8" y="4" width="16" height="2" fill="#d97706"/>
-          <rect x="8" y="26" width="16" height="2" fill="#d97706"/>
-          <rect x="4" y="8" width="2" height="16" fill="#d97706"/>
-          <rect x="26" y="8" width="2" height="16" fill="#d97706"/>
-          <rect x="6" y="6" width="2" height="2" fill="#f59e0b"/>
-          <rect x="24" y="6" width="2" height="2" fill="#f59e0b"/>
-          <rect x="6" y="24" width="2" height="2" fill="#f59e0b"/>
-          <rect x="24" y="24" width="2" height="2" fill="#f59e0b"/>
-          <!-- İç zemin -->
-          <rect x="8" y="8" width="16" height="16" fill="#291603"/>
-          <!-- Hız Şimşeği / Volt -->
-          <polygon points="18,5 11,16 16,16 13,27 23,14 17,14" fill="#fbbf24"/>
-          <polygon points="17,8 13,15 16,15 14,23 20,15 17,15" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(22, 14, 3, 0.22)" stroke="rgba(255, 190, 11, 0.3)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#ffbe0b" stroke-width="1.4" stroke-dasharray="5 2.5" opacity="0.85"/>
+          <circle cx="16" cy="16" r="10" fill="rgba(255, 190, 11, 0.15)"/>
+          <!-- 4 Faz Enerji Noktaları -->
+          <circle cx="16" cy="2.5" r="1.5" fill="#ffffff"/>
+          <circle cx="16" cy="29.5" r="1.5" fill="#ffffff"/>
+          <circle cx="2.5" cy="16" r="1.5" fill="#ffffff"/>
+          <circle cx="29.5" cy="16" r="1.5" fill="#ffffff"/>
+          <!-- Merkez Aşırı Gerilim Şimşeği -->
+          <polygon points="17.5,6 10,16 15.5,16 13,26 22.5,14.5 17,14.5" fill="#fbbf24"/>
+          <polygon points="17,9 12.5,15.5 15.5,15.5 14,22 19.5,15 16.5,15" fill="#ffffff"/>
         </svg>`;
 
       case 'missiles':
-        // Güdümlü Mikro-Füze: Kırmızı savaş başlığı, kanatlar ve turbo itki dumanı
+        // Güdümlü Mikro-Füze: Kilitlenme radarı, süpersonik şok kanatları ve merkez savaş başlığı
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#1c0a04"/>
-          <!-- Hedefleme radarı kılavuzları -->
-          <rect x="15" y="2" width="2" height="4" fill="#ef4444"/>
-          <rect x="15" y="26" width="2" height="4" fill="#ef4444"/>
-          <rect x="2" y="15" width="4" height="2" fill="#ef4444"/>
-          <rect x="26" y="15" width="4" height="2" fill="#ef4444"/>
-          <!-- Füze gövdesi -->
-          <rect x="14" y="5" width="4" height="3" fill="#dc2626"/>
-          <rect x="15" y="4" width="2" height="1" fill="#f87171"/>
-          <rect x="13" y="8" width="6" height="12" fill="#cbd5e1"/>
-          <rect x="15" y="8" width="2" height="12" fill="#f8fafc"/>
-          <!-- Kanatçıklar -->
-          <rect x="10" y="16" width="3" height="5" fill="#ea580c"/>
-          <rect x="19" y="16" width="3" height="5" fill="#ea580c"/>
-          <rect x="9" y="19" width="1" height="3" fill="#c2410c"/>
-          <rect x="22" y="19" width="1" height="3" fill="#c2410c"/>
-          <!-- Alev / İtki Püskürmesi -->
-          <rect x="14" y="20" width="4" height="3" fill="#f97316"/>
-          <rect x="15" y="23" width="2" height="4" fill="#fde047"/>
-          <rect x="15" y="27" width="2" height="2" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(28, 10, 4, 0.22)" stroke="rgba(255, 85, 0, 0.3)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#ff5500" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.8"/>
+          <circle cx="16" cy="16" r="7.5" fill="none" stroke="#ef4444" stroke-width="1"/>
+          <!-- Radar Kılavuz Çizgileri -->
+          <line x1="16" y1="2" x2="16" y2="7" stroke="#ffffff" stroke-width="1.5"/>
+          <line x1="16" y1="25" x2="16" y2="30" stroke="#ffffff" stroke-width="1.5"/>
+          <line x1="2" y1="16" x2="7" y2="16" stroke="#ffffff" stroke-width="1.5"/>
+          <line x1="25" y1="16" x2="30" y2="16" stroke="#ffffff" stroke-width="1.5"/>
+          <!-- Süpersonik Füze Silueti (Tam Merkezlenmiş) -->
+          <polygon points="16,5 19.5,12 18,22 14,22 12.5,12" fill="#e2e8f0"/>
+          <polygon points="16,5 18,11 16,11" fill="#ffffff"/>
+          <polygon points="16,5 19,10 13,10" fill="#ef4444"/>
+          <!-- Delta Kanatçıklar -->
+          <polygon points="12.5,15 8,22 13.5,21" fill="#ea580c"/>
+          <polygon points="19.5,15 24,22 18.5,21" fill="#ea580c"/>
+          <!-- Turbo İtki Alevi -->
+          <polygon points="14.5,22 16,27 17.5,22" fill="#fde047"/>
+          <circle cx="16" cy="22" r="1.5" fill="#ffffff"/>
         </svg>`;
 
       case 'tesla':
-        // Tesla Bobini: Yüksek voltaj kulesi ve zikzak elektrik boşalması
+        // Tesla Bobini: Yüksek voltaj kulesi, iyon küresi ve yayılan zikzak arklar
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#04121e"/>
-          <!-- Bobin tabanı ve kafesi -->
-          <rect x="9" y="24" width="14" height="5" fill="#1e293b"/>
-          <rect x="11" y="22" width="10" height="2" fill="#334155"/>
-          <rect x="13" y="13" width="6" height="9" fill="#0284c7"/>
-          <rect x="12" y="14" width="8" height="2" fill="#38bdf8"/>
-          <rect x="12" y="17" width="8" height="2" fill="#38bdf8"/>
-          <rect x="12" y="20" width="8" height="2" fill="#38bdf8"/>
-          <!-- Tepe Küresi (Toroid) -->
-          <rect x="10" y="8" width="12" height="5" fill="#0ea5e9"/>
-          <rect x="12" y="7" width="8" height="7" fill="#38bdf8"/>
-          <rect x="14" y="9" width="4" height="3" fill="#ffffff"/>
-          <!-- Elektrik Arkları / Kıvılcımlar -->
-          <rect x="5" y="5" width="4" height="2" fill="#7dd3fc"/>
-          <rect x="7" y="7" width="3" height="3" fill="#38bdf8"/>
-          <rect x="23" y="5" width="4" height="2" fill="#7dd3fc"/>
-          <rect x="22" y="7" width="3" height="3" fill="#38bdf8"/>
-          <rect x="3" y="11" width="3" height="2" fill="#bae6fd"/>
-          <rect x="26" y="11" width="3" height="2" fill="#bae6fd"/>
+          <rect width="32" height="32" rx="7" fill="rgba(4, 18, 30, 0.22)" stroke="rgba(0, 240, 255, 0.3)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#00f0ff" stroke-width="1.2" stroke-dasharray="2 3" opacity="0.8"/>
+          <!-- Çapraz Elektrik Ark Boşalmaları -->
+          <path d="M7 7 L12 12 L9 15 L14 16" fill="none" stroke="#7dd3fc" stroke-width="1.4"/>
+          <path d="M25 7 L20 12 L23 15 L18 16" fill="none" stroke="#7dd3fc" stroke-width="1.4"/>
+          <path d="M7 25 L12 20 L9 18 L14 16" fill="none" stroke="#38bdf8" stroke-width="1.4"/>
+          <path d="M25 25 L20 20 L23 18 L18 16" fill="none" stroke="#38bdf8" stroke-width="1.4"/>
+          <!-- Merkez Toroid Plazma Reaktörü -->
+          <circle cx="16" cy="16" r="7" fill="rgba(14, 165, 233, 0.35)" stroke="#38bdf8" stroke-width="1.6"/>
+          <circle cx="16" cy="16" r="4.5" fill="#00f0ff"/>
+          <circle cx="16" cy="16" r="2.2" fill="#ffffff"/>
         </svg>`;
 
       case 'drones':
-        // Koruyucu Savunma Dronu: Dört yönlü iticili minyatür askeri uydu
+        // Koruyucu Savunma Dronu: Yörünge savunma uydusu ve tarayıcı optik çekirdek
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#03160e"/>
-          <!-- Yörünge izi -->
-          <rect x="4" y="15" width="24" height="2" fill="#064e3b"/>
-          <!-- Drone Gövdesi -->
-          <rect x="11" y="11" width="10" height="10" fill="#0f172a"/>
-          <rect x="12" y="12" width="8" height="8" fill="#059669"/>
-          <!-- Sensör Gözü -->
-          <rect x="14" y="14" width="4" height="4" fill="#34d399"/>
-          <rect x="15" y="15" width="2" height="2" fill="#ffffff"/>
-          <!-- Güneş Panelleri / Kanatlar -->
-          <rect x="4" y="13" width="6" height="6" fill="#10b981"/>
-          <rect x="5" y="14" width="4" height="4" fill="#a7f3d0"/>
-          <rect x="22" y="13" width="6" height="6" fill="#10b981"/>
-          <rect x="23" y="14" width="4" height="4" fill="#a7f3d0"/>
-          <!-- Lazer Koruma Emitörü -->
-          <rect x="15" y="8" width="2" height="3" fill="#6ee7b7"/>
-          <rect x="15" y="21" width="2" height="3" fill="#6ee7b7"/>
+          <rect width="32" height="32" rx="7" fill="rgba(3, 22, 14, 0.22)" stroke="rgba(5, 255, 161, 0.3)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13" fill="none" stroke="#05ffa1" stroke-width="1.2" stroke-dasharray="4 2" opacity="0.85"/>
+          <circle cx="16" cy="16" r="8.5" fill="rgba(5, 255, 161, 0.15)"/>
+          <!-- Güneş / Kinetik Enerji Kanatları -->
+          <rect x="3.5" y="13.5" width="6.5" height="5" rx="1.5" fill="#059669" stroke="#34d399" stroke-width="1"/>
+          <rect x="22" y="13.5" width="6.5" height="5" rx="1.5" fill="#059669" stroke="#34d399" stroke-width="1"/>
+          <!-- Dikey Yönlendiriciler -->
+          <rect x="14.5" y="4" width="3" height="4" rx="1" fill="#10b981"/>
+          <rect x="14.5" y="24" width="3" height="4" rx="1" fill="#10b981"/>
+          <!-- Ana Dron Şasisi -->
+          <rect x="11" y="11" width="10" height="10" rx="3" fill="#0f172a" stroke="#05ffa1" stroke-width="1.5"/>
+          <!-- Merkez Göz / Siber Optik -->
+          <circle cx="16" cy="16" r="3.5" fill="#05ffa1"/>
+          <circle cx="16" cy="16" r="1.8" fill="#ffffff"/>
         </svg>`;
 
       case 'emp':
-        // EMP Şok Bombası: Neon patlama halkası ve iyon çekirdeği
+        // EMP Şok Dalgası: Yüksek voltajlı elektromanyetik çekirdek ve konsantrik şok dalgaları
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#1a0410"/>
-          <!-- Dış şok dalga pikselleri -->
-          <rect x="14" y="2" width="4" height="2" fill="#e11d48"/>
-          <rect x="14" y="28" width="4" height="2" fill="#e11d48"/>
-          <rect x="2" y="14" width="2" height="4" fill="#e11d48"/>
-          <rect x="28" y="14" width="2" height="4" fill="#e11d48"/>
-          <rect x="6" y="6" width="3" height="3" fill="#f43f5e"/>
-          <rect x="23" y="6" width="3" height="3" fill="#f43f5e"/>
-          <rect x="6" y="23" width="3" height="3" fill="#f43f5e"/>
-          <rect x="23" y="23" width="3" height="3" fill="#f43f5e"/>
-          <!-- Reaktör Çekirdeği -->
-          <rect x="10" y="10" width="12" height="12" fill="#881337"/>
-          <rect x="12" y="12" width="8" height="8" fill="#fb7185"/>
-          <rect x="14" y="14" width="4" height="4" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(26, 4, 16, 0.22)" stroke="rgba(255, 0, 85, 0.35)" stroke-width="0.8"/>
+          <!-- Dış 3. Şok Dalgası Halkası -->
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#ff0055" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.85"/>
+          <!-- Dış 2. Şok Dalgası (Elektromanyetik Halka) -->
+          <circle cx="16" cy="16" r="10" fill="rgba(255, 0, 85, 0.2)" stroke="#ff2a75" stroke-width="1.6"/>
+          <!-- 4 Ana Yönde İyonik Patlama Uçları -->
+          <rect x="15" y="1.5" width="2" height="3.5" fill="#ffffff" rx="1"/>
+          <rect x="15" y="27" width="2" height="3.5" fill="#ffffff" rx="1"/>
+          <rect x="1.5" y="15" width="3.5" height="2" fill="#ffffff" rx="1"/>
+          <rect x="27" y="15" width="3.5" height="2" fill="#ffffff" rx="1"/>
+          <!-- Çapraz İyon Şok Kıvılcımları -->
+          <circle cx="6.5" cy="6.5" r="1.5" fill="#fda4af"/>
+          <circle cx="25.5" cy="6.5" r="1.5" fill="#fda4af"/>
+          <circle cx="6.5" cy="25.5" r="1.5" fill="#fda4af"/>
+          <circle cx="25.5" cy="25.5" r="1.5" fill="#fda4af"/>
+          <!-- İç 1. Şok Dalgası Halkası -->
+          <circle cx="16" cy="16" r="6.8" fill="rgba(255, 255, 255, 0.25)" stroke="#ffffff" stroke-width="1.4"/>
+          <!-- Merkez Aşırı Yüklü İyon Reaktör Çekirdeği -->
+          <circle cx="16" cy="16" r="4.2" fill="#ff0055"/>
+          <circle cx="16" cy="16" r="2.2" fill="#ffffff"/>
         </svg>`;
 
       case 'shield':
-        // Enerji Kalkanı: Neon mavi siber kalkan amblemi ve parıltı
+        // Enerji Kalkanı: Heksagonal siber aegis kalkanı, deflektör bariyer ve merkez parıltı
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#03121c"/>
-          <!-- Kalkan Silueti -->
-          <rect x="8" y="5" width="16" height="3" fill="#0284c7"/>
-          <rect x="6" y="8" width="20" height="10" fill="#0369a1"/>
-          <rect x="8" y="18" width="16" height="4" fill="#0284c7"/>
-          <rect x="10" y="22" width="12" height="3" fill="#0284c7"/>
-          <rect x="12" y="25" width="8" height="3" fill="#0284c7"/>
-          <rect x="14" y="28" width="4" height="2" fill="#0284c7"/>
-          <!-- Parlayan İç Katman -->
-          <rect x="10" y="8" width="12" height="8" fill="#38bdf8"/>
-          <rect x="12" y="16" width="8" height="4" fill="#38bdf8"/>
-          <rect x="14" y="20" width="4" height="3" fill="#38bdf8"/>
-          <!-- Merkez Güç Kristali -->
-          <rect x="14" y="10" width="4" height="5" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(3, 18, 28, 0.22)" stroke="rgba(0, 240, 255, 0.35)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#00f0ff" stroke-width="1.2" stroke-dasharray="4 2" opacity="0.8"/>
+          <!-- Heksagonal Güç Kalkanı Konturu (Merkezlenmiş) -->
+          <polygon points="16,4 26,9 26,21 16,28 6,21 6,9" fill="rgba(2, 132, 199, 0.28)" stroke="#00f0ff" stroke-width="1.8"/>
+          <!-- İç Parlayan Kalkan Katmanı -->
+          <polygon points="16,8 23,12 23,19 16,24 9,19 9,12" fill="rgba(14, 165, 233, 0.5)" stroke="#38bdf8" stroke-width="1.2"/>
+          <!-- Merkez Siber Koruma Kristali -->
+          <polygon points="16,11 20,16 16,21 12,16" fill="#ffffff"/>
         </svg>`;
 
       case 'magnet':
-        // Kuantum Çekici / Çekim Alanı: Kırmızı-mavi kutuplu retro mıknatıs & yerçekimi dalgaları
+        // Kuantum Çekici / Çekim Alanı: Çift kutuplu rezonans mıknatısı & merkez yerçekimi singülaritesi
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#13081e"/>
-          <!-- U-Mıknatıs Gövdesi -->
-          <rect x="7" y="6" width="5" height="15" fill="#7e22ce"/>
-          <rect x="20" y="6" width="5" height="15" fill="#7e22ce"/>
-          <rect x="7" y="20" width="18" height="6" fill="#6b21a8"/>
-          <rect x="12" y="16" width="8" height="6" fill="#13081e"/>
-          <!-- Kutuplar: Kuzey (Kırmızı) ve Güney (Mavi) -->
-          <rect x="7" y="5" width="5" height="5" fill="#ef4444"/>
-          <rect x="20" y="5" width="5" height="5" fill="#38bdf8"/>
-          <!-- Manyetik Çekim Kristalleri -->
-          <rect x="15" y="7" width="2" height="2" fill="#a855f7"/>
-          <rect x="14" y="10" width="4" height="4" fill="#c084fc"/>
-          <rect x="15" y="11" width="2" height="2" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(19, 8, 30, 0.22)" stroke="rgba(168, 85, 247, 0.35)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#a855f7" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85"/>
+          <circle cx="16" cy="16" r="9" fill="rgba(168, 85, 247, 0.15)"/>
+          <!-- Manyetik Akı Çizgileri -->
+          <path d="M8 8 C12 3 20 3 24 8" fill="none" stroke="#c084fc" stroke-width="1.4" stroke-dasharray="2 2"/>
+          <path d="M10 10 C13 6 19 6 22 10" fill="none" stroke="#ffffff" stroke-width="1.2"/>
+          <!-- U-Mıknatıs Gövdesi (Tam Merkezlenmiş) -->
+          <path d="M8 8 L8 18 C8 24 24 24 24 18 L24 8 L19 8 L19 17 C19 20 13 20 13 17 L13 8 Z" fill="#6b21a8" stroke="#a855f7" stroke-width="1.2"/>
+          <!-- Kutuplar: Kuzey (Kırmızı/Tehlike) ve Güney (Mavi/Kozmik) -->
+          <rect x="8" y="8" width="5" height="4.5" fill="#ef4444"/>
+          <rect x="19" y="8" width="5" height="4.5" fill="#38bdf8"/>
+          <!-- Merkez Çekim Kıvılcımı -->
+          <circle cx="16" cy="15" r="2.5" fill="#ffffff"/>
         </svg>`;
 
       case 'hull':
-        // Nanit Gövde: Yeşil tıbbi zırh plakası ve tamir nanobotları
+        // Nanit Gövde: Güçlendirilmiş kompozit zırh plakası ve tamir nanobotları
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#031a10"/>
-          <!-- Zırh Plakası -->
-          <rect x="5" y="5" width="22" height="22" fill="#064e3b"/>
-          <rect x="6" y="6" width="20" height="20" fill="#047857"/>
-          <!-- Köşe Takviyeleri (Civata/Perçin) -->
-          <rect x="7" y="7" width="2" height="2" fill="#a7f3d0"/>
-          <rect x="23" y="7" width="2" height="2" fill="#a7f3d0"/>
-          <rect x="7" y="23" width="2" height="2" fill="#a7f3d0"/>
-          <rect x="23" y="23" width="2" height="2" fill="#a7f3d0"/>
+          <rect width="32" height="32" rx="7" fill="rgba(3, 26, 16, 0.22)" stroke="rgba(16, 185, 129, 0.35)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#10b981" stroke-width="1.2" stroke-dasharray="4 2" opacity="0.85"/>
+          <!-- Zırh Plaka Çerçevesi -->
+          <polygon points="16,4 27,9 27,23 16,28 5,23 5,9" fill="#064e3b" stroke="#059669" stroke-width="1.6"/>
           <!-- Nanit Onarım Artısı (Cross) -->
-          <rect x="13" y="9" width="6" height="14" fill="#10b981"/>
-          <rect x="9" y="13" width="14" height="6" fill="#10b981"/>
-          <rect x="14" y="10" width="4" height="12" fill="#ffffff"/>
-          <rect x="10" y="14" width="12" height="4" fill="#ffffff"/>
+          <rect x="13.5" y="8.5" width="5" height="15" rx="1.5" fill="#10b981"/>
+          <rect x="8.5" y="13.5" width="15" height="5" rx="1.5" fill="#10b981"/>
+          <rect x="14.5" y="10" width="3" height="12" fill="#ffffff"/>
+          <rect x="10" y="14.5" width="12" height="3" fill="#ffffff"/>
+          <circle cx="16" cy="16" r="2" fill="#ffffff"/>
         </svg>`;
 
       case 'wingman':
-        // Mikro Klon (Pet / Wingman): Yanımızda uçan minyatür müttefik savaş uçağı
+        // Mikro Klon (Pet / Wingman): Yanımızda uçan minyatür müttefik savaş uçağı filosu
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#04121f"/>
-          <!-- Büyük Ana Uçak Silueti (Arka plan / Sol taraf) -->
-          <polygon points="12,5 17,17 14,24 8,24 5,17" fill="#0369a1"/>
-          <!-- Parlayan Minyatür Klon Pet Uçak (Sağ / Yan Taraf) -->
-          <polygon points="22,7 26,17 24,25 18,25 16,17" fill="#0284c7"/>
-          <polygon points="22,10 25,18 22,23 19,18" fill="#00f0ff"/>
-          <!-- Pet Uçak Kokpit -->
-          <rect x="21" y="13" width="2" height="4" fill="#ffffff"/>
-          <!-- Pet İtki Plazma Alevi -->
-          <polygon points="19,25 22,29 24,25" fill="#38bdf8"/>
-          <!-- İleri Çıkan Plazma Lazer Işını -->
-          <rect x="21" y="2" width="2" height="4" fill="#fef08a"/>
-          <circle cx="22" cy="1" r="1.5" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(4, 18, 31, 0.22)" stroke="rgba(0, 240, 255, 0.35)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#00f0ff" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.8"/>
+          <!-- Ana Lider Uçak Silueti (Merkez-Sol) -->
+          <polygon points="13,6 18,17 15,24 10,24 7,17" fill="#0369a1"/>
+          <polygon points="13,8 16.5,17 14,21 11,21 9,17" fill="#0284c7"/>
+          <!-- Minyatür Klon Wingman (Merkez-Sağ, İleri Atılmış) -->
+          <polygon points="21,4 26,14 24,20 19,20 17,14" fill="#00f0ff"/>
+          <polygon points="21,7 24,14 22,18 19,18 18,14" fill="#bae6fd"/>
+          <!-- Klon Kokpit & İtki Plazması -->
+          <circle cx="21" cy="11" r="1.5" fill="#ffffff"/>
+          <polygon points="20,20 21,25 22,20" fill="#38bdf8"/>
+          <!-- Lazer Atış Işıltısı -->
+          <rect x="20" y="1" width="2" height="3" rx="1" fill="#fef08a"/>
         </svg>`;
 
       case 'evo_vortex':
       case 'vortex':
         // Vortex Karadelik Lazeri: Mor girdap & kara delik ufku
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#15021e"/>
-          <!-- Girdap kolları -->
-          <rect x="10" y="4" width="12" height="2" fill="#d946ef"/>
-          <rect x="22" y="6" width="4" height="6" fill="#d946ef"/>
-          <rect x="26" y="12" width="2" height="8" fill="#c026d3"/>
-          <rect x="22" y="20" width="4" height="6" fill="#d946ef"/>
-          <rect x="10" y="26" width="12" height="2" fill="#d946ef"/>
-          <rect x="6" y="20" width="4" height="6" fill="#c026d3"/>
-          <rect x="4" y="12" width="2" height="8" fill="#d946ef"/>
-          <rect x="6" y="6" width="4" height="6" fill="#c026d3"/>
+          <rect width="32" height="32" rx="7" fill="rgba(21, 2, 30, 0.25)" stroke="rgba(217, 70, 239, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#d946ef" stroke-width="1.4" stroke-dasharray="4 2" opacity="0.9"/>
+          <!-- Girdap Akretion Spiralleri -->
+          <path d="M16 3 C23 3 29 9 29 16 C29 23 23 29 16 29 C9 29 3 23 3 16" fill="none" stroke="#c026d3" stroke-width="2"/>
+          <path d="M16 6 C21 6 26 11 26 16 C26 21 21 26 16 26 C11 26 6 21 6 16" fill="none" stroke="#e879f9" stroke-width="1.5"/>
           <!-- Olay Ufku & Karadelik Çekirdeği -->
-          <rect x="10" y="10" width="12" height="12" fill="#fae8ff"/>
-          <rect x="11" y="11" width="10" height="10" fill="#86198f"/>
-          <rect x="13" y="13" width="6" height="6" fill="#000000"/>
+          <circle cx="16" cy="16" r="7.5" fill="#fae8ff"/>
+          <circle cx="16" cy="16" r="5.5" fill="#86198f"/>
+          <circle cx="16" cy="16" r="3.5" fill="#000000"/>
         </svg>`;
 
       case 'evo_cluster':
       case 'cluster':
         // Nükleer Sürü Füzesi: Altın/Sarı mikro savaş başlıkları kümesi
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#1f1002"/>
-          <!-- 3x Mini Nükleer Savaş Başlığı -->
-          <!-- Orta füze -->
-          <rect x="14" y="3" width="4" height="4" fill="#eab308"/>
-          <rect x="15" y="2" width="2" height="1" fill="#ffffff"/>
-          <rect x="13" y="7" width="6" height="10" fill="#78350f"/>
-          <!-- Sol füze -->
-          <rect x="6" y="9" width="4" height="4" fill="#f59e0b"/>
-          <rect x="5" y="13" width="6" height="9" fill="#78350f"/>
-          <!-- Sağ füze -->
-          <rect x="22" y="9" width="4" height="4" fill="#f59e0b"/>
-          <rect x="21" y="13" width="6" height="9" fill="#78350f"/>
-          <!-- Atomik İkaz Deseni -->
-          <rect x="14" y="9" width="4" height="2" fill="#000000"/>
-          <rect x="14" y="12" width="4" height="2" fill="#000000"/>
-          <!-- Roket Alevleri -->
-          <rect x="7" y="22" width="2" height="5" fill="#f97316"/>
-          <rect x="15" y="17" width="2" height="8" fill="#ef4444"/>
-          <rect x="23" y="22" width="2" height="5" fill="#f97316"/>
+          <rect width="32" height="32" rx="7" fill="rgba(31, 16, 2, 0.25)" stroke="rgba(234, 179, 8, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#eab308" stroke-width="1.2" stroke-dasharray="4 2" opacity="0.85"/>
+          <!-- 3 Başlıklı MIRV Füze Sürüsü -->
+          <!-- Merkez Başlık -->
+          <polygon points="16,3 19,10 18,18 14,18 13,10" fill="#f59e0b"/>
+          <polygon points="16,3 18,8 14,8" fill="#ffffff"/>
+          <polygon points="15,18 16,23 17,18" fill="#ef4444"/>
+          <!-- Sol Başlık -->
+          <polygon points="9,9 12,15 11,22 8,22 7,15" fill="#eab308"/>
+          <polygon points="9,9 11,13 8,13" fill="#ffffff"/>
+          <polygon points="8.5,22 9.5,26 10.5,22" fill="#f97316"/>
+          <!-- Sağ Başlık -->
+          <polygon points="23,9 25,15 24,22 21,22 20,15" fill="#eab308"/>
+          <polygon points="23,9 24,13 21,13" fill="#ffffff"/>
+          <polygon points="21.5,22 22.5,26 23.5,22" fill="#f97316"/>
+          <!-- Radyasyon İkaz Amblemi -->
+          <circle cx="16" cy="14" r="1.8" fill="#000000"/>
         </svg>`;
 
       case 'evo_ion_storm':
       case 'ion_storm':
         // Tesla İyon Fırtınası: Şimşekli gök gürültüsü bulutu ve mavi arklar
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#051424"/>
+          <rect width="32" height="32" rx="7" fill="rgba(5, 20, 36, 0.25)" stroke="rgba(56, 189, 248, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.85"/>
           <!-- İyonlaşmış Fırtına Bulutu -->
-          <rect x="8" y="7" width="16" height="7" fill="#1e293b"/>
-          <rect x="6" y="9" width="20" height="7" fill="#334155"/>
-          <rect x="9" y="6" width="7" height="3" fill="#64748b"/>
-          <rect x="17" y="5" width="6" height="4" fill="#94a3b8"/>
-          <!-- Çift İyon Yıldırımı -->
+          <path d="M10 15 C8 15 6 13 6 11 C6 8 8 6 11 6 C12 4 15 4 17 5 C19 4 22 5 23 8 C25 8 26 10 26 12 C26 15 24 16 22 16 Z" fill="#334155" stroke="#64748b" stroke-width="1"/>
+          <!-- Çift İyon Yıldırımı (Merkezlenen) -->
           <polygon points="14,13 10,21 15,21 12,28 19,18 15,18" fill="#38bdf8"/>
-          <polygon points="21,14 18,20 22,20 19,27 25,18 22,18" fill="#fde047"/>
-          <rect x="13" y="15" width="1" height="4" fill="#ffffff"/>
+          <polygon points="20,13 17,19 21,19 18,26 24,17 21,17" fill="#fde047"/>
+          <circle cx="16" cy="19" r="1.5" fill="#ffffff"/>
         </svg>`;
 
       case 'evo_bastion':
@@ -12001,90 +15005,93 @@ class Game {
       case 'bastion':
         // Orbital Bastion Halkası: Dörtlü kalkan kalesi ve zümrüt bariyer
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#021a14"/>
-          <!-- Bastion Enerji Halkası -->
-          <rect x="8" y="4" width="16" height="2" fill="#05ffa1"/>
-          <rect x="8" y="26" width="16" height="2" fill="#05ffa1"/>
-          <rect x="4" y="8" width="2" height="16" fill="#05ffa1"/>
-          <rect x="26" y="8" width="2" height="16" fill="#05ffa1"/>
+          <rect width="32" height="32" rx="7" fill="rgba(2, 26, 20, 0.25)" stroke="rgba(5, 255, 161, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#05ffa1" stroke-width="1.4" opacity="0.9"/>
+          <circle cx="16" cy="16" r="9" fill="rgba(5, 255, 161, 0.2)"/>
           <!-- 4 Köşe Uydu Kaleleri -->
-          <rect x="5" y="5" width="4" height="4" fill="#10b981"/>
-          <rect x="23" y="5" width="4" height="4" fill="#10b981"/>
-          <rect x="5" y="23" width="4" height="4" fill="#10b981"/>
-          <rect x="23" y="23" width="4" height="4" fill="#10b981"/>
-          <!-- Merkez Bastion Çekirdeği -->
-          <rect x="12" y="12" width="8" height="8" fill="#0f172a"/>
-          <rect x="13" y="13" width="6" height="6" fill="#34d399"/>
-          <rect x="15" y="15" width="2" height="2" fill="#ffffff"/>
+          <rect x="13.5" y="1.5" width="5" height="5" rx="1.5" fill="#10b981" stroke="#a7f3d0" stroke-width="1"/>
+          <rect x="13.5" y="25.5" width="5" height="5" rx="1.5" fill="#10b981" stroke="#a7f3d0" stroke-width="1"/>
+          <rect x="1.5" y="13.5" width="5" height="5" rx="1.5" fill="#10b981" stroke="#a7f3d0" stroke-width="1"/>
+          <rect x="25.5" y="13.5" width="5" height="5" rx="1.5" fill="#10b981" stroke="#a7f3d0" stroke-width="1"/>
+          <!-- Merkez Bastion Reaktörü -->
+          <polygon points="16,10 21,13 21,19 16,22 11,19 11,13" fill="#05ffa1"/>
+          <circle cx="16" cy="16" r="2.5" fill="#ffffff"/>
         </svg>`;
 
       case 'evo_cryo':
       case 'cryo':
         // Mutlak Sıfır Kriyo-Blaster: Buz kristali / kar tanesi buz silahı
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#031624"/>
-          <!-- Kriyo Kristali Kollar (Kar Tanesi) -->
-          <rect x="15" y="4" width="2" height="24" fill="#38bdf8"/>
-          <rect x="4" y="15" width="24" height="2" fill="#38bdf8"/>
-          <rect x="9" y="9" width="3" height="3" fill="#0ea5e9"/>
-          <rect x="20" y="9" width="3" height="3" fill="#0ea5e9"/>
-          <rect x="9" y="20" width="3" height="3" fill="#0ea5e9"/>
-          <rect x="20" y="20" width="3" height="3" fill="#0ea5e9"/>
+          <rect width="32" height="32" rx="7" fill="rgba(3, 22, 36, 0.25)" stroke="rgba(56, 189, 248, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85"/>
+          <!-- Kar Tanesi / Kristal Kollar (Merkezlenmiş) -->
+          <line x1="16" y1="4" x2="16" y2="28" stroke="#38bdf8" stroke-width="2"/>
+          <line x1="4" y1="16" x2="28" y2="16" stroke="#38bdf8" stroke-width="2"/>
+          <line x1="7.5" y1="7.5" x2="24.5" y2="24.5" stroke="#0ea5e9" stroke-width="1.6"/>
+          <line x1="7.5" y1="24.5" x2="24.5" y2="7.5" stroke="#0ea5e9" stroke-width="1.6"/>
+          <!-- Dendritler -->
+          <polygon points="16,8 14,11 18,11" fill="#bae6fd"/>
+          <polygon points="16,24 14,21 18,21" fill="#bae6fd"/>
+          <polygon points="8,16 11,14 11,18" fill="#bae6fd"/>
+          <polygon points="24,16 21,14 21,18" fill="#bae6fd"/>
           <!-- Buz Çekirdeği -->
-          <rect x="13" y="13" width="6" height="6" fill="#e0f2fe"/>
-          <rect x="14" y="14" width="4" height="4" fill="#ffffff"/>
+          <polygon points="16,12 20,16 16,20 12,16" fill="#e0f2fe"/>
+          <circle cx="16" cy="16" r="2" fill="#ffffff"/>
         </svg>`;
 
       case 'evo_saws':
       case 'saws':
-        // Plazma Testereleri: Dönen dişli turuncu/kırmızı testere bıçağı
+      case 'plasmaSaw':
+      case 'evo_void_saw':
+      case 'void_saw':
+      case 'evo_solar_saw':
+      case 'solar_saw': {
+        const sawPrimary = id.includes('void') ? '#bf5af2' : (id.includes('solar') ? '#ffbe0b' : '#ff5500');
+        const sawAccent = id.includes('void') ? '#d946ef' : (id.includes('solar') ? '#ff3d00' : '#ffbe0b');
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#200a02"/>
-          <!-- Dış Testere Dişleri -->
-          <polygon points="16,3 19,8 24,5 23,10 28,10 25,14 29,17 24,19 27,24 22,23 22,28 18,25 15,29 14,24 9,27 10,22 5,22 8,18 4,15 9,13 6,8 11,9 11,4 15,7" fill="#ea580c"/>
-          <!-- İç Plaka -->
-          <circle cx="16" cy="16" r="7" fill="#f97316"/>
-          <!-- Merkez Yuva -->
-          <circle cx="16" cy="16" r="3" fill="#ffedd5"/>
+          <rect width="32" height="32" rx="7" fill="rgba(32, 10, 2, 0.25)" stroke="${sawPrimary}" stroke-opacity="0.4" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="${sawPrimary}" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.8"/>
+          <!-- 8-Dişli Yüksek Hızlı Plazma Testeresi -->
+          <polygon points="16,3 19,8 24,5 23,10 28,10 25,14 29,17 24,19 27,24 22,23 22,28 18,25 15,29 14,24 9,27 10,22 5,22 8,18 4,15 9,13 6,8 11,9 11,4 15,7" fill="${sawPrimary}"/>
+          <circle cx="16" cy="16" r="7.5" fill="${sawAccent}"/>
+          <circle cx="16" cy="16" r="3.2" fill="#ffffff"/>
         </svg>`;
+      }
 
       case 'evo_supernova':
       case 'supernova':
         // Süpernova Çekirdeği: Kızıl dev patlaması, alev tacı & pulsasyon
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#240502"/>
-          <!-- Taç Işınları -->
-          <rect x="15" y="1" width="2" height="6" fill="#f59e0b"/>
-          <rect x="15" y="25" width="2" height="6" fill="#f59e0b"/>
-          <rect x="1" y="15" width="6" height="2" fill="#f59e0b"/>
-          <rect x="25" y="15" width="6" height="2" fill="#f59e0b"/>
-          <rect x="5" y="5" width="4" height="4" fill="#ea580c"/>
-          <rect x="23" y="5" width="4" height="4" fill="#ea580c"/>
-          <rect x="5" y="23" width="4" height="4" fill="#ea580c"/>
-          <rect x="23" y="23" width="4" height="4" fill="#ea580c"/>
-          <!-- Süpernova Yıldız Çekirdeği -->
-          <rect x="9" y="9" width="14" height="14" fill="#dc2626"/>
-          <rect x="11" y="11" width="10" height="10" fill="#f97316"/>
-          <rect x="13" y="13" width="6" height="6" fill="#fef08a"/>
-          <rect x="15" y="15" width="2" height="2" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(36, 5, 2, 0.25)" stroke="rgba(245, 158, 11, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.85"/>
+          <!-- 8 Yönde Plazma Taç İğneleri -->
+          <line x1="16" y1="2" x2="16" y2="30" stroke="#f59e0b" stroke-width="1.6"/>
+          <line x1="2" y1="16" x2="30" y2="16" stroke="#f59e0b" stroke-width="1.6"/>
+          <line x1="6" y1="6" x2="26" y2="26" stroke="#ea580c" stroke-width="1.4"/>
+          <line x1="6" y1="26" x2="26" y2="6" stroke="#ea580c" stroke-width="1.4"/>
+          <!-- Süpernova Termonükleer Çekirdek -->
+          <circle cx="16" cy="16" r="8" fill="#dc2626"/>
+          <circle cx="16" cy="16" r="5.5" fill="#f97316"/>
+          <circle cx="16" cy="16" r="3" fill="#fef08a"/>
+          <circle cx="16" cy="16" r="1.5" fill="#ffffff"/>
         </svg>`;
 
       case 'evo_matrix':
       case 'matrix':
         // Kıyamet Tesla Matrisi: Mor piramit & siber rezonans üçgeni
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#180424"/>
-          <!-- Dış Matris Hatları -->
-          <polygon points="16,4 28,26 4,26" fill="none" stroke="#a855f7" stroke-width="2"/>
-          <!-- İç Matris Kristali -->
-          <polygon points="16,9 25,24 7,24" fill="#581c87"/>
-          <!-- Düğümler (Nodes) -->
-          <rect x="14" y="4" width="4" height="4" fill="#e9d5ff"/>
-          <rect x="2" y="24" width="4" height="4" fill="#e9d5ff"/>
-          <rect x="26" y="24" width="4" height="4" fill="#e9d5ff"/>
-          <!-- Kıyamet Gözü / Ark -->
-          <rect x="14" y="16" width="4" height="4" fill="#38bdf8"/>
-          <rect x="15" y="17" width="2" height="2" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(24, 4, 36, 0.25)" stroke="rgba(168, 85, 247, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#a855f7" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.85"/>
+          <!-- Dış Matris Üçgeni (Merkezlenmiş) -->
+          <polygon points="16,5 27,25 5,25" fill="none" stroke="#a855f7" stroke-width="2"/>
+          <polygon points="16,9 24,23 8,23" fill="#581c87"/>
+          <!-- 3 Köşe Enerji Düğümleri -->
+          <circle cx="16" cy="5" r="2.5" fill="#e9d5ff"/>
+          <circle cx="27" cy="25" r="2.5" fill="#e9d5ff"/>
+          <circle cx="5" cy="25" r="2.5" fill="#e9d5ff"/>
+          <!-- Merkez Kıyamet Gözü / Ark -->
+          <circle cx="16" cy="17" r="3.5" fill="#38bdf8"/>
+          <circle cx="16" cy="17" r="1.8" fill="#ffffff"/>
         </svg>`;
 
       case 'evo_hyper_plasma':
@@ -12092,118 +15099,164 @@ class Game {
       case 'hyper_plasma':
         // Aşırı Yüklemeli Plazma: Yeşil hiper plazma enerjisi ve çift namlu
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#021a10"/>
-          <!-- Hiper Silah Kasası -->
-          <rect x="10" y="16" width="12" height="12" fill="#0f172a"/>
+          <rect width="32" height="32" rx="7" fill="rgba(2, 26, 16, 0.25)" stroke="rgba(16, 185, 129, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#10b981" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.85"/>
           <!-- Çift Hiper Namlu -->
-          <rect x="9" y="8" width="4" height="10" fill="#059669"/>
-          <rect x="19" y="8" width="4" height="10" fill="#059669"/>
-          <!-- Parlayan Yeşil Plazma Alevi -->
-          <rect x="9" y="2" width="4" height="6" fill="#10b981"/>
-          <rect x="10" y="1" width="2" height="7" fill="#6ee7b7"/>
-          <rect x="19" y="2" width="4" height="6" fill="#10b981"/>
-          <rect x="20" y="1" width="2" height="7" fill="#6ee7b7"/>
-          <!-- Aşırı Yükleme Reaktörü -->
-          <rect x="13" y="19" width="6" height="6" fill="#34d399"/>
-          <rect x="15" y="21" width="2" height="2" fill="#ffffff"/>
+          <rect x="9.5" y="8" width="4" height="15" rx="1.5" fill="#059669"/>
+          <rect x="18.5" y="8" width="4" height="15" rx="1.5" fill="#059669"/>
+          <!-- Plazma Işınları -->
+          <rect x="10.5" y="2" width="2" height="8" rx="1" fill="#6ee7b7"/>
+          <rect x="19.5" y="2" width="2" height="8" rx="1" fill="#6ee7b7"/>
+          <!-- Merkez Aşırı Yük Reaktörü -->
+          <circle cx="16" cy="16" r="4.5" fill="#34d399"/>
+          <circle cx="16" cy="16" r="2" fill="#ffffff"/>
         </svg>`;
 
       case 'evo_void_drones':
       case 'void_drones':
         // Vakum Avcı Dronları: Altın rengi harvester ve karadelik emicisi
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#1c1602"/>
-          <!-- Altın Yörünge -->
-          <circle cx="16" cy="16" r="11" fill="none" stroke="#ca8a04" stroke-width="2"/>
-          <!-- 3 Harvester Dronu -->
-          <rect x="14" y="2" width="4" height="4" fill="#eab308"/>
-          <rect x="4" y="20" width="4" height="4" fill="#eab308"/>
-          <rect x="24" y="20" width="4" height="4" fill="#eab308"/>
-          <!-- Vakum Çekirdeği -->
-          <rect x="13" y="13" width="6" height="6" fill="#000000"/>
-          <rect x="14" y="14" width="4" height="4" fill="#a855f7"/>
-          <rect x="15" y="15" width="2" height="2" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(28, 22, 2, 0.25)" stroke="rgba(234, 179, 8, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#ca8a04" stroke-width="1.5"/>
+          <!-- 3 Harvester Dronu (Dairesel Dizilim) -->
+          <circle cx="16" cy="4" r="2.8" fill="#eab308"/>
+          <circle cx="6" cy="22" r="2.8" fill="#eab308"/>
+          <circle cx="26" cy="22" r="2.8" fill="#eab308"/>
+          <!-- Merkez Vakum Singülaritesi -->
+          <circle cx="16" cy="16" r="6" fill="#000000" stroke="#a855f7" stroke-width="1.5"/>
+          <circle cx="16" cy="16" r="2.5" fill="#ffffff"/>
         </svg>`;
 
       case 'overload_reactor':
         // Aşırı Yükleme Reaktörü (Sinerji)
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#190426"/>
-          <rect x="6" y="6" width="20" height="20" fill="#3b0764"/>
-          <rect x="8" y="8" width="16" height="16" fill="#7e22ce"/>
-          <rect x="11" y="11" width="10" height="10" fill="#a855f7"/>
-          <rect x="13" y="13" width="6" height="6" fill="#ffffff"/>
-          <rect x="15" y="2" width="2" height="4" fill="#c084fc"/>
-          <rect x="15" y="26" width="2" height="4" fill="#c084fc"/>
-          <rect x="2" y="15" width="4" height="2" fill="#c084fc"/>
-          <rect x="26" y="15" width="4" height="2" fill="#c084fc"/>
+          <rect width="32" height="32" rx="7" fill="rgba(25, 4, 38, 0.25)" stroke="rgba(192, 132, 252, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#c084fc" stroke-width="1.2" stroke-dasharray="3 2"/>
+          <rect x="7" y="7" width="18" height="18" rx="4" fill="#3b0764" stroke="#7e22ce" stroke-width="1.5"/>
+          <rect x="10" y="10" width="12" height="12" rx="3" fill="#a855f7"/>
+          <circle cx="16" cy="16" r="3.5" fill="#ffffff"/>
         </svg>`;
 
       case 'apex_overdrive':
       case 'apex_wiper':
         // Apex Overdrive (Sinerji)
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#240410"/>
-          <polygon points="16,3 27,27 5,27" fill="#be123c"/>
-          <polygon points="16,8 24,24 8,24" fill="#f43f5e"/>
-          <polygon points="16,13 21,22 11,22" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(36, 4, 16, 0.25)" stroke="rgba(244, 63, 94, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#f43f5e" stroke-width="1.2" stroke-dasharray="4 2"/>
+          <polygon points="16,4 27,26 5,26" fill="#be123c"/>
+          <polygon points="16,9 24,23 8,23" fill="#f43f5e"/>
+          <polygon points="16,13 20,20 12,20" fill="#ffffff"/>
         </svg>`;
 
       case 'power_core':
         // Güç Çekirdeği: Altın-amber plazma reaktör çekirdeği (+%12 Hasar)
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#1c1303"/>
-          <circle cx="16" cy="16" r="11" fill="#b45309"/>
-          <circle cx="16" cy="16" r="8" fill="#f59e0b"/>
-          <circle cx="16" cy="16" r="5" fill="#fef08a"/>
-          <circle cx="16" cy="16" r="2.5" fill="#ffffff"/>
-          <rect x="15" y="2" width="2" height="4" fill="#fbbf24"/>
-          <rect x="15" y="26" width="2" height="4" fill="#fbbf24"/>
-          <rect x="2" y="15" width="4" height="2" fill="#fbbf24"/>
-          <rect x="26" y="15" width="4" height="2" fill="#fbbf24"/>
+          <rect width="32" height="32" rx="7" fill="rgba(28, 19, 3, 0.25)" stroke="rgba(245, 158, 11, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="3 2"/>
+          <circle cx="16" cy="16" r="10" fill="#b45309" stroke="#f59e0b" stroke-width="1.5"/>
+          <circle cx="16" cy="16" r="6" fill="#f59e0b"/>
+          <circle cx="16" cy="16" r="3" fill="#ffffff"/>
         </svg>`;
 
       case 'cooldown_cooler':
         // Kriyo Soğutucu: Neon cyan kriyojenik fan/soğutma kanatları (+%8 Seri Atış)
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#041824"/>
-          <rect x="5" y="5" width="22" height="22" rx="3" fill="#0369a1"/>
-          <rect x="8" y="8" width="16" height="16" rx="2" fill="#0284c7"/>
-          <polygon points="16,9 18,14 23,16 18,18 16,23 14,18 9,16 14,14" fill="#38bdf8"/>
+          <rect width="32" height="32" rx="7" fill="rgba(4, 24, 36, 0.25)" stroke="rgba(56, 189, 248, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="3 2"/>
+          <rect x="6" y="6" width="20" height="20" rx="4" fill="#0369a1" stroke="#0284c7" stroke-width="1.2"/>
+          <polygon points="16,8 19,13 24,16 19,19 16,24 13,19 8,16 13,13" fill="#38bdf8"/>
           <circle cx="16" cy="16" r="3" fill="#ffffff"/>
         </svg>`;
 
       case 'crystal_shrapnel':
         // Kristal Şarapneli (Sinerji)
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#021a14"/>
+          <rect width="32" height="32" rx="7" fill="rgba(2, 26, 20, 0.25)" stroke="rgba(5, 255, 161, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#05ffa1" stroke-width="1.2" stroke-dasharray="3 2"/>
           <polygon points="16,4 26,12 21,27 11,27 6,12" fill="#059669"/>
           <polygon points="16,8 23,14 19,24 13,24 9,14" fill="#34d399"/>
-          <rect x="14" y="13" width="4" height="6" fill="#ffffff"/>
+          <circle cx="16" cy="16" r="3" fill="#ffffff"/>
         </svg>`;
+
+      case 'proximityMines':
+      case 'evo_singularity_mine':
+      case 'singularity_mine':
+      case 'evo_nano_mine':
+      case 'nano_mine': {
+        const minePrimary = id.includes('singularity') ? '#d946ef' : (id.includes('nano') ? '#05ffa1' : '#ff0055');
+        const mineCore = id.includes('singularity') ? '#bf5af2' : (id.includes('nano') ? '#34d399' : '#ffbe0b');
+        return `<svg ${P}>
+          <rect width="32" height="32" rx="7" fill="rgba(26, 4, 16, 0.25)" stroke="${minePrimary}" stroke-opacity="0.4" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="${minePrimary}" stroke-width="1.2" stroke-dasharray="3 2"/>
+          <rect x="14" y="2" width="4" height="5" rx="1" fill="${minePrimary}"/>
+          <rect x="14" y="25" width="4" height="5" rx="1" fill="${minePrimary}"/>
+          <rect x="2" y="14" width="5" height="4" rx="1" fill="${minePrimary}"/>
+          <rect x="25" y="14" width="5" height="4" rx="1" fill="${minePrimary}"/>
+          <circle cx="16" cy="16" r="9" fill="#1e293b" stroke="${minePrimary}" stroke-width="1.5"/>
+          <circle cx="16" cy="16" r="5.5" fill="${minePrimary}"/>
+          <circle cx="16" cy="16" r="2.8" fill="${mineCore}"/>
+          <circle cx="16" cy="16" r="1.2" fill="#ffffff"/>
+        </svg>`;
+      }
+
+      case 'thermalBeam':
+      case 'evo_inferno_ray':
+      case 'inferno_ray':
+      case 'evo_plasma_prism':
+      case 'plasma_prism': {
+        const beamColor = id.includes('prism') ? '#00f0ff' : '#ff3d00';
+        const beamCore = id.includes('prism') ? '#bae6fd' : '#ffbe0b';
+        return `<svg ${P}>
+          <rect width="32" height="32" rx="7" fill="rgba(28, 8, 2, 0.25)" stroke="${beamColor}" stroke-opacity="0.4" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="${beamColor}" stroke-width="1.2" stroke-dasharray="3 2"/>
+          <line x1="16" y1="2" x2="16" y2="30" stroke="${beamColor}" stroke-width="4"/>
+          <line x1="16" y1="2" x2="16" y2="30" stroke="${beamCore}" stroke-width="2"/>
+          <line x1="16" y1="2" x2="16" y2="30" stroke="#ffffff" stroke-width="1"/>
+          <polygon points="16,8 24,24 8,24" fill="none" stroke="${beamColor}" stroke-width="1.5"/>
+          <circle cx="16" cy="18" r="3" fill="#ffffff"/>
+        </svg>`;
+      }
+
+      case 'cryoShards':
+      case 'evo_absolute_zero':
+      case 'absolute_zero':
+      case 'evo_blizzard_volley':
+      case 'blizzard_volley': {
+        const cryoColor = id.includes('blizzard') ? '#e0f2fe' : '#38bdf8';
+        return `<svg ${P}>
+          <rect width="32" height="32" rx="7" fill="rgba(3, 21, 37, 0.25)" stroke="${cryoColor}" stroke-opacity="0.4" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="${cryoColor}" stroke-width="1.2" stroke-dasharray="3 2"/>
+          <polygon points="16,2 21,12 16,22 11,12" fill="${cryoColor}"/>
+          <polygon points="8,10 12,18 8,26 4,18" fill="#0284c7"/>
+          <polygon points="24,10 28,18 24,26 20,18" fill="#0284c7"/>
+          <polygon points="16,7 19,12 16,17 13,12" fill="#ffffff"/>
+        </svg>`;
+      }
 
       case 'corrupted_overdrive':
       case 'corrupted_glass_cannon':
       case 'corrupted_hyper_magnet':
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#1f0518"/>
-          <polygon points="16,2 29,16 16,30 3,16" fill="#9f1239"/>
-          <polygon points="16,6 25,16 16,26 7,16" fill="#ff0055"/>
-          <rect x="14" y="10" width="4" height="7" fill="#ffffff"/>
-          <rect x="14" y="19" width="4" height="3" fill="#ffbe0b"/>
+          <rect width="32" height="32" rx="7" fill="rgba(31, 5, 24, 0.25)" stroke="rgba(255, 0, 85, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#ff0055" stroke-width="1.2" stroke-dasharray="2 3"/>
+          <polygon points="16,3 28,16 16,29 4,16" fill="#9f1239"/>
+          <polygon points="16,7 24,16 16,25 8,16" fill="#ff0055"/>
+          <circle cx="16" cy="16" r="3" fill="#ffffff"/>
         </svg>`;
 
       case 'bonus_heal':
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#031a10"/>
-          <rect x="6" y="6" width="20" height="20" rx="3" fill="#047857"/>
-          <rect x="13" y="9" width="6" height="14" fill="#ffffff"/>
-          <rect x="9" y="13" width="14" height="6" fill="#ffffff"/>
+          <rect width="32" height="32" rx="7" fill="rgba(3, 26, 16, 0.25)" stroke="rgba(5, 255, 161, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#05ffa1" stroke-width="1.2" stroke-dasharray="3 2"/>
+          <rect x="7" y="7" width="18" height="18" rx="4" fill="#047857"/>
+          <rect x="13.5" y="10" width="5" height="12" rx="1" fill="#ffffff"/>
+          <rect x="10" y="13.5" width="12" height="5" rx="1" fill="#ffffff"/>
         </svg>`;
 
       case 'bonus_crystals':
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#1c1602"/>
+          <rect width="32" height="32" rx="7" fill="rgba(28, 22, 2, 0.25)" stroke="rgba(234, 179, 8, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#eab308" stroke-width="1.2" stroke-dasharray="3 2"/>
           <polygon points="16,4 27,13 22,27 10,27 5,13" fill="#eab308"/>
           <polygon points="16,8 23,15 19,24 13,24 9,15" fill="#fef08a"/>
           <circle cx="16" cy="16" r="3" fill="#ffffff"/>
@@ -12211,13 +15264,43 @@ class Game {
 
       case 'bonus_overdrive':
         return `<svg ${P}>
-          <rect width="32" height="32" fill="#180424"/>
+          <rect width="32" height="32" rx="7" fill="rgba(24, 4, 36, 0.25)" stroke="rgba(168, 85, 247, 0.4)" stroke-width="0.8"/>
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="#a855f7" stroke-width="1.2" stroke-dasharray="3 2"/>
           <polygon points="16,3 20,12 30,12 22,18 25,28 16,22 7,28 10,18 2,12 12,12" fill="#a855f7"/>
           <polygon points="16,7 19,14 26,14 20,19 22,25 16,21 10,25 12,19 6,14 13,14" fill="#ffffff"/>
         </svg>`;
 
+      case 'lb_might':
+        return `<svg ${P}>
+          <rect width="32" height="32" rx="7" fill="rgba(43, 18, 9, 0.35)" stroke="rgba(255, 61, 0, 0.5)" stroke-width="0.9"/>
+          <polygon points="16,4 27,12 23,27 9,27 5,12" fill="#9a3412" stroke="#fb923c" stroke-width="1.2"/>
+          <polygon points="16,8 21,15 18,15 18,24 14,24 14,15 11,15" fill="#fed7aa"/>
+        </svg>`;
+
+      case 'lb_firerate':
+        return `<svg ${P}>
+          <rect width="32" height="32" rx="7" fill="rgba(42, 29, 5, 0.35)" stroke="rgba(255, 190, 11, 0.5)" stroke-width="0.9"/>
+          <polygon points="18,4 9,17 15,17 13,28 23,14 17,14" fill="#fbbf24" stroke="#fef08a" stroke-width="1"/>
+        </svg>`;
+
+      case 'lb_area':
+        return `<svg ${P}>
+          <rect width="32" height="32" rx="7" fill="rgba(6, 30, 46, 0.35)" stroke="rgba(0, 240, 255, 0.5)" stroke-width="0.9"/>
+          <circle cx="16" cy="16" r="11" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="4 2"/>
+          <circle cx="16" cy="16" r="6" fill="none" stroke="#00f0ff" stroke-width="1.8"/>
+          <circle cx="16" cy="16" r="2.5" fill="#ffffff"/>
+        </svg>`;
+
+      case 'lb_hull_repair':
+        return `<svg ${P}>
+          <rect width="32" height="32" rx="7" fill="rgba(3, 26, 16, 0.35)" stroke="rgba(5, 255, 161, 0.5)" stroke-width="0.9"/>
+          <path d="M16 4L26 9v8c0 5.5-4.2 9.4-10 11-5.8-1.6-10-5.5-10-11V9l10-5z" fill="#065f46" stroke="#34d399" stroke-width="1.3"/>
+          <rect x="14" y="10" width="4" height="12" rx="1" fill="#ecfdf5"/>
+          <rect x="10" y="14" width="12" height="4" rx="1" fill="#ecfdf5"/>
+        </svg>`;
+
       default:
-        return `<svg ${P}><rect width="32" height="32" fill="#0f172a"/><circle cx="16" cy="16" r="8" fill="#00f0ff"/></svg>`;
+        return `<svg ${P}><rect width="32" height="32" rx="7" fill="rgba(15, 23, 42, 0.25)" stroke="#00f0ff" stroke-width="0.8"/><circle cx="16" cy="16" r="8" fill="#00f0ff"/><circle cx="16" cy="16" r="3" fill="#ffffff"/></svg>`;
     }
   }
 
@@ -12242,9 +15325,12 @@ class Game {
     else if (this.currentSectorId === 'quantum') sectorBonus = 0.90;
     let levelBonus = 0;
     if (this.currentMode === 'classic') {
-      levelBonus = Math.max(0, (this.selectedLevel - 1) * 0.04);
+      levelBonus = 0.35 + Math.max(0, (this.selectedLevel - 1) * 0.04);
     }
-    const baseMult = 1 + waveBonus + timeBonus + sectorBonus + levelBonus;
+    let baseMult = 1 + waveBonus + timeBonus + sectorBonus + levelBonus;
+    if (this.currentMode === 'storm') {
+      baseMult *= 1.65;
+    }
     return (this.activeMutator && this.activeMutator.xpMult) ? baseMult * this.activeMutator.xpMult : baseMult;
   }
 
@@ -12263,11 +15349,42 @@ class Game {
     return count;
   }
 
-  // Merkezi Seviye Atlama Kontrolü (Grace timer ve yığılmış seviye koruması)
+  getBuildSlotUsage() {
+    const ACTIVE_WEAPON_IDS = ['laser', 'missiles', 'tesla', 'drones', 'wingman', 'plasmaSaw', 'proximityMines', 'thermalBeam', 'cryoShards'];
+    const SUPPORT_MODULE_IDS = ['fireRate', 'emp', 'shield', 'magnet', 'hull', 'power_core', 'cooldown_cooler'];
+    const upg = (this.player && this.player.upgrades) ? this.player.upgrades : {};
+    const activeIds = ACTIVE_WEAPON_IDS.filter(id => (upg[id] || 0) > 0);
+    const supportIds = SUPPORT_MODULE_IDS.filter(id => (upg[id] || 0) > 0);
+    return {
+      activeIds,
+      supportIds,
+      activeCount: activeIds.length,
+      supportCount: supportIds.length,
+      maxActive: 4,
+      maxSupport: 4
+    };
+  }
+
+  canOfferUpgradeBySlotCap(upgradeId) {
+    if (!upgradeId || !this.player || !this.player.upgrades) return true;
+    const upg = this.player.upgrades;
+    if ((upg[upgradeId] || 0) > 0) return true; // Always allow leveling already-owned slots
+    const ACTIVE_WEAPON_IDS = ['laser', 'missiles', 'tesla', 'drones', 'wingman', 'plasmaSaw', 'proximityMines', 'thermalBeam', 'cryoShards'];
+    const SUPPORT_MODULE_IDS = ['fireRate', 'emp', 'shield', 'magnet', 'hull', 'power_core', 'cooldown_cooler'];
+    const usage = this.getBuildSlotUsage();
+    if (ACTIVE_WEAPON_IDS.includes(upgradeId)) {
+      return usage.activeCount < usage.maxActive;
+    }
+    if (SUPPORT_MODULE_IDS.includes(upgradeId)) {
+      return usage.supportCount < usage.maxSupport;
+    }
+    return true;
+  }
+
+  // Merkezi Seviye Atlama Kontrolü (Frame-ticked 2.5 sn yumuşak modal bekleme koruması)
   checkLevelUp() {
     if (this.state !== 'PLAYING' || this.modalTransition || this.isMerchantActive || this._pendingVictory || this.isTestFlight) return;
-    if (this.levelUpGraceTimer > 0) {
-      this.levelUpGraceTimer--;
+    if ((this.modalCooldownTimer || 0) > 0) {
       return;
     }
     if (this.player.xp >= this.player.nextXp) {
@@ -12286,7 +15403,7 @@ class Game {
     }
   }
 
-  // Seviye Seçim Modalını Kapatıp Oyunu Devam Ettir (Birikmiş XP varsa akıcı oto-çözüm veya muharebe molası verir)
+  // Seviye Seçim Modalını Kapatıp Oyunu Devam Ettir (Her modal kapanışında 12 sn kesintisiz aksiyon penceresi)
   closeLevelModalAndResume() {
     if (this.autoSynergyEnabled && this.player.xp >= this.player.nextXp) {
       // Oto-sinerji aktifse birikmiş seviyeleri modal döngüsüne sokmadan akıcı biçimde uygular
@@ -12301,10 +15418,12 @@ class Game {
       }
       sounds.playLevelUp();
       this.updateHUD();
-    } else if (this.player.xp >= this.player.nextXp) {
-      // Birikmiş XP varsa oyuncuyu peş peşe 2-3 modalda kilitlemek yerine 2.5 sn (150 kare) kesintisiz muharebe penceresi ver
-      this.levelUpGraceTimer = 150;
     }
+    this.modalCooldownTimer = 150;
+    this.banishModeActive = false;
+    levelModal.classList.remove('banish-active');
+    const banishBannerEl = document.getElementById('level-banish-banner');
+    if (banishBannerEl) banishBannerEl.classList.add('hidden');
     levelModal.classList.add('hidden');
     if (sounds.setPauseFilter) sounds.setPauseFilter(false);
     if (this.isMerchantActive || (merchantModal && !merchantModal.classList.contains('hidden'))) {
@@ -12331,12 +15450,16 @@ class Game {
     const rawGain = gem.value >= 15 ? 5 : (gem.value >= 8 ? 3 : (gem.value >= 3 ? 2 : 1));
     const crystalGain = Math.max(1, Math.round(rawGain * (this.player.crystalMultiplier || 1)));
     const baseTreeXp = 1 + ((this.masteryTree && this.masteryTree.xpBonus) ? this.masteryTree.xpBonus * 0.08 : 0);
-    let xpMult = baseTreeXp * ((this.activeMutator && this.activeMutator.xpMult) ? this.activeMutator.xpMult : 1.0);
+    // Storm (1.65x) ve activeMutator.xpMult sadece getProgressionXpMultiplier()'da uygulanir; burada cift sayim yok
+    let xpMult = baseTreeXp * (this.player.relicXpMult || 1.0);
     if (this.hasEquippedAugment('hyper_magnet_core')) {
       xpMult *= 1.40;
     }
 
     this.player.xp += gem.value * xpMult;
+    if (this.ftueGuide && this.ftueGuide.active) {
+      this.ftueGuide.xpCollected = (this.ftueGuide.xpCollected || 0) + 1;
+    }
     this.player.score += gem.value * 10;
     if (!this.isTestFlight) {
       this.totalCrystals += crystalGain;
@@ -12349,7 +15472,7 @@ class Game {
     if (this.frames % 120 === 0) {
       localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
     }
-    this.updateCrystalsDisplay();
+    this.updateCrystalsDisplay(true);
     this.updateMissionProgress('collect_crystals', crystalGain);
     this.updateMiniQuestProgress('crystals', crystalGain);
     this.particles.spawnExplosion(sourceX, sourceY, gem.color || '#00f0ff', 3, 1.2);
@@ -12378,6 +15501,37 @@ class Game {
       }
     }
 
+    // Kinetik Kristal Dönüşümü (Kinetic Overflow Conversion):
+    // Oyuncu tam can ve tam kalkan ile kristal topladığında kinetik kondansatör şarj olur
+    if (this.player && this.player.upgrades && (this.player.upgrades.magnet || 0) > 0) {
+      const isFullHp = (this.player.hp || 0) >= (this.player.maxHp || 1);
+      const isFullShield = (this.player.maxShield <= 0) || ((this.player.shield || 0) >= (this.player.maxShield || 0));
+      if (isFullHp && isFullShield) {
+        this.player.overflowGemsCollected = (this.player.overflowGemsCollected || 0) + 1;
+        this.player.score += 25;
+        const needGems = (typeof UPGRADE_BALANCE_TUNING !== 'undefined' && UPGRADE_BALANCE_TUNING.magnet && UPGRADE_BALANCE_TUNING.magnet.overflowConversionGems) || 8;
+        if (this.player.overflowGemsCollected >= needGems) {
+          this.player.overflowGemsCollected = 0;
+          const convRad = (typeof UPGRADE_BALANCE_TUNING !== 'undefined' && UPGRADE_BALANCE_TUNING.magnet && UPGRADE_BALANCE_TUNING.magnet.conversionRadius) || 120;
+          const convDmg = (((typeof UPGRADE_BALANCE_TUNING !== 'undefined' && UPGRADE_BALANCE_TUNING.magnet && UPGRADE_BALANCE_TUNING.magnet.conversionBaseDmg) || 14) + (this.player.upgrades.magnet || 1) * 4) * (this.player.damageMultiplier || 1.0);
+          this.particles.spawnShockwave(this.player.x, this.player.y, '#38bdf8', convRad);
+          this.particles.spawnFloatingText(this.player.x, this.player.y - 25, '+KINETIC CONVERSION!', '#38bdf8', 14);
+          sounds.playHitmarker();
+          vibrate.light();
+          for (let e of this.enemies) {
+            if (!e || e.hp <= 0 || e.toRemove) continue;
+            const ed = Math.hypot(e.x - this.player.x, e.y - this.player.y);
+            if (ed <= convRad) {
+              const applied = this.applyCappedEnemyDamage(e, convDmg);
+              this.recordWeaponDamage('special', applied);
+              this.particles.spawnExplosion(e.x, e.y, '#38bdf8', 3, 1.4);
+              if (e.hp <= 0) this.handleEnemyDeath(e);
+            }
+          }
+        }
+      }
+    }
+
     // Fever / Overdrive Şarjı (Ultimate dengesi)
     if (!this.player.isFever) {
       const stormBonus = this.currentMode === 'storm' ? 1.2 : 1.0;
@@ -12402,8 +15556,8 @@ class Game {
     // 1. Açılış Meteor Kümesi (Opening Cluster):
     if (enemy.isOpeningCluster) {
       if (enemy.isCoreBomb) {
-        // Çekirdek bomba: Seviye 2'ye (25 XP) doğru sağlam bir başlangıç ivmesi veren 8 XP kristali
-        this.gems.push(new Gem(enemy.x, enemy.y, 8));
+        // Cekirdek bomba: dengeli baslangic ivmesi (4 XP)
+        this.gems.push(new Gem(enemy.x, enemy.y, 4));
       } else if (enemy.type === 'asteroid_gold') {
         this.gems.push(new Gem(enemy.x, enemy.y, 2));
       } else if (enemy.type === 'asteroid_m') {
@@ -12477,16 +15631,12 @@ class Game {
     } else if (enemy.type === 'scout') {
       this.gems.push(new Gem(enemy.x, enemy.y, 1));
     } else if (enemy.type === 'kamikaze' || enemy.type === 'dive_bomber') {
-      const val = Math.max(3, Math.round(3 * mult));
-      for (let k = 0; k < 2; k++) {
-        this.gems.push(new Gem(enemy.x + (Math.random() * 16 - 8), enemy.y + (Math.random() * 16 - 8), val));
-      }
+      const val = Math.max(2, Math.round(1.5 * mult));
+      this.gems.push(new Gem(enemy.x, enemy.y, val));
     } else if (enemy.type === 'escort_fighter') {
       this.gems.push(new Gem(enemy.x, enemy.y, 1));
     } else if (enemy.isSwarmer || enemy.type === 'cosmic_swarmer' || enemy.type === 'swarmer') {
-      if (Math.random() < 0.4) {
-        this.gems.push(Gem.spawn(enemy.x, enemy.y, 1));
-      }
+      this.gems.push(Gem.spawn(enemy.x, enemy.y, 1));
     } else {
       this.gems.push(new Gem(enemy.x, enemy.y, 1));
     }
@@ -12508,12 +15658,22 @@ class Game {
     }
     if (sounds.setPauseFilter) sounds.setPauseFilter(true);
     this.logEvent('level_up', { level: this.player.level, time: Math.round(this.gameTime), score: this.player.score });
+    if (!this.isTestFlight && !this._firstLevelUpLogged && this.player && this.player.level >= 2) {
+      this._firstLevelUpLogged = true;
+      analytics.logFirstLevelUp(this.currentMode, this.gameTime || 0, this.player.level);
+    }
 
-    this.autoSynergyEnabled = localStorage.getItem('neon_auto_synergy') === '1';
+    if (this.autoSynergyEnabled === undefined) this.autoSynergyEnabled = false;
     const autoSynBtn = document.getElementById('btn-auto-synergy-toggle');
-    if (autoSynBtn) {
-      autoSynBtn.classList.toggle('active', this.autoSynergyEnabled);
+    const syncAutoSynBtn = () => {
+      if (!autoSynBtn) return;
+      autoSynBtn.classList.toggle('active', !!this.autoSynergyEnabled);
       autoSynBtn.setAttribute('aria-pressed', this.autoSynergyEnabled ? 'true' : 'false');
+      const lbl = document.getElementById('auto-synergy-text') || autoSynBtn.querySelector('.lvl-btn-label') || autoSynBtn.querySelector('span') || autoSynBtn;
+      if (lbl) lbl.textContent = this.autoSynergyEnabled ? (t('auto_synergy_on') || 'OTO: AÇIK') : (t('auto_synergy_off') || 'OTO: KAPALI');
+    };
+    syncAutoSynBtn();
+    if (autoSynBtn) {
       if (!autoSynBtn._boundAutoSynergy) {
         autoSynBtn._boundAutoSynergy = true;
         autoSynBtn.addEventListener('click', (e) => {
@@ -12521,9 +15681,11 @@ class Game {
           sounds.init();
           sounds.playCardSelect();
           this.autoSynergyEnabled = !this.autoSynergyEnabled;
-          localStorage.setItem('neon_auto_synergy', this.autoSynergyEnabled ? '1' : '0');
-          autoSynBtn.classList.toggle('active', this.autoSynergyEnabled);
-          autoSynBtn.setAttribute('aria-pressed', this.autoSynergyEnabled ? 'true' : 'false');
+          if (!this.autoSynergyEnabled && this._autoSynergyTimer) {
+            clearTimeout(this._autoSynergyTimer);
+            this._autoSynergyTimer = null;
+          }
+          syncAutoSynBtn();
         });
       }
     }
@@ -12537,7 +15699,7 @@ class Game {
         name: t('upg_laser_name'),
         stat: this.player.upgrades.laser === 1 ? t('prev_dmg', { n: 25 }) : (this.player.upgrades.laser === 2 ? t('prev_twin') : (this.player.upgrades.laser === 3 ? t('prev_triple') : t('stat_spread'))),
         color: '#00f0ff',
-        level: this.player.upgrades.laser,
+        level: this.player.upgrades.laser || 0,
         maxLevel: 5,
         desc: t('upg_laser_desc')
       },
@@ -12546,7 +15708,7 @@ class Game {
         name: t('upg_fireRate_name'),
         stat: t('prev_firerate', { n: 12 }),
         color: '#ffbe0b',
-        level: this.player.upgrades.fireRate,
+        level: this.player.upgrades.fireRate || 0,
         maxLevel: 5,
         desc: t('upg_fireRate_desc')
       },
@@ -12555,7 +15717,7 @@ class Game {
         name: t('upg_missiles_name'),
         stat: t('stat_missile'),
         color: '#ff5500',
-        level: this.player.upgrades.missiles,
+        level: this.player.upgrades.missiles || 0,
         maxLevel: 4,
         desc: t('upg_missiles_desc')
       },
@@ -12571,9 +15733,9 @@ class Game {
       {
         id: 'drones',
         name: t('upg_drones_name'),
-        stat: (this.player.upgrades.drones === 0 ? t('prev_drone1') : (this.player.upgrades.drones === 1 ? t('prev_drone_net') : t('prev_drone3'))),
+        stat: ((this.player.upgrades.drones || 0) === 0 ? t('prev_drone1') : ((this.player.upgrades.drones || 0) === 1 ? t('prev_drone_net') : t('prev_drone3'))),
         color: '#05ffa1',
-        level: this.player.upgrades.drones,
+        level: this.player.upgrades.drones || 0,
         maxLevel: 3,
         desc: t('upg_drones_desc')
       },
@@ -12582,7 +15744,7 @@ class Game {
         name: t('upg_emp_name'),
         stat: t('stat_emp'),
         color: '#ff0055',
-        level: this.player.upgrades.emp,
+        level: this.player.upgrades.emp || 0,
         maxLevel: 3,
         desc: t('upg_emp_desc')
       },
@@ -12591,7 +15753,7 @@ class Game {
         name: t('upg_shield_name'),
         stat: t('stat_shield15'),
         color: '#00f0ff',
-        level: this.player.upgrades.shield,
+        level: this.player.upgrades.shield || 0,
         maxLevel: 4,
         desc: t('upg_shield_desc')
       },
@@ -12600,7 +15762,7 @@ class Game {
         name: t('upg_magnet_name'),
         stat: t('stat_magnet'),
         color: '#a855f7',
-        level: this.player.upgrades.magnet,
+        level: this.player.upgrades.magnet || 0,
         maxLevel: 4,
         desc: t('upg_magnet_desc')
       },
@@ -12652,7 +15814,7 @@ class Game {
       {
         id: 'power_core',
         name: t('upg_power_core_name'),
-        stat: '+%12 HASAR',
+        stat: t('stat_power_core'),
         color: '#ffbe0b',
         level: this.player.upgrades.power_core || 0,
         maxLevel: 3,
@@ -12661,36 +15823,137 @@ class Game {
       {
         id: 'cooldown_cooler',
         name: t('upg_cooldown_cooler_name'),
-        stat: '+%8 SERİ ATIŞ',
+        stat: t('stat_cooldown_cooler'),
         color: '#00f0ff',
         level: this.player.upgrades.cooldown_cooler || 0,
         maxLevel: 3,
         desc: t('upg_cooldown_cooler_desc')
+      },
+      {
+        id: 'plasmaSaw',
+        name: t('upg_plasmaSaw_name'),
+        stat: t('stat_plasmaSaw'),
+        color: '#ff5500',
+        level: this.player.upgrades.plasmaSaw || 0,
+        maxLevel: 4,
+        desc: t('upg_plasmaSaw_desc')
+      },
+      {
+        id: 'proximityMines',
+        name: t('upg_proximityMines_name'),
+        stat: t('stat_proximityMines'),
+        color: '#ff0055',
+        level: this.player.upgrades.proximityMines || 0,
+        maxLevel: 4,
+        desc: t('upg_proximityMines_desc')
+      },
+      {
+        id: 'thermalBeam',
+        name: t('upg_thermalBeam_name'),
+        stat: t('stat_thermalBeam'),
+        color: '#ff3d00',
+        level: this.player.upgrades.thermalBeam || 0,
+        maxLevel: 4,
+        desc: t('upg_thermalBeam_desc')
+      },
+      {
+        id: 'cryoShards',
+        name: t('upg_cryoShards_name'),
+        stat: t('stat_cryoShards'),
+        color: '#38bdf8',
+        level: this.player.upgrades.cryoShards || 0,
+        maxLevel: 4,
+        desc: t('upg_cryoShards_desc')
       }
-    ].filter(u => u.level < u.maxLevel);
+    ].filter(u => {
+      if (u.level >= u.maxLevel) return false;
+      if (this.player.banishedUpgrades && this.player.banishedUpgrades.has(u.id)) return false;
+      const isEarlyStage = (this.unlockedLevel || 1) <= 2 || (this.currentMode === 'classic' && (this.selectedLevel || 1) <= 2);
+      if (isEarlyStage) {
+        const coreEarlyPool = ['laser', 'fireRate', 'missiles', 'drones', 'shield', 'magnet', 'emp', 'tesla', 'hull', 'plasmaSaw', 'cryoShards', 'thermalBeam', 'power_core'];
+        if (!coreEarlyPool.includes(u.id)) return false;
+      }
+      if (!this.canOfferUpgradeBySlotCap(u.id)) return false;
+      return true;
+    });
 
-    // Reroll (Yenileme) Butonu Kontrolü
+
+    // Seviye Rozeti & 4+4 Yuva Göstergesi Senkronizasyonu
+    const lvlBadgeEl = document.getElementById('level-modal-lvl-badge');
+    if (lvlBadgeEl) {
+      lvlBadgeEl.textContent = `LV ${this.player.level || 1}`;
+    }
+    if (typeof this.getBuildSlotUsage === 'function') {
+      const slotUsage = this.getBuildSlotUsage();
+      const renderSlotPips = (containerId, countId, filled, max, cls) => {
+        const pipsEl = document.getElementById(containerId);
+        const countEl = document.getElementById(countId);
+        if (countEl) countEl.textContent = `${filled}/${max}`;
+        if (pipsEl) {
+          let html = '';
+          for (let i = 0; i < max; i++) {
+            html += `<span class="lvl-slot-pip ${i < filled ? cls : ''}"></span>`;
+          }
+          pipsEl.innerHTML = html;
+        }
+      };
+      renderSlotPips('level-weapon-pips', 'level-weapon-count', slotUsage.activeCount, slotUsage.maxActive, 'filled-weapon');
+      renderSlotPips('level-support-pips', 'level-support-count', slotUsage.supportCount, slotUsage.maxSupport, 'filled-support');
+    }
+
+    // Reroll (Yenileme) Butonu Kontrolü — Ücretsiz hak bittiyse Reklam ile Yenile (2/koşu)
     const btnReroll = document.getElementById('btn-reroll-cards');
     const rerollVal = document.getElementById('reroll-count-val');
     if (btnReroll && rerollVal) {
-      rerollVal.textContent = (this.player.rerollCount || 0).toString();
-      btnReroll.style.display = (this.player.rerollCount || 0) > 0 ? 'inline-block' : 'none';
+      const rCount = Math.max(0, this.player.rerollCount || 0);
+      const adRerollsLeft = Math.max(0, 2 - (this.adRerollsUsedThisRun || 0));
+      const labelEl = btnReroll.querySelector('.lvl-btn-label');
+      btnReroll.style.display = '';
+      btnReroll.disabled = false;
+      if (rCount > 0) {
+        btnReroll.classList.remove('hidden', 'lvl-btn-reroll-ad');
+        if (labelEl) labelEl.textContent = t('levelup_reroll');
+        rerollVal.textContent = rCount.toString();
+      } else if (adRerollsLeft > 0) {
+        btnReroll.classList.remove('hidden');
+        btnReroll.classList.add('lvl-btn-reroll-ad');
+        if (labelEl) labelEl.textContent = t('levelup_reroll_ad');
+        rerollVal.textContent = `${adRerollsLeft}/2`;
+      } else {
+        btnReroll.classList.add('hidden');
+        btnReroll.classList.remove('lvl-btn-reroll-ad');
+      }
     }
 
     const choices = [];
     if (evolutions.length > 0) {
       choices.push(evolutions[0]);
+      // If a branching sibling evolution is simultaneously ready, offer it alongside so the player can choose their branch!
+      if (evolutions.length > 1) {
+        const branchSibling = evolutions.slice(1).find(e => e.branchGroup === evolutions[0].branchGroup || e.isBranching);
+        if (branchSibling) {
+          choices.push(branchSibling);
+        }
+      }
     }
 
+
     // Evrim Pity (Garanti Sinerji Eşi) Sistemi:
-    // Eğer bir ana silah Lv4 veya Lv5 ise ve henüz sinerji ortağı alınmamışsa,
+    // Eğer bir ana silah Lv4 veya Lv5 ise (erken bölümlerde Lv3) ve henüz sinerji ortağı alınmamışsa,
     // oyuncunun build'inin tıkanmasını önlemek için sinerji ortağı zorunlu olarak ilk seçeneklere enjekte edilir.
     const upg = this.player.upgrades;
+    const isEarlyOnboarding = (this.unlockedLevel || 1) <= 2 || (this.currentMode === 'classic' && (this.selectedLevel || 1) <= 2);
+    const reqLaserPity = isEarlyOnboarding ? 3 : 4;
+    const reqMissilePity = isEarlyOnboarding ? 3 : 4;
+    const reqTeslaPity = isEarlyOnboarding ? 3 : 4;
+    const reqDronePity = isEarlyOnboarding ? 2 : 3;
     let guaranteedPartnerId = null;
-    if ((upg.laser || 0) >= 4 && (upg.magnet || 0) < 1) guaranteedPartnerId = 'magnet';
-    else if ((upg.missiles || 0) >= 4 && (upg.emp || 0) < 1) guaranteedPartnerId = 'emp';
-    else if ((upg.tesla || 0) >= 4 && (upg.fireRate || 0) < 4) guaranteedPartnerId = 'fireRate';
-    else if ((upg.drones || 0) >= 3 && (upg.shield || 0) < 4) guaranteedPartnerId = 'shield';
+    if ((upg.laser || 0) >= reqLaserPity && (upg.magnet || 0) < 1) guaranteedPartnerId = 'magnet';
+    else if ((upg.laser || 0) >= reqLaserPity && (upg.shield || 0) < (isEarlyOnboarding ? 1 : 2)) guaranteedPartnerId = 'shield';
+    else if ((upg.missiles || 0) >= reqMissilePity && (upg.emp || 0) < 1) guaranteedPartnerId = 'emp';
+    else if ((upg.drones || 0) >= reqDronePity && (upg.fireRate || 0) < (isEarlyOnboarding ? 2 : 3)) guaranteedPartnerId = 'fireRate';
+    else if ((upg.tesla || 0) >= reqTeslaPity && (upg.fireRate || 0) < (isEarlyOnboarding ? 3 : 4)) guaranteedPartnerId = 'fireRate';
+    else if ((upg.drones || 0) >= (isEarlyOnboarding ? 2 : 3) && (upg.shield || 0) < (isEarlyOnboarding ? 3 : 4)) guaranteedPartnerId = 'shield';
 
     if (guaranteedPartnerId && evolutions.length === 0) {
       const pIdx = availableUpgrades.findIndex(u => u.id === guaranteedPartnerId);
@@ -12708,80 +15971,99 @@ class Game {
     if ((upg.shield || 0) >= 1) { synergyWeights.drones = (synergyWeights.drones || 1) + 0.6; synergyWeights.laser = (synergyWeights.laser || 1) + 0.6; }
     if ((upg.drones || 0) >= 1) { synergyWeights.shield = (synergyWeights.shield || 1) + 0.6; synergyWeights.fireRate = (synergyWeights.fireRate || 1) + 0.6; synergyWeights.magnet = (synergyWeights.magnet || 1) + 0.6; }
     if ((upg.hull || 0) >= 1) { synergyWeights.fireRate = (synergyWeights.fireRate || 1) + 0.6; }
+    if ((upg.plasmaSaw || 0) >= 1) { synergyWeights.magnet = (synergyWeights.magnet || 1) + 0.6; synergyWeights.emp = (synergyWeights.emp || 1) + 0.6; }
+    if ((upg.proximityMines || 0) >= 1) { synergyWeights.magnet = (synergyWeights.magnet || 1) + 0.6; synergyWeights.hull = (synergyWeights.hull || 1) + 0.6; }
+    if ((upg.thermalBeam || 0) >= 1) { synergyWeights.fireRate = (synergyWeights.fireRate || 1) + 0.6; synergyWeights.tesla = (synergyWeights.tesla || 1) + 0.6; }
+    if ((upg.cryoShards || 0) >= 1) { synergyWeights.shield = (synergyWeights.shield || 1) + 0.6; synergyWeights.missiles = (synergyWeights.missiles || 1) + 0.6; }
 
-    const shuffled = availableUpgrades.slice().sort((a, b) => {
-      const weightA = (synergyWeights[a.id] || 1.0) * Math.random();
-      const weightB = (synergyWeights[b.id] || 1.0) * Math.random();
-      return weightB - weightA;
-    });
-    while (choices.length < 3 && shuffled.length > 0) {
-      choices.push(shuffled.shift());
+
+    const needed = Math.max(0, 3 - choices.length);
+    const sampled = sampleWeightedWithoutReplacement(
+      availableUpgrades,
+      needed,
+      (u) => (synergyWeights[u.id] || 1.0)
+    );
+    for (let i = 0; i < sampled.length; i++) {
+      choices.push(sampled[i]);
     }
 
-    // Seviye 5+ sonrası %22 ihtimalle 2. kartı Risk/Ödül Lanetli (Corrupted) Kart olarak sun
-    if (this.player.level >= 5 && choices.length >= 2 && !choices[1].isEvolution && Math.random() < 0.22) {
+    // Tek Birlesik Yukseltme Kanali: Kozmik Eserler (Relics) nadir Epik kart olarak LEVEL_UP havuzuna dahil edilir
+    if (this.player.level >= 2 && choices.length >= 3 && !choices[2].isEvolution && Math.random() < 0.20) {
+      const excludedRelics = { ...(this.player.activeRelics || {}) };
+      if (this.player.banishedUpgrades) {
+        for (const bid of this.player.banishedUpgrades) {
+          if (typeof bid === 'string' && bid.startsWith('relic_')) {
+            excludedRelics[bid.slice(6)] = 1;
+          }
+        }
+      }
+      const relicPicks = getRandomRelicChoices(excludedRelics, 1);
+      if (relicPicks && relicPicks.length > 0) {
+        const relic = relicPicks[0];
+        const tierCfg = RELIC_TIERS[relic.tier] || RELIC_TIERS.rare;
+        choices[2] = {
+          id: `relic_${relic.id}`,
+          isRelic: true,
+          relicData: relic,
+          rarity: 'epic',
+          name: t(relic.nameKey),
+          desc: t(relic.descKey),
+          stat: tSafe(tierCfg && tierCfg.nameKey) || relic.tier.toUpperCase(),
+          color: relic.color || '#ffd700'
+        };
+      }
+    }
+
+    // Seviye 7+ sonrası %12 ihtimalle 2. kartı Risk/Ödül kartı olarak sun (erken oyunda build bozmaz)
+    if (this.player.level >= 7 && choices.length >= 2 && !choices[1].isEvolution && Math.random() < 0.12) {
       const corruptedPool = [
         {
           id: 'corrupted_overdrive',
-          name: 'KANLI REAKTÖR',
-          stat: '+%35 HASAR / -%20 ZIRH',
+          name: tSafe('corrupted_overdrive_name') || 'BLOOD REACTOR',
+          stat: tSafe('corrupted_overdrive_stat') || '+35% DMG / -20% MAX HP',
           color: '#ff0055',
-          desc: 'Silah çekirdeğini aşırı yükler: +%35 Kalıcı Hasar verir ancak maksimum zırhı %20 azaltır.',
+          desc: tSafe('corrupted_overdrive_desc') || 'Overloads weapon core: +35% permanent damage, but reduces max hull by 20%.',
           isCorrupted: true,
           isBonus: true
         },
         {
           id: 'corrupted_glass_cannon',
-          name: 'CAM TOPU PROTOKOLÜ',
-          stat: '+%45 ATEŞ HIZI / KALKAN İPTAL',
+          name: tSafe('corrupted_glass_cannon_name') || 'GLASS CANNON PROTOCOL',
+          stat: tSafe('corrupted_glass_cannon_stat') || '+30% DMG / -50% MAX SHIELD',
           color: '#ff0055',
-          desc: 'Kalkan jeneratörünü silaha bağlar: +%30 Hasar artışı sağlar ancak mevcut kalkanı sıfırlar.',
+          desc: tSafe('corrupted_glass_cannon_desc') || 'Reroutes shield generator to weapons: +30% permanent damage, drains current shield to 0 and halves max shield.',
           isCorrupted: true,
           isBonus: true
         },
         {
           id: 'corrupted_hyper_magnet',
-          name: 'AÇGÖZLÜ GİRDAP',
-          stat: '+%50 KRİSTAL / +%12 DÜŞMAN HIZI',
+          name: tSafe('corrupted_hyper_magnet_name') || 'GREEDY VORTEX',
+          stat: tSafe('corrupted_hyper_magnet_stat') || '+50% CRYSTALS / +12% ENEMY SPD',
           color: '#ff0055',
-          desc: 'Hiper çekim alanı açar: +%50 Kristal kazancı ve +60 Mıknatıs menzili, düşman hızı +%12 artar.',
+          desc: tSafe('corrupted_hyper_magnet_desc') || 'Opens hyper-vacuum field: +50% crystal gain and +60 magnet range, but enemy speed increases by 12%.',
           isCorrupted: true,
           isBonus: true
         }
-      ];
-      choices[1] = corruptedPool[Math.floor(Math.random() * corruptedPool.length)];
+      ].filter(c => !(this.player.banishedUpgrades && this.player.banishedUpgrades.has(c.id)));
+      if (corruptedPool.length > 0) {
+        choices[1] = corruptedPool[Math.floor(Math.random() * corruptedPool.length)];
+      }
     }
 
-    // Tüm yükseltmeler maksimum seviyeye ulaştığında kilitlenmeyi önleyen Aşırı Yükleme Bonusları
-    const fallbackOverdrives = [
-      {
-        id: 'bonus_heal',
-        name: t('bonus_heal_name'),
-        desc: t('bonus_heal_desc'),
-        stat: '+45 HP',
-        color: '#ff0055',
-        isBonus: true
-      },
-      {
-        id: 'bonus_crystals',
-        name: t('bonus_crystals_name'),
-        desc: t('bonus_crystals_desc'),
-        stat: '+60 CR',
-        color: '#ffbe0b',
-        isBonus: true
-      },
-      {
-        id: 'bonus_overdrive',
-        name: t('bonus_overdrive_name'),
-        desc: t('bonus_overdrive_desc'),
-        stat: t('bonus_overdrive_stat'),
-        color: '#bf5af2',
-        isBonus: true
-      }
-    ];
+    // Tüm 4+4 yuvaları dolduğunda kilitlenmeyi önleyen In-Run Limit Break Kartları (Havuz asla boş kalmaz)
+    const limitBreakCards = LIMIT_BREAK_CARDS.map(lb => ({
+      id: lb.id,
+      name: tSafe(lb.nameKey) || lb.stat,
+      desc: tSafe(lb.descKey) || lb.stat,
+      stat: lb.stat,
+      color: lb.color,
+      isLimitBreak: true,
+      isBonus: true
+    }));
 
-    while (choices.length < 3 && fallbackOverdrives.length > 0) {
-      choices.push(fallbackOverdrives.shift());
+    const lbSample = sampleWeightedWithoutReplacement(limitBreakCards, Math.max(0, 3 - choices.length), () => 1.0);
+    while (choices.length < 3 && lbSample.length > 0) {
+      choices.push(lbSample.shift());
     }
 
     cardsContainer.innerHTML = '';
@@ -12798,28 +16080,36 @@ class Game {
       }
       const isEpic = upgrade.rarity === 'epic';
       const isRare = upgrade.rarity === 'rare';
-      const cardBorderColor = isEpic ? '#ffd700' : (isRare ? '#00f0ff' : (upgrade.color || '#00f0ff'));
-      const cardGlow = isEpic ? 'rgba(255, 215, 0, 0.7)' : (isRare ? 'rgba(0, 240, 255, 0.55)' : `${upgrade.color || '#00f0ff'}55`);
+      const isBanishable = !upgrade.isEvolution && !upgrade.isLimitBreak;
+      const cardBorderColor = upgrade.isEvolution ? '#f5b700'
+        : upgrade.isCorrupted ? '#e11d48'
+        : upgrade.isLimitBreak ? '#f97316'
+        : (isEpic || upgrade.isRelic) ? '#f5b700'
+        : isRare ? '#00d4ff'
+        : (upgrade.color || '#38bdf8');
+      const cardGlow = isEpic ? 'rgba(245, 183, 0, 0.45)' : (isRare ? 'rgba(0, 212, 255, 0.35)' : `${cardBorderColor}40`);
 
       const card = document.createElement('div');
-      card.className = `upgrade-item-card ${upgrade.isEvolution ? 'evolution-card' : ''} ${upgrade.isCorrupted ? 'corrupted-card' : ''} ${isEpic ? 'card-rarity-epic' : ''} ${isRare ? 'card-rarity-rare' : ''}`;
+      card.className = [
+        'upgrade-item-card',
+        upgrade.isEvolution ? 'evolution-card' : '',
+        upgrade.isCorrupted ? 'corrupted-card' : '',
+        upgrade.isRelic ? 'relic-item-card' : '',
+        upgrade.isLimitBreak ? 'limit-break-card' : '',
+        isEpic ? 'card-rarity-epic' : '',
+        isRare ? 'card-rarity-rare' : '',
+        isBanishable ? 'banishable' : 'non-banishable'
+      ].filter(Boolean).join(' ');
       card.style.setProperty('--card-color', cardBorderColor);
       card.style.setProperty('--card-glow', cardGlow);
-      if (isEpic) {
-        card.style.border = '2px solid #ffd700';
-        card.style.boxShadow = '0 0 18px rgba(255, 215, 0, 0.45)';
-      } else if (isRare) {
-        card.style.border = '1.5px solid #00f0ff';
-        card.style.boxShadow = '0 0 12px rgba(0, 240, 255, 0.35)';
-      }
-      card.style.animation = `jackpotCardPop 0.42s cubic-bezier(0.22, 1, 0.36, 1) ${idx * 0.08}s both`;
+      card.style.animation = `lvlCardEnter 0.26s cubic-bezier(0.22, 1, 0.36, 1) ${idx * 0.055}s both`;
       card.addEventListener('animationend', () => {
         card.style.animation = 'none';
         card.style.opacity = '1';
       }, { once: true });
 
       let pipsHtml = '';
-      if (!upgrade.isEvolution && !upgrade.isBonus && upgrade.maxLevel) {
+      if (!upgrade.isEvolution && !upgrade.isBonus && !upgrade.isRelic && upgrade.maxLevel) {
         for (let p = 0; p < upgrade.maxLevel; p++) {
           if (p < upgrade.level) {
             pipsHtml += `<div class="pip filled"></div>`;
@@ -12834,14 +16124,16 @@ class Game {
       let levelTag = '';
       if (upgrade.isEvolution) {
         levelTag = `<span class="card-level-badge evolution-tag">${txt('card_evo_tag')}</span>`;
+      } else if (upgrade.isRelic) {
+        levelTag = `<span class="card-level-badge relic-tag">${t('relic_tier_cosmic')}</span>`;
       } else if (upgrade.isCorrupted) {
-        levelTag = `<span class="corrupted-badge">RİSK / ÖDÜL</span>`;
+        levelTag = `<span class="card-level-badge corrupted-badge">${tSafe('card_corrupted_tag') || 'RISK / REWARD'}</span>`;
       } else if (upgrade.isBonus) {
-        levelTag = `<span class="card-level-badge" style="background: rgba(255, 190, 11, 0.2); color: #ffbe0b; border: 1px solid #ffbe0b;">${txt('card_overdrive_tag')}</span>`;
+        levelTag = `<span class="card-level-badge overdrive-tag">${txt('card_overdrive_tag')}</span>`;
       } else if (isEpic) {
-        levelTag = `<span class="card-level-badge epic-tag" style="background: rgba(255, 215, 0, 0.25); color: #ffd700; border: 1px solid #ffd700; box-shadow: 0 0 8px rgba(255, 215, 0, 0.4);">★ ${t('card_rarity_epic')}</span>`;
+        levelTag = `<span class="card-level-badge epic-tag">${t('card_rarity_epic')}</span>`;
       } else if (isRare) {
-        levelTag = `<span class="card-level-badge rare-tag" style="background: rgba(0, 240, 255, 0.25); color: #00f0ff; border: 1px solid #00f0ff; box-shadow: 0 0 6px rgba(0, 240, 255, 0.35);">◆ ${t('card_rarity_rare')}</span>`;
+        levelTag = `<span class="card-level-badge rare-tag">${t('card_rarity_rare')}</span>`;
       } else {
         levelTag = `<span class="card-level-badge">${t('card_level', { n: upgrade.level + 1, m: upgrade.maxLevel })}</span>`;
       }
@@ -12894,91 +16186,128 @@ class Game {
         ],
         cooldown_cooler: [
           { partner: 'fireRate', name: txt('syn_ion'), hasPartner: (this.player.upgrades.fireRate || 0) >= 1 }
+        ],
+        plasmaSaw: [
+          { partner: 'magnet', name: txt('syn_void_saw'), hasPartner: (this.player.upgrades.magnet || 0) >= 2 },
+          { partner: 'emp', name: txt('syn_solar_saw'), hasPartner: (this.player.upgrades.emp || 0) >= 2 }
+        ],
+        proximityMines: [
+          { partner: 'magnet', name: txt('syn_singularity_mine'), hasPartner: (this.player.upgrades.magnet || 0) >= 2 },
+          { partner: 'hull', name: txt('syn_nano_mine'), hasPartner: (this.player.upgrades.hull || 0) >= 2 }
+        ],
+        thermalBeam: [
+          { partner: 'fireRate', name: txt('syn_inferno_ray'), hasPartner: (this.player.upgrades.fireRate || 0) >= 3 },
+          { partner: 'tesla', name: txt('syn_plasma_prism'), hasPartner: (this.player.upgrades.tesla || 0) >= 2 }
+        ],
+        cryoShards: [
+          { partner: 'shield', name: txt('syn_absolute_zero'), hasPartner: (this.player.upgrades.shield || 0) >= 2 },
+          { partner: 'missiles', name: txt('syn_blizzard_volley'), hasPartner: (this.player.upgrades.missiles || 0) >= 2 }
         ]
       };
 
+
       let synergyHtml = '';
+      let synergyReady = false;
       if (SYNERGY_MAP[upgrade.id]) {
         const sList = SYNERGY_MAP[upgrade.id];
         const readyS = sList.find(s => s.hasPartner);
         if (readyS) {
-          synergyHtml = `<div class="card-synergy-pill ready"><svg class="pixel-icon pixel-icon-sm" viewBox="0 0 10 10" style="margin-right:2px"><path d="M6 1L2 5h3l-1 4 4-4H5l1-4z" fill="#ffbe0b"/></svg> ${t('card_synergy_ready', { name: readyS.name })}</div>`;
+          synergyReady = true;
+          synergyHtml = `<div class="card-synergy-pill ready"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" aria-hidden="true"><path d="M6 1L2 5h3l-1 4 4-4H5l1-4z" fill="#fbbf24"/></svg><span>${t('card_synergy_ready', { name: readyS.name })}</span></div>`;
         } else {
-          synergyHtml = `<div class="card-synergy-pill"><svg class="pixel-icon pixel-icon-sm" viewBox="0 0 10 10" style="margin-right:2px"><path d="M6 1L2 5h3l-1 4 4-4H5l1-4z" fill="#00f0ff"/></svg> ${t('card_synergy', { names: sList.map(s => s.name).join(' • ') })}</div>`;
+          synergyHtml = `<div class="card-synergy-pill"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" aria-hidden="true"><path d="M6 1L2 5h3l-1 4 4-4H5l1-4z" fill="#38bdf8"/></svg><span>${t('card_synergy', { names: sList[0].name })}</span></div>`;
         }
       }
 
       let evoHintHtml = '';
-      if (!upgrade.isEvolution && !upgrade.isBonus) {
+      let evoReady = false;
+      if (!upgrade.isEvolution && !upgrade.isBonus && !upgrade.isRelic) {
         const evoRecipes = this.getEvolutionRecipes();
         const matchingRecipe = evoRecipes.find(r => r.item1 === upgrade.id || r.item2 === upgrade.id);
         if (matchingRecipe) {
           const isReady = this.isRecipeReady(matchingRecipe);
           const partnerId = matchingRecipe.item1 === upgrade.id ? matchingRecipe.item2 : matchingRecipe.item1;
-          const partnerName = t('upg_' + partnerId + '_name') || partnerId.toUpperCase();
-          const evoName = t((matchingRecipe.choiceId || ('evo_' + matchingRecipe.id)) + '_name') || matchingRecipe.id.toUpperCase();
+          const partnerName = tSafe('upg_' + partnerId + '_name') || partnerId.toUpperCase();
+          const evoName = tSafe((matchingRecipe.choiceId || ('evo_' + matchingRecipe.id)) + '_name') || tSafe('codex_title_' + matchingRecipe.id) || matchingRecipe.id.toUpperCase();
           if (isReady) {
-            evoHintHtml = `<div class="evo-hint-badge ready">${getPixelIconSvg('crown', 'xs')} ${t('card_evo_ready', { name: evoName })}</div>`;
+            evoReady = true;
+            evoHintHtml = `<div class="evo-hint-badge ready">${getPixelIconSvg('crown', 'xs')}<span>${t('card_evo_ready', { partner: partnerName, evo: evoName, name: evoName })}</span></div>`;
           } else {
-            evoHintHtml = `<div class="evo-hint-badge">${getPixelIconSvg('target', 'xs')} ${t('card_evo_partner', { partner: partnerName })}</div>`;
+            evoHintHtml = `<div class="evo-hint-badge">${getPixelIconSvg('target', 'xs')}<span>${t('card_evo_partner', { partner: partnerName, evo: evoName })}</span></div>`;
           }
         }
       }
 
+      let previewHtml = '';
+      if (!upgrade.isEvolution && !upgrade.isBonus && !upgrade.isRelic) {
+        const lvl = Number(upgrade.level) || 0;
+        const previews = {
+          laser: [t('prev_shots', { n: lvl + 1 }), t('prev_dmg', { n: 25 + lvl * 20 }), lvl === 1 ? t('prev_twin') : lvl === 2 ? t('prev_triple') : ''],
+          fireRate: [t('prev_firerate', { n: 12 * (lvl + 1) })],
+          missiles: [t('prev_missiles', { a: lvl, b: lvl + 1 })],
+          tesla: [t('prev_chain', { n: lvl + 1 })],
+          drones: [t('prev_drones', { a: lvl, b: lvl + 1 }), lvl === 0 ? t('prev_drone1') : lvl === 1 ? t('prev_drone_net') : t('prev_drone3')],
+          emp: [t('prev_emp', { n: 25 * (lvl + 1) }), t('prev_emp_area', { n: 15 * (lvl + 1) })],
+          shield: [t('prev_shield', { a: 20 + lvl * 15, b: 20 + (lvl + 1) * 15 }), t('prev_regen')],
+          magnet: [t('prev_magnet', { a: 60 + lvl * 20, b: 60 + (lvl + 1) * 20 })],
+          hull: [t('prev_hull', { a: 65 + lvl * 15, b: 65 + (lvl + 1) * 15 }), t('prev_repair')],
+          wingman: [t('prev_clone'), t('prev_ship', { n: (lvl + 1) * 4 })],
+          power_core: [t('prev_dmg', { n: 12 * (lvl + 1) })],
+          cooldown_cooler: [t('prev_firerate', { n: 8 * (lvl + 1) })],
+          overload_reactor: [t('prev_overload')],
+          apex_overdrive: [t('prev_apex')],
+          crystal_shrapnel: [t('prev_shrapnel')]
+        };
+        const pts = (previews[upgrade.id] || []).filter(Boolean);
+        if (pts.length) {
+          previewHtml = `<div class="card-preview-line">${getPixelIconSvg('energy', 'xs')}<span>${pts[0]}${pts[1] ? ` / ${pts[1]}` : ''}</span></div>`;
+        }
+      }
+
+      // Tek, yuksek sinyalli alt etiket secimi (kart icinde cift sinerji/evrim kalabaligini onler)
+      const cardFooterTag = evoReady
+        ? evoHintHtml
+        : synergyReady
+          ? synergyHtml
+          : (evoHintHtml || previewHtml || synergyHtml);
+
       card.innerHTML = `
         <div class="card-art-box">
-          ${this.getUpgradeSvg(upgrade.id)}
+          ${upgrade.isRelic ? (getPixelIconSvg(upgrade.relicData && upgrade.relicData.icon, 'lg') || getPixelIconSvg('energy', 'lg')) : this.getUpgradeSvg(upgrade.id)}
         </div>
         <div class="card-content">
           <div class="card-header-row">
             <span class="card-title">${upgrade.name}</span>
-            <span class="card-stat-pill">${upgrade.stat}</span>
+            ${levelTag}
           </div>
           <div class="card-meta-row">
             ${pipsHtml ? `<div class="level-pips">${pipsHtml}</div>` : ''}
-            ${levelTag}
+            <span class="card-stat-pill">${upgrade.stat}</span>
           </div>
           <div class="card-desc">${upgrade.desc}</div>
-          ${!upgrade.isEvolution && !upgrade.isBonus ? (() => {
-            const lvl = upgrade.level;
-            const previews = {
-              laser: [t('prev_shots', { n: lvl + 1 }), t('prev_dmg', { n: 25 + lvl * 20 }), lvl === 1 ? t('prev_twin') : lvl === 2 ? t('prev_triple') : ''],
-              fireRate: [t('prev_firerate', { n: 12 * (lvl + 1) })],
-              missiles: [t('prev_missiles', { a: lvl, b: lvl + 1 })],
-              tesla: [t('prev_chain', { n: lvl + 1 })],
-              drones: [t('prev_drones', { a: lvl, b: lvl + 1 }), lvl === 0 ? t('prev_drone1') : lvl === 1 ? t('prev_drone_net') : t('prev_drone3')],
-              emp: [t('prev_emp', { n: 25 * (lvl + 1) }), t('prev_emp_area', { n: 15 * (lvl + 1) })],
-              shield: [t('prev_shield', { a: 20 + lvl * 15, b: 20 + (lvl + 1) * 15 }), t('prev_regen')],
-              magnet: [t('prev_magnet', { a: 60 + lvl * 20, b: 60 + (lvl + 1) * 20 })],
-              hull: [t('prev_hull', { a: 65 + lvl * 15, b: 65 + (lvl + 1) * 15 }), t('prev_repair')],
-              wingman: [t('prev_clone'), t('prev_ship', { n: (lvl + 1) * 4 })],
-              power_core: [t('prev_dmg', { n: 12 * (lvl + 1) })],
-              cooldown_cooler: [t('prev_firerate', { n: 8 * (lvl + 1) })],
-              overload_reactor: [t('prev_overload')],
-              apex_overdrive: [t('prev_apex')],
-              crystal_shrapnel: [t('prev_shrapnel')]
-            };
-            const pts = (previews[upgrade.id] || []).filter(Boolean);
-            return pts.length ? `<div class="card-preview-line">${getPixelIconSvg('energy', 'xs')} ${pts[0]}${pts[1] ? ` · ${pts[1]}` : ''}</div>` : '';
-          })() : ''}
-          ${synergyHtml}
-          ${evoHintHtml}
+          ${cardFooterTag ? `<div class="card-badges-row">${cardFooterTag}</div>` : ''}
         </div>
       `;
 
       card.addEventListener('click', () => {
         if (performance.now() < (this.modalInputLockUntil || 0)) return;
         this.modalInputLockUntil = performance.now() + 100;
+        if (this.banishModeActive) {
+          if (isBanishable) {
+            this.banishUpgrade(upgrade.id);
+          } else {
+            if (sounds.playDeflect) sounds.playDeflect();
+            vibrate.light();
+          }
+          return;
+        }
         sounds.playCardSelect();
         vibrate.medium();
-        // 5 Adımlı Koreografi 3: Diğer kartları söndür, seçileni vorteks gibi sıkıştır
         const allCards = cardsContainer.querySelectorAll('.upgrade-item-card, .upgrade-card');
         allCards.forEach(c => {
-          if (c !== card) c.style.opacity = '0.25';
+          if (c !== card) c.style.opacity = '0.28';
         });
-        card.style.transform = 'scale(0.92)';
-        card.style.borderColor = '#ffd700';
-        card.style.boxShadow = '0 0 25px rgba(255, 215, 0, 0.6)';
+        card.classList.add('card-picked');
         if (isEpic && upgrade.maxLevel && (this.player.upgrades[upgrade.id] || 0) + 1 < upgrade.maxLevel) {
           this.player.upgrades[upgrade.id] = (this.player.upgrades[upgrade.id] || 0) + 1;
         }
@@ -13002,11 +16331,62 @@ class Game {
     }
 
     const btnQuickSynergy = document.getElementById('btn-quick-synergy-pick');
-    if (btnQuickSynergy && !btnQuickSynergy._boundQuickSynergy) {
-      btnQuickSynergy._boundQuickSynergy = true;
-      btnQuickSynergy.addEventListener('click', (e) => {
+    const quickPickOn = localStorage.getItem('neon_quick_pick_enabled') !== 'false';
+    this.quickPickEnabled = quickPickOn;
+    if (btnQuickSynergy) {
+      btnQuickSynergy.classList.toggle('hidden', !quickPickOn);
+      const assistRow = btnQuickSynergy.closest && btnQuickSynergy.closest('.lvl-dock-assist');
+      if (assistRow) assistRow.classList.toggle('single-assist', !quickPickOn);
+      if (!btnQuickSynergy._boundQuickSynergy) {
+        btnQuickSynergy._boundQuickSynergy = true;
+        btnQuickSynergy.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.quickSynergyPick();
+        });
+      }
+    }
+
+    this.banishModeActive = false;
+    const btnBanish = document.getElementById('btn-banish-mode');
+    const banishCountVal = document.getElementById('banish-count-val');
+    const banishBanner = document.getElementById('level-banish-banner');
+    const syncBanishUI = () => {
+      const active = !!this.banishModeActive;
+      if (levelModal) levelModal.classList.toggle('banish-active', active);
+      if (banishBanner) banishBanner.classList.toggle('hidden', !active);
+      if (btnBanish) {
+        btnBanish.classList.toggle('active', active);
+        btnBanish.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btnBanish.style.background = '';
+      }
+    };
+    const banishCharges = Math.max(0, this.player.banishCharges || 0);
+    if (banishCountVal) banishCountVal.textContent = String(banishCharges);
+    if (btnBanish) {
+      btnBanish.disabled = banishCharges <= 0;
+      btnBanish.classList.toggle('is-depleted', banishCharges <= 0);
+      btnBanish.style.opacity = '';
+      if (!btnBanish._boundBanish) {
+        btnBanish._boundBanish = true;
+        btnBanish.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (performance.now() < (this.modalInputLockUntil || 0)) return;
+          if ((this.player.banishCharges || 0) <= 0) return;
+          this.banishModeActive = !this.banishModeActive;
+          syncBanishUI();
+          sounds.playCardSelect();
+        });
+      }
+    }
+    syncBanishUI();
+
+    const btnSkip = document.getElementById('btn-skip-levelup');
+    if (btnSkip && !btnSkip._boundSkip) {
+      btnSkip._boundSkip = true;
+      btnSkip.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.quickSynergyPick();
+        if (performance.now() < (this.modalInputLockUntil || 0)) return;
+        this.skipLevelUp();
       });
     }
 
@@ -13039,23 +16419,37 @@ class Game {
   }
 
   triggerEvolutionSurge(evoKey, evoColor = '#ffbe0b') {
-    const rawKey = (typeof evoKey === 'string' ? evoKey.replace(/^evo_/, '') : (evoKey?.id || 'vortex')).replace(/^nano_/, '').replace(/_storm$/, '').replace(/_drones$/, '').toLowerCase();
-    const key = rawKey.includes('vortex') ? 'vortex'
-      : rawKey.includes('cluster') ? 'cluster'
-      : rawKey.includes('ion') ? 'ion_storm'
-      : rawKey.includes('bastion') ? 'bastion'
-      : rawKey.includes('cryo') ? 'cryo'
-      : rawKey.includes('saws') ? 'saws'
-      : rawKey.includes('supernova') ? 'supernova'
-      : rawKey.includes('doomsday') || rawKey.includes('matrix') ? 'matrix'
-      : rawKey.includes('saber') || rawKey.includes('plasma') ? 'hyper_plasma'
-      : rawKey.includes('void') ? 'void_drones'
-      : 'vortex';
+    const allRecipes = this.getAllEvolutionRecipes();
+    const cleanInput = typeof evoKey === 'string' ? evoKey.replace(/^evo_/, '') : (evoKey?.id || 'vortex');
+    let recipe = allRecipes.find(r => r.id === cleanInput || r.evoKey === cleanInput || r.choiceId === evoKey);
+    if (!recipe) {
+      const rawKey = cleanInput.replace(/^nano_/, '').replace(/_storm$/, '').replace(/_drones$/, '').toLowerCase();
+      const key = rawKey.includes('void_saw') ? 'void_saw'
+        : rawKey.includes('solar_saw') ? 'solar_saw'
+        : rawKey.includes('singularity_mine') ? 'singularity_mine'
+        : rawKey.includes('nano_mine') || rawKey.includes('mine') ? 'nano_mine'
+        : rawKey.includes('inferno_ray') || rawKey.includes('inferno') ? 'inferno_ray'
+        : rawKey.includes('plasma_prism') || rawKey.includes('prism') ? 'plasma_prism'
+        : rawKey.includes('absolute_zero') ? 'absolute_zero'
+        : rawKey.includes('blizzard_volley') || rawKey.includes('blizzard') ? 'blizzard_volley'
+        : rawKey.includes('vortex') ? 'vortex'
+        : rawKey.includes('cluster') ? 'cluster'
+        : rawKey.includes('ion') ? 'ion_storm'
+        : rawKey.includes('bastion') ? 'bastion'
+        : rawKey.includes('cryo') ? 'cryo'
+        : rawKey.includes('saws') ? 'saws'
+        : rawKey.includes('supernova') ? 'supernova'
+        : rawKey.includes('doomsday') || rawKey.includes('matrix') ? 'matrix'
+        : rawKey.includes('saber') || rawKey.includes('plasma') ? 'hyper_plasma'
+        : rawKey.includes('void') ? 'void_drones'
+        : 'vortex';
+      recipe = allRecipes.find(r => r.id === key) || allRecipes[0];
+    }
+    const key = recipe.id;
 
-    const recipe = this.getEvolutionRecipes().find(r => r.id === key) || this.getEvolutionRecipes()[0];
     const finalColor = evoColor || recipe.color || '#ffbe0b';
-    const evoName = t('codex_title_' + recipe.id) || t('evo_' + recipe.id + '_name') || (typeof evoKey === 'string' ? evoKey : 'EVOLUTION');
-    const evoDesc = t('codex_desc_' + recipe.id) || t('evo_' + recipe.id + '_desc') || '';
+    const evoName = tSafe('codex_title_' + recipe.id) || tSafe('evo_' + recipe.id + '_name') || (typeof evoKey === 'string' ? evoKey : 'EVOLUTION');
+    const evoDesc = tSafe('codex_desc_' + recipe.id) || tSafe('evo_' + recipe.id + '_desc') || '';
     analytics.logWeaponEvolution(key, evoName);
 
     // 1.5s Epik Ağır Çekim (Slow-Motion Freeze: 90 kare, dt *= 0.08)
@@ -13107,7 +16501,8 @@ class Game {
   }
 
   showEvolutionShowcase(rawId, evoColor = '#ffbe0b') {
-    const recipes = this.getEvolutionRecipes();
+    const recipes = this.getAllEvolutionRecipes();
+
     const normKey = this.normalizeEvolutionKey(rawId);
     const recipe = recipes.find(r => r.id === normKey || r.evoKey === normKey) || recipes[0];
     const color = evoColor || recipe.color || '#ffbe0b';
@@ -13127,9 +16522,9 @@ class Game {
       const titleEl = document.getElementById('evo-showcase-title');
       const statEl = document.getElementById('evo-showcase-stat');
       const descEl = document.getElementById('evo-showcase-desc');
-      if (titleEl) titleEl.textContent = t('codex_title_' + recipe.id) || t('evo_' + recipe.id + '_name') || recipe.id.toUpperCase();
-      if (statEl) statEl.textContent = t('evo_' + recipe.id + '_stat') || 'EVOLVED';
-      if (descEl) descEl.textContent = t('codex_desc_' + recipe.id) || t('evo_' + recipe.id + '_desc') || '';
+      if (titleEl) titleEl.textContent = tSafe('codex_title_' + recipe.id) || tSafe('evo_' + recipe.id + '_name') || tSafe((recipe.choiceId || ('evo_' + recipe.id)) + '_name') || recipe.id.toUpperCase();
+      if (statEl) statEl.textContent = tSafe((recipe.choiceId || ('evo_' + recipe.id)) + '_stat') || tSafe('evo_' + recipe.id + '_stat') || 'EVOLVED';
+      if (descEl) descEl.textContent = tSafe('codex_desc_' + recipe.id) || tSafe('evo_' + recipe.id + '_desc') || tSafe((recipe.choiceId || ('evo_' + recipe.id)) + '_desc') || '';
 
       const item1IconEl = document.getElementById('evo-node-item1-icon');
       const item1NameEl = document.getElementById('evo-node-item1-name');
@@ -13139,11 +16534,11 @@ class Game {
       const resultNameEl = document.getElementById('evo-node-result-name');
 
       if (item1IconEl) item1IconEl.innerHTML = this.getUpgradeSvg(recipe.item1) || '';
-      if (item1NameEl) item1NameEl.textContent = `${t('upg_' + recipe.item1 + '_name') || recipe.item1.toUpperCase()} Lv.${recipe.item1Lvl}`;
+      if (item1NameEl) item1NameEl.textContent = `${tSafe('upg_' + recipe.item1 + '_name') || recipe.item1.toUpperCase()} Lv.${recipe.item1Lvl}`;
       if (item2IconEl) item2IconEl.innerHTML = this.getUpgradeSvg(recipe.item2) || '';
-      if (item2NameEl) item2NameEl.textContent = `${t('upg_' + recipe.item2 + '_name') || recipe.item2.toUpperCase()} Lv.${recipe.item2Lvl}`;
+      if (item2NameEl) item2NameEl.textContent = `${tSafe('upg_' + recipe.item2 + '_name') || recipe.item2.toUpperCase()} Lv.${recipe.item2Lvl}`;
       if (resultIconEl) resultIconEl.innerHTML = this.getUpgradeSvg('evo_' + recipe.id) || this.getUpgradeSvg(recipe.id) || '';
-      if (resultNameEl) resultNameEl.textContent = t('codex_title_' + recipe.id) || t('evo_' + recipe.id + '_name') || recipe.id.toUpperCase();
+      if (resultNameEl) resultNameEl.textContent = tSafe('codex_title_' + recipe.id) || tSafe('evo_' + recipe.id + '_name') || tSafe((recipe.choiceId || ('evo_' + recipe.id)) + '_name') || recipe.id.toUpperCase();
 
       // Gacha 5 Adımlı Epik Kart Açılış Koreografisini Başlat (~1.1 sn, oyun akışını bölmeden yüksek dopamin)
       modal.classList.remove('gacha-reveal-active');
@@ -13252,47 +16647,60 @@ class Game {
   }
 
   updateHudWeaponsStrip(justForgedEvo = null) {
-    const strip = document.getElementById('hud-weapons-strip');
-    if (!strip || !this.player) return;
+    if (!this.player) return;
+    if (!this._hudWeaponsStripEl) {
+      this._hudWeaponsStripEl = document.getElementById('hud-weapons-strip');
+    }
+    const strip = this._hudWeaponsStripEl;
+    if (!strip) return;
 
-    const recipes = this.getEvolutionRecipes();
-    const badges = [];
+    const recipes = this.getAllEvolutionRecipes();
+    const baseKeys = ['laser', 'missiles', 'tesla', 'drones', 'plasmaSaw', 'proximityMines', 'thermalBeam', 'cryoShards', 'shield', 'fireRate', 'emp', 'magnet', 'hull'];
 
-    // 1. Aktif Evrimleşmiş Silahlar (Öncelikli ve Parlayan)
+    // Fast signature check BEFORE allocating SVG strings or calling i18n
+    let sig = '';
+    const activeEvos = [];
     for (const r of recipes) {
       const isActive = this.player.evolutions && (this.player.evolutions[r.evoKey] || (r.id === 'hyper_plasma' && this.player.evolutions.hyperSaber));
       if (isActive) {
-        const isFresh = justForgedEvo && (r.id === justForgedEvo || r.evoKey === justForgedEvo);
-        badges.push({
-          id: r.id,
-          isEvo: true,
-          color: r.color,
-          isFresh: !!isFresh,
-          svg: this.getUpgradeSvg('evo_' + r.id) || this.getUpgradeSvg(r.id),
-          title: t('codex_title_' + r.id) || t('evo_' + r.id + '_name') || r.id.toUpperCase()
-        });
+        const isFresh = !!(justForgedEvo && (r.id === justForgedEvo || r.evoKey === justForgedEvo));
+        activeEvos.push({ r, isFresh });
+        sig += `${r.id}:E:${isFresh ? 'F' : ''}|`;
       }
     }
-
-    // 2. Aktif Temel Silah ve Destek Teçhizatları
-    const baseKeys = ['laser', 'missiles', 'tesla', 'drones', 'shield', 'fireRate', 'emp', 'magnet', 'hull'];
+    const activeBases = [];
     for (const k of baseKeys) {
       const lvl = (this.player.upgrades && this.player.upgrades[k]) || 0;
       if (lvl > 0) {
-        badges.push({
-          id: k,
-          isEvo: false,
-          lvl,
-          color: '#38bdf8',
-          svg: this.getUpgradeSvg(k),
-          title: `${t('upg_' + k + '_name') || k} Lv.${lvl}`
-        });
+        activeBases.push({ k, lvl });
+        sig += `${k}:${lvl}:|`;
       }
     }
 
-    const sig = badges.map(b => `${b.id}:${b.isEvo ? 'E' : b.lvl}:${b.isFresh ? 'F' : ''}`).join('|');
     if (this._hudWeaponsSig === sig && !justForgedEvo) return;
     this._hudWeaponsSig = sig;
+
+    const badges = [];
+    for (const { r, isFresh } of activeEvos) {
+      badges.push({
+        id: r.id,
+        isEvo: true,
+        color: r.color,
+        isFresh,
+        svg: this.getUpgradeSvg('evo_' + r.id) || this.getUpgradeSvg(r.id),
+        title: tSafe('codex_title_' + r.id) || tSafe('evo_' + r.id + '_name') || tSafe((r.choiceId || ('evo_' + r.id)) + '_name') || r.id.toUpperCase()
+      });
+    }
+    for (const { k, lvl } of activeBases) {
+      badges.push({
+        id: k,
+        isEvo: false,
+        lvl,
+        color: '#38bdf8',
+        svg: this.getUpgradeSvg(k),
+        title: `${t('upg_' + k + '_name') || k} Lv.${lvl}`
+      });
+    }
 
     strip.innerHTML = '';
     badges.forEach(b => {
@@ -13372,6 +16780,16 @@ class Game {
 
   applyUpgradeEffect(id) {
     unlockPlayGamesAchievement('first_upgrade');
+    if (typeof id === 'string' && id.startsWith('relic_')) {
+      const relicId = id.slice(6);
+      const relic = COSMIC_RELICS.find(r => r.id === relicId);
+      if (relic) {
+        sounds.playRelicAcquire();
+        vibrate.success();
+        this.acquireRelic(relic);
+      }
+      return;
+    }
     if (id.startsWith('evo_')) {
       this.screenShake = 8;
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ffbe0b', 200);
@@ -13447,6 +16865,46 @@ class Game {
       this.triggerEvolutionSurge('void', '#ffd700');
       return;
     }
+    if (id === 'evo_void_saw') {
+      this.player.evolutions.voidSaw = true;
+      this.triggerEvolutionSurge('void_saw', '#bf5af2');
+      return;
+    }
+    if (id === 'evo_solar_saw') {
+      this.player.evolutions.solarVortexSaw = true;
+      this.triggerEvolutionSurge('solar_saw', '#ffbe0b');
+      return;
+    }
+    if (id === 'evo_singularity_mine') {
+      this.player.evolutions.singularityMine = true;
+      this.triggerEvolutionSurge('singularity_mine', '#d946ef');
+      return;
+    }
+    if (id === 'evo_nano_mine') {
+      this.player.evolutions.nanoClusterMine = true;
+      this.triggerEvolutionSurge('nano_mine', '#05ffa1');
+      return;
+    }
+    if (id === 'evo_inferno_ray') {
+      this.player.evolutions.infernoRay = true;
+      this.triggerEvolutionSurge('inferno_ray', '#ff3d00');
+      return;
+    }
+    if (id === 'evo_plasma_prism') {
+      this.player.evolutions.plasmaPrism = true;
+      this.triggerEvolutionSurge('plasma_prism', '#00f0ff');
+      return;
+    }
+    if (id === 'evo_absolute_zero') {
+      this.player.evolutions.absoluteZero = true;
+      this.triggerEvolutionSurge('absolute_zero', '#38bdf8');
+      return;
+    }
+    if (id === 'evo_blizzard_volley') {
+      this.player.evolutions.blizzardVolley = true;
+      this.triggerEvolutionSurge('blizzard_volley', '#e0f2fe');
+      return;
+    }
     if (id === 'overload_reactor') {
       this.player.synergies.overloadReactor = true;
       sounds.playEvolution();
@@ -13498,7 +16956,41 @@ class Game {
       sounds.playEvolution();
       vibrate.heavy();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#bf5af2', 200);
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 25, '+%6 HASAR!', '#bf5af2', 15);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 25, tSafe('float_bonus_overdrive') || '+6% DMG!', '#bf5af2', 15);
+      return;
+    }
+    // In-Run Limit Break Kartlari (4+4 yuvalar dolunca sonsuz olceklenme)
+    if (id === 'lb_might') {
+      this.player.damageMultiplier = (this.player.damageMultiplier || 1.0) * 1.08;
+      sounds.playEvolution();
+      vibrate.medium();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#ff3d00', 200);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 26, '+8% MIGHT!', '#ff3d00', 15);
+      return;
+    }
+    if (id === 'lb_firerate') {
+      this.player.fireRateBonus = (this.player.fireRateBonus || 1.0) * 1.05;
+      sounds.playPowerup();
+      vibrate.medium();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#ffbe0b', 200);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 26, '+5% FIRE RATE!', '#ffbe0b', 15);
+      return;
+    }
+    if (id === 'lb_area') {
+      this.player.areaMultiplier = Math.min(2.5, (this.player.areaMultiplier || 1.0) + 0.10);
+      sounds.playPowerup();
+      vibrate.medium();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 220);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 26, '+10% AREA!', '#00f0ff', 15);
+      return;
+    }
+    if (id === 'lb_hull_repair') {
+      const healAmt = Math.max(10, Math.round((this.player.maxHp || 100) * 0.20));
+      this.player.hp = Math.min(this.player.maxHp, (this.player.hp || 0) + healAmt);
+      sounds.playNanoRepair ? sounds.playNanoRepair() : sounds.playPowerup();
+      vibrate.light();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#05ffa1', 180);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 26, `+${healAmt} HULL!`, '#05ffa1', 15);
       return;
     }
     if (id === 'corrupted_overdrive') {
@@ -13508,7 +17000,7 @@ class Game {
       sounds.playEvolution();
       vibrate.heavy();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ff0055', 220);
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 25, 'KANLI REAKTÖR +%35 HASAR!', '#ff0055', 15);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 25, tSafe('float_corrupted_overdrive') || '+35% DMG!', '#ff0055', 15);
       return;
     }
     if (id === 'corrupted_glass_cannon') {
@@ -13518,7 +17010,7 @@ class Game {
       sounds.playEvolution();
       vibrate.heavy();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ff0055', 220);
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 25, 'CAM TOPU +%30 GÜÇ!', '#ff0055', 15);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 25, tSafe('float_corrupted_glass_cannon') || '+30% DMG!', '#ff0055', 15);
       return;
     }
     if (id === 'corrupted_hyper_magnet') {
@@ -13528,7 +17020,7 @@ class Game {
       sounds.playEvolution();
       vibrate.heavy();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ffbe0b', 220);
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 25, '+%50 KRİSTAL ÇEKİMİ!', '#ffbe0b', 15);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 25, tSafe('float_corrupted_hyper_magnet') || '+50% CRYSTALS!', '#ffbe0b', 15);
       return;
     }
 
@@ -13538,23 +17030,77 @@ class Game {
     // Özel etki ayarlamaları (Dengeli ve tatmin edici oranlar)
     if (id === 'power_core') {
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ffbe0b', 200);
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '+%12 HASAR!', '#ffbe0b', 16);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, tSafe('float_power_core') || '+12% DMG!', '#ffbe0b', 16);
       sounds.playEvolution();
       vibrate.success();
     } else if (id === 'cooldown_cooler') {
       this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 200);
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '+%8 SERİ ATIŞ!', '#00f0ff', 16);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, tSafe('float_cooldown_cooler') || '+8% FIRE RATE!', '#00f0ff', 16);
       sounds.playEvolution();
       vibrate.success();
     } else if (id === 'magnet') {
-      this.player.magnetRange += 20;
+      this.player.magnetRange += ((typeof UPGRADE_BALANCE_TUNING !== 'undefined' && UPGRADE_BALANCE_TUNING.magnet && UPGRADE_BALANCE_TUNING.magnet.baseRadiusStep) || 20);
+      this.player.luck = Math.min(3.0, Number(((this.player.luck || 1.0) + 0.15).toFixed(2)));
+      sounds.playPowerup();
+      vibrate.light();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#a855f7', 190);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '+MAGNET & LUCK!', '#a855f7', 15);
     } else if (id === 'shield') {
-      this.player.maxShield += 15;
-      this.player.shield = Math.min(this.player.maxShield, this.player.shield + 15);
+      const capStep = ((typeof UPGRADE_BALANCE_TUNING !== 'undefined' && UPGRADE_BALANCE_TUNING.shield && UPGRADE_BALANCE_TUNING.shield.capacityPerLevel) || 15) + 10;
+      this.player.maxShield += capStep;
+      this.player.shield = this.player.maxShield; // Anında %100 tam kalkan dolumu!
+      this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, 90);
+      // 240px Kinetik Kalkan Şok Dalgası: Yakındaki düşman mermilerini buharlaştırır ve düşmanlara hasar verir
+      const novaRadius = 240;
+      if (Array.isArray(this.enemyProjectiles)) {
+        for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+          const eb = this.enemyProjectiles[i];
+          if (Math.hypot(eb.x - this.player.x, eb.y - this.player.y) <= novaRadius) {
+            this.particles.spawnExplosion(eb.x, eb.y, '#00f0ff', 3, 1.1);
+            this.removeEnemyProjectile ? this.removeEnemyProjectile(i) : this.enemyProjectiles.splice(i, 1);
+          }
+        }
+      }
+      if (Array.isArray(this.enemies)) {
+        const novaDmg = Math.round(35 * (this.player.damageMultiplier || 1));
+        for (const en of this.enemies) {
+          const d = Math.hypot(en.x - this.player.x, en.y - this.player.y);
+          if (d <= novaRadius && en.hp > 0) {
+            en.hp -= novaDmg;
+            en.hitFlash = 6;
+            if (!en.isBoss) en.y -= 28;
+          }
+        }
+      }
+      sounds.playEMP ? sounds.playEMP() : sounds.playPowerup();
+      vibrate.medium();
+      this.screenShake = Math.max(this.screenShake || 0, 6);
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', novaRadius);
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#ffffff', novaRadius * 0.65);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 34, `+${capStep} KALKAN & KİNETİK DALGA!`, '#00f0ff', 15);
     } else if (id === 'hull') {
-      this.player.maxHp += 15;
-      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 25);
-      this.particles.spawnShockwave(this.player.x, this.player.y, '#10b981', 180);
+      this.player.maxHp += ((typeof UPGRADE_BALANCE_TUNING !== 'undefined' && UPGRADE_BALANCE_TUNING.hull && UPGRADE_BALANCE_TUNING.hull.hpPerLevel) || 15);
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + ((typeof UPGRADE_BALANCE_TUNING !== 'undefined' && UPGRADE_BALANCE_TUNING.hull && UPGRADE_BALANCE_TUNING.hull.healOnPick) || 25));
+      this.player.armor = (this.player.armor || 0) + 3;
+      sounds.playExplosion(false);
+      vibrate.medium();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#10b981', 190);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '+REACTIVE ARMOR (+3)!', '#10b981', 15);
+    } else if (id === 'drones') {
+      sounds.playPowerup();
+      vibrate.light();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#05ffa1', 180);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '+FORMATION DRONE!', '#05ffa1', 15);
+    } else if (id === 'emp') {
+      sounds.playEMP();
+      vibrate.medium();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 220);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '+ION EMP FIELD!', '#00f0ff', 15);
+    } else if (id === 'tesla') {
+      sounds.playTesla();
+      vibrate.light();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#38bdf8', 190);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '+TESLA OVERCHARGE!', '#38bdf8', 15);
     } else if (id === 'wingman') {
       this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 240);
       this.particles.spawnExplosion(this.player.x, this.player.y, '#00f0ff', 18, 3.2);
@@ -13570,6 +17116,45 @@ class Game {
   applyUpgrade(id) {
     this.applyUpgradeEffect(id);
     this.closeLevelModalAndResume();
+  }
+
+  // Kart Surgün Etme (Banish - kosu basina 2 hak, secilen yukseltmeyi kosu havuzundan cikarir)
+  banishUpgrade(upgradeId) {
+    if (!this.player || !upgradeId) return false;
+    if ((this.player.banishCharges || 0) <= 0) return false;
+    if (!this.player.banishedUpgrades) this.player.banishedUpgrades = new Set();
+    this.player.banishedUpgrades.add(upgradeId);
+    this.player.banishCharges = Math.max(0, (this.player.banishCharges || 0) - 1);
+    this.banishModeActive = false;
+    sounds.playDeflect ? sounds.playDeflect() : sounds.playCardSelect();
+    vibrate.medium();
+    this.particles.spawnFloatingText(this.player.x, this.player.y - 36, tSafe('float_banished') || 'BANISHED!', '#ff0055', 15);
+    if (this.state === 'LEVEL_UP') {
+      this.triggerLevelUp(true);
+    }
+    return true;
+  }
+
+  // Seviye Secimini Atla (Skip - 4+4 bos yuvayi korur, +%25 XP iade eder ve +%15 Can yeniler)
+  skipLevelUp() {
+    if (!this.player) return 0;
+    const refund = Math.max(1, Math.round((this.player.nextXp || 20) * 0.25));
+    this.player.xp = (this.player.xp || 0) + refund;
+    const healAmt = Math.max(1, Math.round((this.player.maxHp || 100) * 0.15));
+    if (this.player.hp < this.player.maxHp) {
+      this.player.hp = Math.min(this.player.maxHp, (this.player.hp || 0) + healAmt);
+    }
+    this.banishModeActive = false;
+    if (levelModal) levelModal.classList.remove('banish-active');
+    const banishBanner = document.getElementById('level-banish-banner');
+    if (banishBanner) banishBanner.classList.add('hidden');
+    sounds.playGemPickup ? sounds.playGemPickup() : sounds.playCardSelect();
+    vibrate.light();
+    const msg = tSafe('float_skipped_xp', { xp: refund }) || `SKIPPED +${refund} XP • +${healAmt} HP`;
+    this.particles.spawnFloatingText(this.player.x, this.player.y - 36, msg, '#05ffa1', 15);
+    this.updateHUD();
+    this.closeLevelModalAndResume();
+    return refund;
   }
 
   getBestSynergyChoice(choices) {
@@ -13621,10 +17206,10 @@ class Game {
     const evos = this.getAvailableEvolutions();
     if (evos.length > 0) return { id: evos[0].id, name: evos[0].name };
 
-    if ((u.laser || 0) >= 4 && (u.magnet || 0) < 4) return { id: 'magnet', name: t('upg_magnet_name') };
-    if ((u.missiles || 0) >= 4 && (u.emp || 0) < 3) return { id: 'emp', name: t('upg_emp_name') };
-    if ((u.tesla || 0) >= 4 && (u.fireRate || 0) < 5) return { id: 'fireRate', name: t('upg_fireRate_name') };
-    if ((u.drones || 0) >= 3 && (u.shield || 0) < 4) return { id: 'shield', name: t('upg_shield_name') };
+    if ((u.laser || 0) >= 4 && (u.magnet || 0) < 4 && this.canOfferUpgradeBySlotCap('magnet')) return { id: 'magnet', name: t('upg_magnet_name') };
+    if ((u.missiles || 0) >= 4 && (u.emp || 0) < 3 && this.canOfferUpgradeBySlotCap('emp')) return { id: 'emp', name: t('upg_emp_name') };
+    if ((u.tesla || 0) >= 4 && (u.fireRate || 0) < 5 && this.canOfferUpgradeBySlotCap('fireRate')) return { id: 'fireRate', name: t('upg_fireRate_name') };
+    if ((u.drones || 0) >= 3 && (u.shield || 0) < 4 && this.canOfferUpgradeBySlotCap('shield')) return { id: 'shield', name: t('upg_shield_name') };
 
     const standardUpgrades = [
       { id: 'laser', max: 5 },
@@ -13649,7 +17234,7 @@ class Game {
     }
     for (const item of standardUpgrades) {
       const currentLvl = u[item.id] || 0;
-      if (currentLvl < item.max) {
+      if (currentLvl < item.max && this.canOfferUpgradeBySlotCap(item.id)) {
         return { id: item.id, name: t('upg_' + item.id + '_name') };
       }
     }
@@ -13691,7 +17276,6 @@ class Game {
         }
       }
 
-      this.levelUpGraceTimer = 0;
       sounds.playLevelUp();
       this.particles.spawnShockwave(this.player.x, this.player.y, '#05ffa1', 280);
       this.particles.spawnFloatingText(this.player.x, this.player.y - 45, `+${count} ${t('quick_synergy_float') || 'HIZLI SİNERJİ!'}`, '#05ffa1', 17);
@@ -13755,57 +17339,66 @@ class Game {
       { id: 'shield', name: t('upg_shield_name'), stat: t('stat_shield15'), color: '#00f0ff', level: this.player.upgrades.shield, maxLevel: 4, desc: t('upg_shield_desc') },
       { id: 'magnet', name: t('upg_magnet_name'), stat: t('stat_magnet'), color: '#a855f7', level: this.player.upgrades.magnet, maxLevel: 4, desc: t('upg_magnet_desc') },
       { id: 'hull', name: t('upg_hull_name'), stat: t('stat_hull'), color: '#10b981', level: this.player.upgrades.hull || 0, maxLevel: 4, desc: t('upg_hull_desc') },
-      { id: 'wingman', name: t('upg_wingman_name'), stat: t('stat_wing0'), color: '#00f0ff', level: this.player.upgrades.wingman || 0, maxLevel: 3, desc: t('upg_wingman_desc') }
-    ].filter(u => u.level < u.maxLevel);
+      { id: 'wingman', name: t('upg_wingman_name'), stat: t('stat_wing0'), color: '#00f0ff', level: this.player.upgrades.wingman || 0, maxLevel: 3, desc: t('upg_wingman_desc') },
+      { id: 'plasmaSaw', name: t('upg_plasmaSaw_name'), stat: t('stat_plasmaSaw'), color: '#ff5500', level: this.player.upgrades.plasmaSaw || 0, maxLevel: 4, desc: t('upg_plasmaSaw_desc') },
+      { id: 'proximityMines', name: t('upg_proximityMines_name'), stat: t('stat_proximityMines'), color: '#ff0055', level: this.player.upgrades.proximityMines || 0, maxLevel: 4, desc: t('upg_proximityMines_desc') },
+      { id: 'thermalBeam', name: t('upg_thermalBeam_name'), stat: t('stat_thermalBeam'), color: '#ff3d00', level: this.player.upgrades.thermalBeam || 0, maxLevel: 4, desc: t('upg_thermalBeam_desc') },
+      { id: 'cryoShards', name: t('upg_cryoShards_name'), stat: t('stat_cryoShards'), color: '#38bdf8', level: this.player.upgrades.cryoShards || 0, maxLevel: 4, desc: t('upg_cryoShards_desc') }
+    ].filter(u => u.level < u.maxLevel && !(this.player.banishedUpgrades && this.player.banishedUpgrades.has(u.id)) && this.canOfferUpgradeBySlotCap(u.id));
 
-    // Kademeyi belirle (1: Common, 2: Rare, 3: Epic, 4: Legendary)
-    let tier = requestedTier || this._pendingChestTier;
-    this._pendingChestTier = null;
-    if (!tier || !CHEST_TIERS[tier]) {
-      if (evolutions.length > 0) {
-        tier = 'legendary';
-      } else {
-        tier = 'rare';
+    // Vampire Survivors tarzi Luck olcekli 1 / 3 / 5 odullu sandik + yanli .sort() yerine agirlikli iadesiz ornekleme
+    const rolledCount = rollChestItemCount(this.player.luck || 1.0);
+    const candidateCount = Math.max(3, rolledCount);
+    const pool = [];
+    // 100% Evrim onceligi (Slot 0)
+    if (evolutions.length > 0) {
+      pool.push(evolutions[0]);
+      if (evolutions.length > 1 && pool.length < candidateCount) {
+        pool.push(evolutions[1]);
       }
     }
-    this.activeChestTier = tier;
-    const tierConfig = CHEST_TIERS[tier] || CHEST_TIERS.legendary;
-
-    let pool = [];
-    let rewardCount = 1;
-    if (tier === 'legendary') {
-      pool = [...evolutions, ...availableUpgrades.sort(() => 0.5 - Math.random())];
-      rewardCount = Math.min(pool.length, 3);
-    } else if (tier === 'epic') {
-      pool = [...evolutions.slice(0, 1), ...availableUpgrades.sort(() => 0.5 - Math.random())];
-      rewardCount = Math.min(pool.length, 3);
-    } else if (tier === 'rare') {
-      pool = [...availableUpgrades.sort(() => 0.5 - Math.random())];
-      rewardCount = Math.min(pool.length, 2);
-    } else {
-      // common
-      pool = [...availableUpgrades.sort(() => 0.5 - Math.random())];
-      rewardCount = Math.min(pool.length, 1);
+    const sampledUpgrades = sampleWeightedWithoutReplacement(
+      availableUpgrades,
+      Math.max(0, candidateCount - pool.length),
+      (u) => ((this.player.upgrades[u.id] || 0) > 0 ? 1.6 : 1.0)
+    );
+    for (let i = 0; i < sampledUpgrades.length; i++) {
+      pool.push(sampledUpgrades[i]);
+    }
+    // 4+4 yuvalar tamamen doluysa In-Run Limit Break kartlariyla tamamla (havuz asla bos kalmaz)
+    if (pool.length < candidateCount) {
+      const lbCards = LIMIT_BREAK_CARDS.map(lb => ({
+        id: lb.id,
+        name: tSafe(lb.nameKey) || lb.stat,
+        desc: tSafe(lb.descKey) || lb.stat,
+        stat: lb.stat,
+        color: lb.color,
+        isLimitBreak: true,
+        isBonus: true
+      }));
+      const lbPicks = sampleWeightedWithoutReplacement(lbCards, candidateCount - pool.length, () => 1.0);
+      for (let i = 0; i < lbPicks.length; i++) pool.push(lbPicks[i]);
     }
 
-    if (pool.length === 0) {
-      pool = [{ id: 'crystals_bonus', name: t('stat_crystals') || 'CRYSTALS', stat: `+${tierConfig.crystalBonus} CR`, color: tierConfig.primaryColor, desc: t('chest_crystal_bonus', { n: tierConfig.crystalBonus }) || `+${tierConfig.crystalBonus} Crystals` }];
-    }
-
-    this.pendingChestRewards = pool.slice(0, Math.max(1, rewardCount));
+    this.pendingChestAwardCount = Math.min(pool.length, rolledCount);
+    this.pendingChestRewards = pool.slice(0, Math.max(this.pendingChestAwardCount, Math.min(pool.length, 3)));
     this.pendingChestBonusReward = null;
-    this.pendingChestIsJackpot = tier === 'legendary';
+    this.pendingChestIsJackpot = this.pendingChestAwardCount >= 3;
 
     if (jackpotBadge) {
       jackpotBadge.classList.remove('hidden');
-      jackpotBadge.textContent = t(tierConfig.badgeKey) || tierConfig.defaultBadge;
-      jackpotBadge.style.color = tierConfig.primaryColor;
-      jackpotBadge.style.borderColor = tierConfig.primaryColor;
+      if (this.pendingChestAwardCount >= 5) {
+        jackpotBadge.textContent = tSafe('chest_jackpot_5x_badge') || '[JACKPOT: 5X]';
+      } else if (this.pendingChestAwardCount >= 3) {
+        jackpotBadge.textContent = tSafe('chest_jackpot_badge') || '[JACKPOT: 3X]';
+      } else {
+        jackpotBadge.textContent = tSafe('chest_lucky_badge') || '[LUCKY CHEST]';
+      }
     }
 
     if (luckyChestTitle) {
-      luckyChestTitle.textContent = t(tierConfig.nameKey) || tierConfig.defaultName;
-      luckyChestTitle.style.color = tierConfig.primaryColor;
+      luckyChestTitle.textContent = this.pendingChestIsJackpot ? (t('chest_jackpot_title') || '[BÜYÜK İKRAMİYE SANDIĞI]') : t('chest_title');
+      luckyChestTitle.style.color = '#ffbe0b';
     }
 
     if (luckyChestSubtitle) {
@@ -13819,12 +17412,17 @@ class Game {
     const btnAdChestAll = document.getElementById('btn-ad-chest-all');
     const btnAdChestAllText = document.getElementById('btn-ad-chest-all-text');
 
+    const chestTier = requestedTier || this._pendingChestTier || 'common';
     if (btnClaimChest) {
-      btnClaimChest.textContent = t('chest_claim_' + tier) || t('chest_claim_single');
+      btnClaimChest.textContent = this.pendingChestAwardCount >= 3
+        ? (tSafe('chest_claim_multi', { n: this.pendingChestAwardCount }) || `CLAIM ALL (${this.pendingChestAwardCount})`)
+        : (t('chest_claim_' + chestTier) || t('chest_claim_single'));
       btnClaimChest.style.pointerEvents = 'none';
       btnClaimChest.style.opacity = '0.5';
     }
     if (btnAdChestAll) {
+      // 3X / 5X dogal ciktiysa reklamla yukseltme butonunu gizle; 1-item sandikta reklam 1->3 yukseltir
+      btnAdChestAll.style.display = this.pendingChestAwardCount >= 3 ? 'none' : 'flex';
       btnAdChestAll.disabled = true;
       btnAdChestAll.style.pointerEvents = 'none';
       btnAdChestAll.style.opacity = '0.5';
@@ -13855,7 +17453,7 @@ class Game {
       this.chestVfx.start({
         width: this.width,
         height: this.height,
-        tier: tier,
+        tier: chestTier,
         rewards: this.pendingChestRewards,
         primaryReward: this.pendingChestRewards[0],
         isJackpot: this.pendingChestIsJackpot,
@@ -14057,6 +17655,7 @@ class Game {
     if (btnText) btnText.textContent = t('ad_preparing') || 'Reklam Hazırlanıyor...';
 
     const onRewardSuccess = () => {
+      this.runSawRewardedAd = true;
       this.claimLuckyChest(true, true);
     };
 
@@ -14070,10 +17669,11 @@ class Game {
       window.showRewardedAd(
         onRewardSuccess,
         onError,
-        window.ADMOB_CONFIG ? window.ADMOB_CONFIG.chestAdUnitId : null
+        window.ADMOB_CONFIG ? window.ADMOB_CONFIG.combatHighId : null,
+        'chest_all'
       );
     } else {
-      onRewardSuccess();
+      onError('unavailable');
     }
   }
 
@@ -14102,13 +17702,32 @@ class Game {
     this.player.shield = this.player.maxShield;
     this.player.hp = Math.min(this.player.maxHp, this.player.hp + (activeTier === 'legendary' ? 50 : (activeTier === 'epic' ? 35 : 20)));
 
-    const rewardsToApply = claimAll
-      ? (this.pendingChestRewards || [])
-      : [this.pendingChestRewards[this.selectedChestRewardIndex || 0] || this.pendingChestRewards[0]];
+    const allPending = this.pendingChestRewards || [];
+    const naturalAwardCount = Math.max(1, this.pendingChestAwardCount || 1);
+    const effectiveAwardCount = claimAll ? Math.min(allPending.length, Math.max(3, naturalAwardCount)) : Math.min(allPending.length, naturalAwardCount);
+    const rewardsToApply = effectiveAwardCount > 1
+      ? allPending.slice(0, effectiveAwardCount)
+      : [allPending[this.selectedChestRewardIndex || 0] || allPending[0]].filter(Boolean);
+    this.lastChestClaimedCount = rewardsToApply.length;
 
     if (rewardsToApply && rewardsToApply.length > 0) {
+      const hasDualCore = !!(this.masteryTree && (this.masteryTree.keystone_dual_core || 0) >= 1);
       for (let item of rewardsToApply) {
         if (!item) continue;
+        if (item.isLimitBreak || (item.id && item.id.startsWith('lb_'))) {
+          this.applyUpgradeEffect(item.id);
+          continue;
+        }
+        if (!hasDualCore) {
+          if (item.id === 'evo_void_saw' && this.player.evolutions.solarVortexSaw) continue;
+          if (item.id === 'evo_solar_saw' && this.player.evolutions.voidSaw) continue;
+          if (item.id === 'evo_singularity_mine' && this.player.evolutions.nanoClusterMine) continue;
+          if (item.id === 'evo_nano_mine' && this.player.evolutions.singularityMine) continue;
+          if (item.id === 'evo_inferno_ray' && this.player.evolutions.plasmaPrism) continue;
+          if (item.id === 'evo_plasma_prism' && this.player.evolutions.infernoRay) continue;
+          if (item.id === 'evo_absolute_zero' && this.player.evolutions.blizzardVolley) continue;
+          if (item.id === 'evo_blizzard_volley' && this.player.evolutions.absoluteZero) continue;
+        }
         if (item.id.startsWith('evo_')) {
           this.recordDiscoveredEvolution(item.id.replace(/^evo_/, ''));
           this.triggerEvolutionSurge(item.id, item.color || '#ffbe0b');
@@ -14137,7 +17756,24 @@ class Game {
           this.player.evolutions.hyperPlasma = true;
         } else if (item.id === 'evo_void_drones') {
           this.player.evolutions.voidDrones = true;
+        } else if (item.id === 'evo_void_saw') {
+          this.player.evolutions.voidSaw = true;
+        } else if (item.id === 'evo_solar_saw') {
+          this.player.evolutions.solarVortexSaw = true;
+        } else if (item.id === 'evo_singularity_mine') {
+          this.player.evolutions.singularityMine = true;
+        } else if (item.id === 'evo_nano_mine') {
+          this.player.evolutions.nanoClusterMine = true;
+        } else if (item.id === 'evo_inferno_ray') {
+          this.player.evolutions.infernoRay = true;
+        } else if (item.id === 'evo_plasma_prism') {
+          this.player.evolutions.plasmaPrism = true;
+        } else if (item.id === 'evo_absolute_zero') {
+          this.player.evolutions.absoluteZero = true;
+        } else if (item.id === 'evo_blizzard_volley') {
+          this.player.evolutions.blizzardVolley = true;
         } else {
+
           this.player.upgrades[item.id] = (this.player.upgrades[item.id] || 0) + 1;
           if (item.id === 'magnet') this.player.magnetRange += 40;
           else if (item.id === 'shield') {
@@ -14169,6 +17805,7 @@ class Game {
       this.updateHUD();
       return;
     }
+    this.modalCooldownTimer = 150;
     this.startSmoothResume(34);
     this.updateHUD();
   }
@@ -14197,7 +17834,15 @@ class Game {
     if (btnStart) {
       const launchText = btnStart.querySelector('.launch-text') || btnStart;
       if (launchText) {
-        launchText.textContent = isFlight0 ? 'GÖREVE BAŞLA (BÖLÜM 1)' : (t('btn_start') || 'GÖREVE BAŞLA');
+        if (isFlight0) {
+          launchText.textContent = t('btn_start_stage1');
+        } else if (this.currentMode === 'storm') {
+          launchText.textContent = t('btn_start_storm');
+        } else if (this.currentMode === 'mutator') {
+          launchText.textContent = t('btn_start_mutator');
+        } else {
+          launchText.textContent = t('btn_start');
+        }
       }
     }
 
@@ -14224,15 +17869,15 @@ class Game {
       btnLuckyWheel.style.display = (flights >= 1 || maxStage >= 2) ? '' : 'none';
     }
 
-    // 3. Sefer Bölüm 3 tamamlandı (maxStage >= 4): Fırtına Modu & Lider Tablosu açılır
+    // 3. Sefer Bölüm 1 tamamlandı veya 2 uçuş yapıldı (maxStage >= 2 || flights >= 2): Fırtına Modu & Lider Tablosu açılır
     const btnLeaderboard = document.getElementById('btn-leaderboard');
     if (btnLeaderboard) {
-      btnLeaderboard.style.display = (maxStage >= 4) ? '' : 'none';
+      btnLeaderboard.style.display = (maxStage >= 2 || flights >= 2) ? '' : 'none';
     }
 
     const modeStormEl = document.getElementById('mode-storm');
     if (modeStormEl) {
-      if (maxStage < 4) {
+      if (maxStage < 2 && flights < 2) {
         modeStormEl.classList.add('feature-locked');
       } else {
         modeStormEl.classList.remove('feature-locked');
@@ -14448,58 +18093,21 @@ class Game {
   updateGameOverRestartBtn() {
     const btnRestart = document.getElementById('btn-restart');
     if (!btnRestart) return;
-
-    const stats = [
-      { id: 'hullMax', bonus: '+20 HP', toastKey: 'hybrid_toast_hull' },
-      { id: 'shieldMax', bonus: '+15', toastKey: 'hybrid_toast_shield' },
-      { id: 'damageBoost', bonus: '+12%', toastKey: 'hybrid_toast_damage' },
-      { id: 'magnet', bonus: '+18', toastKey: 'hybrid_toast_magnet' }
-    ];
-
-    const affordable = [];
-    for (const s of stats) {
-      const cfg = TECH_WORKSHOP_CONFIG[s.id];
-      if (!cfg) continue;
-      const lvl = (this.techUpgrades && this.techUpgrades[s.id]) || 0;
-      if (lvl >= cfg.maxLevel) continue;
-      const cost = cfg.costs[lvl];
-      if (cost <= this.totalCrystals) {
-        affordable.push({
-          stat: s.id,
-          lvl,
-          cost,
-          name: t('tech_' + s.id + '_name'),
-          bonus: s.bonus,
-          toast: t(s.toastKey)
-        });
-      }
-    }
-
-    if (affordable.length > 0) {
-      // Pick cheapest upgrade so rookie can immediately experience permanent progression
-      affordable.sort((a, b) => a.cost - b.cost);
-      const best = affordable[0];
-      this.pendingHybridUpgrade = best;
-
-      btnRestart.className = 'go-primary-restart-btn btn-hybrid-launch';
-      btnRestart.innerHTML = `
-        <span class="hybrid-tag"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="margin-right:2px;"><path d="M5 0L1 6h4l-1 4 5-6H5l1-4z" fill="#00f0ff"/></svg>${best.name.toUpperCase()} (${best.bonus}) • ${best.cost.toLocaleString()} CR</span>
-        <span class="hybrid-title">${t('hybrid_launch_title')}</span>
-      `;
-
-      // Hide lower static revenge card when primary CTA handles the upgrade
-      const revengeCard = document.getElementById('go-revenge-card');
-      if (revengeCard) revengeCard.style.display = 'none';
-    } else {
-      this.pendingHybridUpgrade = null;
-      btnRestart.className = 'go-primary-restart-btn btn-instant-launch';
-      btnRestart.innerHTML = `
-        <span class="hybrid-title"><svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12" style="margin-right:6px;"><path d="M6 1c1.5 0 3 2.5 3 5.5l1.5 2.5-2.5-1-2 4-2-4-2.5 1 1.5-2.5C2.5 3.5 4 1 6 1z" fill="currentColor"/><rect x="5" y="4" width="2" height="2" fill="#030816"/></svg>${t('instant_rematch_title')}</span>
-      `;
-    }
+    this.pendingHybridUpgrade = null;
+    btnRestart.className = 'go-primary-restart-btn btn-instant-launch';
+    btnRestart.innerHTML = `
+      <span class="hybrid-title"><svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12" style="margin-right:6px;"><path d="M6 1c1.5 0 3 2.5 3 5.5l1.5 2.5-2.5-1-2 4-2-4-2.5 1 1.5-2.5C2.5 3.5 4 1 6 1z" fill="currentColor"/><rect x="5" y="4" width="2" height="2" fill="#030816"/></svg>${t('btn_retry') || 'TEKRAR OYNA'}</span>
+    `;
   }
 
   gameOver() {
+    this.autoSynergyEnabled = false;
+    if (this._autoSynergyTimer) { clearTimeout(this._autoSynergyTimer); this._autoSynergyTimer = null; }
+    this.isCriticalBreach = false;
+    this.breachPulseTimer = 0;
+    this.radioBannerTimer = 0;
+    const radioBannerEl = document.getElementById('radio-transmission-banner');
+    if (radioBannerEl) radioBannerEl.classList.add('hidden');
     if (this.isTestFlight) {
       this.endShipTestFlight();
       return;
@@ -14519,8 +18127,9 @@ class Game {
     const killerInfoEl = document.getElementById('go-killer-info');
     if (killerInfoEl) {
       const killerLabel = typeof this.getDamageSourceLabel === 'function' ? this.getDamageSourceLabel(killerSource) : String(killerSource).toUpperCase();
-      const dmgSuffix = this.lastDamageAmount ? ` (HASAR: ${this.lastDamageAmount})` : '';
-      killerInfoEl.textContent = `SON DARBE: ${killerLabel}${dmgSuffix}`;
+      killerInfoEl.textContent = this.lastDamageAmount
+        ? t('go_last_hit_dmg', { killer: killerLabel, dmg: this.lastDamageAmount })
+        : t('go_last_hit', { killer: killerLabel });
       if (killerInfoEl.dataset) killerInfoEl.dataset.source = killerSource;
       if (killerInfoEl.style) killerInfoEl.style.display = 'block';
     }
@@ -14546,6 +18155,10 @@ class Game {
     this.syncSubmitCurrentScores();
     const gamesPlayed = parseInt(localStorage.getItem('neon_games_played') || '0', 10) + 1;
     localStorage.setItem('neon_games_played', gamesPlayed.toString());
+    try {
+      notifications.requestPermissionAfterFlight(gamesPlayed);
+      notifications.scheduleRetentionNotifications();
+    } catch (e) {}
     this.noteQuietRunForAdGap();
     this.logEvent('run_end', { score: this.player.score, time: Math.round(this.gameTime), level: this.player.level, mode: this.currentMode, record: isNewRecord, killer: killerSource });
     this.applyMenuProgression();
@@ -14595,11 +18208,23 @@ class Game {
       }
     }
 
-    // İlk Uçuş Tamamlama Kutlaması (FTUE)
+    // Ilk Ucus Tamamlama Kutlamasi (FTUE): Welcome bonus modal menu donusunde oyuncu tarafindan talep edilir
     if (gamesPlayed === 1) {
       setTimeout(() => {
         this.showToast(t('toast_unlocked_celebration', { name: t('dock_hangar') || 'HANGAR' }), '#39ff14');
       }, 1000);
+    }
+
+    const btnGoHangar = document.getElementById('btn-gameover-hangar');
+    const btnGoHangarLabel = document.getElementById('btn-gameover-hangar-label');
+    if (btnGoHangar) {
+      if ((this.unlockedLevel || 1) <= 2 || gamesPlayed <= 2) {
+        btnGoHangar.classList.add('ftue-stage2-guide-glow', 'pulse');
+        if (btnGoHangarLabel) btnGoHangarLabel.textContent = t('gameover_hangar_stage2_cta');
+      } else {
+        btnGoHangar.classList.remove('ftue-stage2-guide-glow', 'pulse');
+        if (btnGoHangarLabel) btnGoHangarLabel.textContent = t('dock_hangar');
+      }
     }
 
     if (finalCrystals) finalCrystals.textContent = `+${totalRunGain.toLocaleString()} CR`;
@@ -14622,13 +18247,18 @@ class Game {
     const totalFlights = (this.pilotStats && typeof this.pilotStats.totalFlights === 'number')
       ? this.pilotStats.totalFlights
       : parseInt(localStorage.getItem('neon_games_played') || '0', 10);
+    const isStage1Classic = this.currentMode === 'classic' && (this.selectedLevel || 1) === 1;
+    const maxRevives = isStage1Classic ? 2 : 1;
     const btnAdRevive = document.getElementById('btn-ad-revive');
     if (btnAdRevive) {
-      if ((this.revivesUsed || 0) >= 1) {
+      if ((this.revivesUsed || 0) >= maxRevives) {
         btnAdRevive.style.display = 'none';
       } else {
         btnAdRevive.style.display = 'flex';
-        if (totalFlights <= 1) {
+        if (isStage1Classic && (this.revivesUsed || 0) < 2) {
+          btnAdRevive.className = 'go-revive-btn go-revive-free-net';
+          btnAdRevive.innerHTML = `<svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><path d="M8 1v6M8 9v6M1 8h6M9 8h6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg> <span class="btn-main-text"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="margin-right:3px;"><path d="M5 0L1 6h4l-1 4 5-6H5l1-4z" fill="currentColor"/></svg>${t('btn_revive_stage1_free')}</span> <span class="btn-pill-tag">${t('btn_revive_no_ad_tag')}</span>`;
+        } else if (totalFlights === 0 && (this.revivesUsed || 0) === 0) {
           btnAdRevive.className = 'go-revive-btn go-revive-free-net';
           btnAdRevive.innerHTML = `<svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><path d="M8 1v6M8 9v6M1 8h6M9 8h6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg> <span class="btn-main-text"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 10 10" style="margin-right:3px;"><path d="M5 0L1 6h4l-1 4 5-6H5l1-4z" fill="currentColor"/></svg>${t('btn_revive_tutorial_action')}</span> <span class="btn-pill-tag">${t('btn_revive_tutorial_tag')}</span>`;
         } else if (isNoAds && !this.vipReviveUsedThisRun) {
@@ -14659,28 +18289,30 @@ class Game {
 
   noteQuietRunForAdGap() {
     if (this.adGapCounted || this.runSawRewardedAd) return;
-    if ((this.gameTime || 0) < 60) return;
+    if ((this.gameTime || 0) < 45) return;
     const gamesPlayed = parseInt(localStorage.getItem('neon_games_played') || '0', 10);
-    if (gamesPlayed <= 2) return;
+    if (gamesPlayed < 2) return;
     this.adGapCounted = true;
     const quietRuns = parseInt(localStorage.getItem('neon_runs_since_any_ad') || '0', 10) + 1;
     localStorage.setItem('neon_runs_since_any_ad', String(quietRuns));
   }
 
   maybeOfferMenuInterstitial() {
+    if (localStorage.getItem('neon_no_ads') === 'true') return;
     if (this.menuBreakAdOffered) return;
     this.menuBreakAdOffered = true;
     if (this.runSawRewardedAd) return;
-    if ((this.gameTime || 0) < 60) return;
+    if ((this.gameTime || 0) < 45) return;
     const gamesPlayed = parseInt(localStorage.getItem('neon_games_played') || '0', 10);
-    if (gamesPlayed <= 2) return;
+    if (gamesPlayed < 2) return;
     const quietRuns = parseInt(localStorage.getItem('neon_runs_since_any_ad') || '0', 10);
-    if (quietRuns < 4) return;
+    if (quietRuns < 2) return;
     if (window.triggerGameOverInterstitial) window.triggerGameOverInterstitial();
   }
 
-  executeRevive() {
+  executeRevive(reviveType = 'ad') {
     this.revivesUsed = (this.revivesUsed || 0) + 1;
+    analytics.logReviveUsed(reviveType);
     this.deathPop = 0;
     if (gameoverModal) gameoverModal.classList.add('hidden');
     if (hud) hud.classList.remove('hidden');
@@ -14689,29 +18321,45 @@ class Game {
     this.updateHUD();
     this.startSmoothResume(34);
     if (this.player) {
-      this.player.hp = Math.round(this.player.maxHp * 0.6);
+      this.player.hp = this.player.maxHp;
       this.player.shield = this.player.maxShield;
-      this.player.invulnerableTimer = 180; // 3 saniye dokunulmazlık
+      this.player.invulnerableTimer = 240; // 4 saniye dokunulmazlık (240 kare)
+      this.player.overchargeTimer = Math.max(this.player.overchargeTimer || 0, 360); // 6 saniye Overcharge (360 kare)
       this.player.lastStandUsed = false;
       this.player._lastStandClamped = false;
-      this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 360);
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 420);
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 320);
       this.particles.spawnFloatingText(this.player.x, this.player.y - 40, t('float_revived'), '#ffd700', 18);
     }
 
-    // 5 Adımlı Koreografi 6: 360° EMP ile ekrandaki tüm düşman mermilerini süpür
+    // 360 Derece EMP mermi ve düşman temizliği
     if (this.enemyProjectiles) {
       this.enemyProjectiles.length = 0;
     }
+    if (this.telegraphs) {
+      this.telegraphs.length = 0;
+    }
+    if (this.activeBeams) {
+      this.activeBeams.length = 0;
+    }
     if (this.enemies) {
       for (const enemy of this.enemies) {
-        if (!enemy.isBoss && !enemy.isIndestructible) {
+        if (!enemy || enemy.toRemove || enemy.hp <= 0) continue;
+        const isBossTarget = enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'));
+        if (!isBossTarget && !enemy.isIndestructible) {
           const dx = enemy.x - this.player.x;
           const dy = enemy.y - this.player.y;
           const d = Math.hypot(dx, dy) || 1;
-          if (d < 350) {
-            enemy.x += (dx / d) * 75;
-            enemy.y += (dy / d) * 75;
-            enemy.frozen = 60;
+          if (d < 420) {
+            const empDmg = this.applyCappedEnemyDamage(enemy, 45);
+            this.recordWeaponDamage('emp', empDmg);
+            if (enemy.hp <= 0) {
+              this.handleEnemyDeath(enemy);
+            } else {
+              enemy.x += (dx / d) * 90;
+              enemy.y += (dy / d) * 90;
+              enemy.frozen = 90;
+            }
           }
         }
       }
@@ -14800,11 +18448,45 @@ class Game {
       return;
     }
 
+    // Modal Bekleme Sayaci (Her karede tam 1 kez azalir; modal yagmurunu onler)
+    if (this.modalCooldownTimer > 0) {
+      this.modalCooldownTimer = Math.max(0, this.modalCooldownTimer - dt);
+    }
+
+    // Diegetik FTUE Rehberi, Yönlü Sarsıntı Sönümleme, Gemi Squash/Stretch ve Odometer Skor
+    this.updateFtueGuide(dt);
+    if (this.shakeOffsetX || this.shakeOffsetY) {
+      const decay = Math.pow(0.72, dt);
+      this.shakeOffsetX = (this.shakeOffsetX || 0) * decay;
+      this.shakeOffsetY = (this.shakeOffsetY || 0) * decay;
+      if (Math.abs(this.shakeOffsetX) < 0.15) this.shakeOffsetX = 0;
+      if (Math.abs(this.shakeOffsetY) < 0.15) this.shakeOffsetY = 0;
+    }
+    if (this.player) {
+      const squashLerp = 1 - Math.pow(0.76, dt);
+      this.player.squashX = (this.player.squashX || 1) + (1 - (this.player.squashX || 1)) * squashLerp;
+      this.player.squashY = (this.player.squashY || 1) + (1 - (this.player.squashY || 1)) * squashLerp;
+      if (this.displayedScore !== undefined && this.displayedScore < this.player.score) {
+        const diff = this.player.score - this.displayedScore;
+        this.displayedScore = diff < 2 ? this.player.score : this.displayedScore + diff * Math.min(1, 0.25 * dt);
+        if (scoreDisplay) scoreDisplay.textContent = Math.round(this.displayedScore).toLocaleString();
+      }
+    }
+
     // Kombo Zamanlayıcısı
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) {
         this.comboCount = 0;
+      }
+    }
+
+    // Radyo Bildirim Paneli Zamanlayıcısı
+    if (this.radioBannerTimer > 0) {
+      this.radioBannerTimer = Math.max(0, this.radioBannerTimer - dt);
+      if (this.radioBannerTimer <= 0) {
+        const radioBannerEl = document.getElementById('radio-transmission-banner');
+        if (radioBannerEl) radioBannerEl.classList.add('hidden');
       }
     }
 
@@ -14874,7 +18556,7 @@ class Game {
       const addedSecs = Math.floor(this.timeAccumulator);
       this.gameTime += addedSecs;
       this.timeAccumulator -= addedSecs;
-      sounds.setCombatIntensity(Math.min(1.0, this.gameTime / 180));
+      sounds.setCombatIntensity(Math.min(1.0, 0.35 + (this.gameTime / 140) * 0.65));
       // Her 30 saniyede bir dalga seviyesi artar
       if (this.gameTime % 30 === 0) {
         this.wave++;
@@ -14951,10 +18633,22 @@ class Game {
       if (this.warpTimer < 0) this.warpTimer = 0;
     }
 
-    // Ekran Sarsıntısını Azalt
+    // Ekran Sarsıntısını Azalt (Trauma-Kare + Legacy Uyumlu Sönümleme)
+    if (this.shakeTrauma > 0) {
+      this.shakeTrauma = Math.max(0, this.shakeTrauma - 0.045 * dt);
+    }
     if (this.screenShake > 0) {
       this.screenShake *= Math.pow(0.9, dt);
       if (this.screenShake < 0.2) this.screenShake = 0;
+    }
+
+    // Ilk Dokunus Yumusak Yay Kaydirmasi (PLAYER_BASE_CONFIG.touchYOffset = -46px, ~120ms)
+    if (this.touchNudgeRemaining && Math.abs(this.touchNudgeRemaining) > 0.25 && this.player) {
+      const step = this.touchNudgeRemaining * Math.min(1, 0.28 * dt);
+      const minY = Math.max(36, this.height * 0.38);
+      this.player.targetY = Math.max(minY, Math.min(this.height - 36, this.player.targetY + step));
+      this.touchNudgeRemaining -= step;
+      if (Math.abs(this.touchNudgeRemaining) <= 0.25) this.touchNudgeRemaining = 0;
     }
 
     // Savunma Hattı Flaşını Azalt
@@ -14969,16 +18663,57 @@ class Game {
       if (this.damageFlash < 0) this.damageFlash = 0;
     }
 
-    // Sıyırma (Graze) Siyan Flaş/Vinyet Sönümlemesi
+    // Sıyırma (Graze) Siyan Flaş/Vinyet Sönümlemesi (~24 kare / 0.4 sn, dt 60fps kare birimi)
     if (this.grazePulse > 0) {
-      this.grazePulse -= 2.5 * dt;
+      this.grazePulse -= 0.042 * dt;
       if (this.grazePulse < 0) this.grazePulse = 0;
     }
+
+    // === KRİTİK HASAR / GÖVDE KIRILMASI SİSTEMİ (CRITICAL HULL BREACH) ===
+    const maxHp = this.player.maxHp || 100;
+    const hpRatio = (this.player.hp / maxHp);
+    if (hpRatio <= 0.28 && !this.isCriticalBreach) {
+      this.isCriticalBreach = true;
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#ff0055', 180);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 45, t('breach_warning_float') || '[KRİTİK] GÖVDE KIRILMASI!', '#ff0055', 16);
+      if (typeof this.triggerRadioCallout === 'function') this.triggerRadioCallout('hull_breach');
+      sounds.playBossAlarm();
+      if (vibrate.heavy) vibrate.heavy();
+      this.screenShake = 8;
+      this.breachPulseTimer = 90;
+      this.spawnEmergencyRepairWrench();
+      if (typeof sounds.playWarningPulse === 'function') sounds.playWarningPulse();
+    } else if (hpRatio > 0.28 && this.isCriticalBreach) {
+      this.isCriticalBreach = false;
+      this.breachPulseTimer = 0;
+    }
+
+    // Kritik hasar boyunca periyodik gerilim nabzi (1.5 sn'de bir)
+    if (this.isCriticalBreach) {
+      this.breachPulseTimer = (this.breachPulseTimer || 0) - dt;
+      if (this.breachPulseTimer <= 0) {
+        this.breachPulseTimer = 90;
+        if (typeof sounds.playWarningPulse === 'function') sounds.playWarningPulse();
+      }
+    }
+
+    if (this.isCriticalBreach) {
+      // Kritik hasar duman ve kıvılcım efektleri
+      if (Math.random() < 0.35 * dt) {
+        this.particles.spawnExplosion(this.player.x + (Math.random() * 16 - 8), this.player.y + 12, '#ff5500', 1, 0.7);
+      }
+      if (Math.random() < 0.20 * dt) {
+        this.particles.spawnHitSparks(this.player.x, this.player.y, 0, 1, '#ffbe0b');
+      }
+    }
+
+    // Adrenalin Overdrive: kritik hasarda ceza yerine +%15 manevra (clutch hissi)
+    const breachSlow = this.isCriticalBreach ? 1.15 : 1.0;
 
     // Oyuncu Hareketi (Klavye desteği)
     const skinSpeed = this.player.speedMultiplier || 1;
     const overthrust = (this.currentSkinId === 'cyberpunk' && this.player.adrenalineTimer > 0) ? 1.25 : 1;
-    const moveSpeed = 5.4 * dt * skinSpeed * overthrust;
+    const moveSpeed = 5.4 * dt * skinSpeed * overthrust * breachSlow;
     if (this.keys['ArrowLeft'] || this.keys['KeyA']) this.player.targetX -= moveSpeed;
     if (this.keys['ArrowRight'] || this.keys['KeyD']) this.player.targetX += moveSpeed;
     if (this.keys['ArrowUp'] || this.keys['KeyW']) this.player.targetY -= moveSpeed;
@@ -14989,9 +18724,8 @@ class Game {
     const dy = this.player.targetY - this.player.y;
     const moveDist = Math.hypot(dx, dy);
     const speedMult = (this.player.speedMultiplier || 1) * ((this.currentSkinId === 'cyberpunk' && this.player.adrenalineTimer > 0) ? 1.25 : 1);
-    const follow = Math.min(1, Math.max(0.70 * dt, 1 - Math.exp(-28 * (dt / 60) * 2.65)) * speedMult);
-    this.player.vx = dx * follow;
-    this.player.vy = dy * follow;
+    const follow = Math.min(1, Math.max(0.70 * dt, 1 - Math.exp(-28 * (dt / 60) * 2.65)) * speedMult * breachSlow);
+
     this.player.x += dx * follow;
     this.player.y += dy * follow;
     if (this.player.knockX || this.player.knockY) {
@@ -15086,55 +18820,90 @@ class Game {
       }
     }
 
-    // Asit İzi & Zehir Emisyonu (Toxic Jet Özel Yeteneği: İleri Yönlü Biyolojik Korozyon Konisi)
-    if (this.currentSkinId === 'toxic' && (this.frames % 12 === 0)) {
-      this.particles.spawnExplosion(this.player.x + (Math.random() * 24 - 12), this.player.y - 30, '#05ffa1', 3, 1.6);
-      for (let enemy of this.enemies) {
-        if (enemy.hp > 0 && !enemy.toRemove && Math.abs(enemy.x - this.player.x) < 48 && enemy.y < this.player.y && enemy.y > this.player.y - 120) {
-          const applied = this.applyCappedEnemyDamage(enemy, 2.2 * dt, false);
-          this.recordWeaponDamage('special', applied);
-          if (enemy.hp <= 0) {
-            this.handleEnemyDeath(enemy);
+    // Zehir Neon: Zehir Zinciri (Chain Spores) - Sahadaki asit spor havuzlarını güncelle
+    if (this.acidSpores && this.acidSpores.length > 0) {
+      for (let si = this.acidSpores.length - 1; si >= 0; si--) {
+        const spore = this.acidSpores[si];
+        spore.timer -= dt;
+        if (this.frames % 8 === 0) {
+          this.particles.spawnExplosion(spore.x + (Math.random() * 24 - 12), spore.y + (Math.random() * 24 - 12), '#05ffa1', 2, 1.2);
+        }
+        for (let enemy of this.enemies) {
+          if (!enemy || enemy.hp <= 0 || enemy.toRemove) continue;
+          if (Math.hypot(enemy.x - spore.x, enemy.y - spore.y) <= spore.radius) {
+            const applied = this.applyCappedEnemyDamage(enemy, (spore.dps || 14) * dt * (1 / 60) * (this.player.damageMultiplier || 1), false);
+            this.recordWeaponDamage('special', applied);
+            if (enemy.hp <= 0) this.handleEnemyDeath(enemy);
           }
         }
+        if (spore.timer <= 0) this.acidSpores.splice(si, 1);
       }
     }
 
+    // Vortex Nebula: Graviton Şok Dalgası (Graviton Pulse) - Her 6 sn mor halka mermileri siler, %40 yavaşlatır, kristalleri çeker
     if (this.currentSkinId === 'vortex') {
       this.player.vortexTimer = (this.player.vortexTimer || 0) + dt;
-      if (this.player.vortexTimer >= SHIP_BALANCE.vortex.singularityIntervalFrames) {
+      const pulseInterval = (SHIP_BALANCE.vortex && SHIP_BALANCE.vortex.pulseIntervalFrames) || 360;
+      if (this.player.vortexTimer >= pulseInterval) {
         this.player.vortexTimer = 0;
-        sounds.playLaser();
-        this.vortices.push({
-          x: this.player.x,
-          y: Math.max(70, this.player.y - 130),
-          timer: SHIP_BALANCE.vortex.singularityDurationFrames,
-          radius: SHIP_BALANCE.vortex.singularityRadius,
-          isNovaVortex: true,
-          isShipSingularity: true
-        });
-        this.particles.spawnShockwave(this.player.x, this.player.y - 40, '#bf5af2', 70);
+        sounds.playWarp();
+        this.screenShake = Math.max(this.screenShake || 0, 4);
+        this.particles.spawnShockwave(this.player.x, this.player.y, '#bf5af2', 260);
+        this.particles.spawnShockwave(this.player.x, this.player.y, '#38bdf8', 160);
+        this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '[GRAVİTON HALKASI]', '#bf5af2', 15);
+        if (Array.isArray(this.enemyProjectiles)) {
+          for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+            const ep = this.enemyProjectiles[i];
+            if (ep) {
+              this.particles.spawnExplosion(ep.x, ep.y, '#bf5af2', 2, 1.0);
+              this.removeEnemyProjectile ? this.removeEnemyProjectile(i) : this.enemyProjectiles.splice(i, 1);
+            }
+          }
+        }
+        for (let enemy of this.enemies) {
+          if (enemy && enemy.hp > 0 && !enemy.toRemove) {
+            enemy.slowTimer = Math.max(enemy.slowTimer || 0, 90);
+            enemy.slowRatio = 0.40;
+            this.particles.spawnHitSparks(enemy.x, enemy.y, 0, 2, '#bf5af2');
+          }
+        }
+        if (Array.isArray(this.gems)) {
+          for (let gem of this.gems) {
+            gem.magnetized = true;
+          }
+        }
       }
     }
 
+    // Chrono Apex: Krono Genleşmesi (Matrix Bullet-Time) - Her 8.5 sn düşmanları ve mermileri 2 sn %55 ağır çekime sokar
     if (this.currentSkinId === 'chrono') {
       this.player.chronoTimer = (this.player.chronoTimer || 0) + dt;
-      if (this.player.chronoTimer >= SHIP_BALANCE.chrono.chronoNovaIntervalFrames) {
+      const dilationInterval = (SHIP_BALANCE.chrono && SHIP_BALANCE.chrono.chronoDilationIntervalFrames) || 510;
+      if (this.player.chronoTimer >= dilationInterval) {
         this.player.chronoTimer = 0;
-        const freezeDur = SHIP_BALANCE.chrono.chronoFreezeDurationFrames;
-        sounds.playCrit();
-        this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 160);
-        this.particles.spawnFloatingText(this.player.x, this.player.y - 30, t('perk_chrono_freeze'), '#ffd700', 14);
+        this.chronoDilationTimer = 120; // 2.0 saniye
+        sounds.playWarp();
+        this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 220);
+        this.particles.spawnShockwave(this.player.x, this.player.y, '#ffffff', 140);
+        this.particles.spawnFloatingText(this.player.x, this.player.y - 35, '[KRONO GENLEŞMESİ]', '#ffd700', 16);
         for (let enemy of this.enemies) {
-          if (enemy.hp > 0 && !enemy.toRemove) {
-            const boss = enemy.isBoss || (enemy.type && String(enemy.type).startsWith('boss'));
-            enemy.freezeTimer = boss ? 0 : freezeDur;
-            if (boss) enemy.slowTimer = freezeDur;
+          if (enemy && enemy.hp > 0 && !enemy.toRemove) {
+            enemy.slowTimer = Math.max(enemy.slowTimer || 0, 120);
+            enemy.slowRatio = 0.55;
+            this.particles.spawnHitSparks(enemy.x, enemy.y, 0, 2, '#ffd700');
           }
         }
-        for (let ep of this.enemyProjectiles) {
-          ep.freezeTimer = freezeDur;
-        }
+      }
+    }
+
+    // Spektral Gölge (Phantom Decoy) güncellemesi
+    if (this.spectralDecoy) {
+      this.spectralDecoy.timer -= dt;
+      if (this.frames % 10 === 0) {
+        this.particles.spawnExplosion(this.spectralDecoy.x + (Math.random() * 20 - 10), this.spectralDecoy.y + (Math.random() * 20 - 10), '#00e5ff', 2, 1.2);
+      }
+      if (this.spectralDecoy.timer <= 0) {
+        this.spectralDecoy = null;
       }
     }
 
@@ -15143,7 +18912,7 @@ class Game {
       const zone = this.fireZones[fi];
       zone.timer -= dt;
       if (this.frames % 8 === 0) {
-        this.particles.spawnExplosion(zone.x + (Math.random() * 40 - 20), zone.y + (Math.random() * 40 - 20), '#ff3d00', 2, 1.1);
+        this.particles.spawnExplosion(zone.x + (Math.random() * 40 - 20), zone.y + (Math.random() * 40 - 20), '#ffd700', 2, 1.1);
       }
       for (let enemy of this.enemies) {
         if (enemy.hp <= 0 || enemy.toRemove) continue;
@@ -15170,8 +18939,7 @@ class Game {
       this.player.combatZone = currentZone;
       if (prevZone) {
         sounds.playJetMorph(currentZone);
-        // Telefon üzerinde güçlü ve kesin hissedilen haptik vuruş
-        vibrate.heavy();
+        vibrate.medium();
         this.player.zoneFlash = 1.0; // Jet üzerinde anlık reaktif parlama
         this.player.morphAnim = 1.0; // Transformers / mekanik dönüşüm sayacı
         this.player.zoneTransitionAnim = 1.0;
@@ -15179,12 +18947,18 @@ class Game {
         this.zoneLineFlashZone = currentZone;
 
         const zColor = currentZone === 'front' ? '#38bdf8' : '#ff0055';
-        if (localStorage.getItem('neon_zone_hint') !== '1') {
+        if (this._zoneHintDone === undefined) {
+          this._zoneHintDone = localStorage.getItem('neon_zone_hint') === '1';
+        }
+        if (!this._zoneHintDone) {
           const hintKey = currentZone === 'front' ? 'tut_zone_front' : 'tut_zone_rear';
           this.particles.spawnFloatingText(this.player.x, this.player.y - 42, txt(hintKey), zColor, 13);
           const seen = (this._zoneHints || '') + currentZone;
           this._zoneHints = seen;
-          if (seen.includes('front') && seen.includes('rear')) localStorage.setItem('neon_zone_hint', '1');
+          if (seen.includes('front') && seen.includes('rear')) {
+            this._zoneHintDone = true;
+            localStorage.setItem('neon_zone_hint', '1');
+          }
         }
         this.player.zoneBannerTimer = 0;
         this.particles.spawnShockwave(this.player.x, this.player.y, '#ffffff', 52);
@@ -15195,12 +18969,15 @@ class Game {
       }
     }
 
-    // Ön hatta (Hücum Bölgesi) kalma cesareti ödülü: Sürekli bonus Overdrive enerjisi üretir!
+    // Ön hatta (Hücum Bölgesi) kalma cesareti ödülü: 3x hızlı Overdrive enerjisi üretir!
     if (this.player.combatZone === 'front' && !this.player.isFever) {
-      this.player.feverCharge = Math.min(100, this.player.feverCharge + 0.08 * dt);
+      this.player.feverCharge = Math.min(100, this.player.feverCharge + 0.22 * dt);
       if (Math.random() < 0.25 * dt) {
         this.particles.spawnExplosion(this.player.x + (Math.random() * 20 - 10), this.player.y + 15, '#ff0055', 2, 1.0);
       }
+    }
+    if (this.player.dashCooldown > 0) {
+      this.player.dashCooldown = Math.max(0, this.player.dashCooldown - dt);
     }
 
     // Hareket Etmeme Durumu (Sabit Odaklanmış Siper Duruşu - Bir Tık Daha Hızlı Seri Atış)
@@ -15394,6 +19171,16 @@ class Game {
     // Telegraph Lazer Uyarılarını Güncelle (Boss aktifken yeni telegraf uyarıları iptal edilir)
     if (this.currentBoss && !this.currentBoss.toRemove) {
       this.telegraphs = [];
+      this.sideEntryTelegraphs = [];
+    }
+    if (Array.isArray(this.sideEntryTelegraphs) && this.sideEntryTelegraphs.length > 0) {
+      for (let ti = this.sideEntryTelegraphs.length - 1; ti >= 0; ti--) {
+        const tel = this.sideEntryTelegraphs[ti];
+        tel.timer -= dt;
+        if (tel.timer <= 0) {
+          this.sideEntryTelegraphs.splice(ti, 1);
+        }
+      }
     }
     for (let i = this.telegraphs.length - 1; i >= 0; i--) {
       const tel = this.telegraphs[i];
@@ -15470,8 +19257,19 @@ class Game {
             return Math.hypot(ep.x - this.player.x, ep.y - this.player.y) > 240;
           });
           this.particles.spawnFloatingText(this.player.x, this.player.y - 30, 'EMP SAVUNMA!', '#00f0ff', 15);
+        } else if (p.type === 'nano_repair') {
+          // İngiliz Anahtarı / Nanite Repair Wrench - Kritik Gövde Kırılmasını tamir eder & +40% HP yeniler!
+          const healAmount = Math.max(25, Math.round(this.player.maxHp * 0.40));
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmount);
+          this.isCriticalBreach = false;
+          sounds.playPowerup();
+          if (vibrate.success) vibrate.success();
+          this.particles.spawnShockwave(this.player.x, this.player.y, '#05ffa1', 220);
+          this.particles.spawnFloatingText(this.player.x, this.player.y - 35, t('float_hull_repaired') || 'GÖVDE ONARILDI! (+40% HP)', '#05ffa1', 17);
+          this.updateHUD();
         }
         this.powerups.splice(i, 1);
+
       } else if (p.toRemove) {
         this.powerups.splice(i, 1);
       }
@@ -15651,7 +19449,7 @@ class Game {
       vortex.timer -= dt;
 
       // Kristalleri girdaba doğru çek (optimize kare mesafe)
-      const pullRadius = vortex.isNovaVortex ? 260 : 130;
+      const pullRadius = vortex.isNovaVortex ? 300 : 170;
       const pullRadiusSq = pullRadius * pullRadius;
       for (let gem of this.gems) {
         if (gem.toRemove) continue;
@@ -15659,34 +19457,54 @@ class Game {
         const dy = gem.y - vortex.y;
         const dSq = dx * dx + dy * dy;
         if (dSq < pullRadiusSq && dSq > 1) {
-          gem.x -= dx * 0.1 * dt;
-          gem.y -= dy * 0.1 * dt;
+          const dist = Math.sqrt(dSq);
+          const pullPwr = Math.max(0.15, 1 - dist / pullRadius) * 4.8 * dt;
+          gem.x -= (dx / dist) * pullPwr;
+          gem.y -= (dy / dist) * pullPwr;
         }
       }
 
-      // Yakındaki düşmanlara çekim ve hasar uygula
+      // Yakındaki düşmanlara güçlü çekim ve periyodik tekillik hasarı uygula
       for (let enemy of this.enemies) {
         if (enemy.hp <= 0 || enemy.toRemove) continue;
         const dx = enemy.x - vortex.x;
         const dy = enemy.y - vortex.y;
         const dSq = dx * dx + dy * dy;
-        if (vortex.isNovaVortex && dSq < pullRadiusSq && !enemy.isBoss && !(enemy.type && enemy.type.startsWith('boss')) && !enemy.isFleetMember) {
-          enemy.x -= dx * 0.045 * dt;
-          enemy.y -= dy * 0.045 * dt;
+        const isBoss = enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'));
+
+        if (dSq < pullRadiusSq && dSq > 1) {
+          const dist = Math.sqrt(dSq);
+          const factor = Math.max(0.18, 1 - dist / pullRadius);
+          if (!isBoss) {
+            // Standart, filo ve zırhlı düşmanları tekilliğin kalbine doğru güçlüce çek
+            const pullForce = (vortex.isNovaVortex ? 6.8 : 4.4) * factor * dt;
+            enemy.x -= (dx / dist) * pullForce;
+            enemy.y -= (dy / dist) * pullForce;
+            // Düşmanın aşağı doğru kaçmasını frenle (Girdap tuzağı)
+            if (dy < 0 && enemy.speedY > 0) {
+              enemy.y -= enemy.speedY * 0.45 * dt;
+            }
+          } else {
+            // Bosslara hafif mikro yerçekimi direnci
+            enemy.x -= (dx / dist) * 0.8 * factor * dt;
+            enemy.y -= (dy / dist) * 0.4 * factor * dt;
+          }
         }
+
         const rSum = vortex.radius + enemy.radius;
         if (dSq < rSum * rSum) {
-          const vDmg = (vortex.isNovaVortex ? 0.55 : 0.24) * dt;
+          const vDmg = (vortex.isNovaVortex ? 0.75 : 0.35) * dt;
           const vApplied = this.applyCappedEnemyDamage(enemy, vDmg);
           this.recordWeaponDamage(vortex.isNovaVortex ? 'special' : 'laser', vApplied);
-          if (Math.random() < 0.08 * dt) {
-            this.particles.spawnExplosion(vortex.x, vortex.y, '#d946ef', 1, 1);
+          if (Math.random() < 0.12 * dt) {
+            this.particles.spawnExplosion(vortex.x + (Math.random() * 20 - 10), vortex.y + (Math.random() * 20 - 10), '#d946ef', 1, 1.2);
           }
           if (enemy.hp <= 0) {
             this.handleEnemyDeath(enemy);
           }
         }
       }
+
 
       if (vortex.timer <= 0) {
         if (vortex.isShipSingularity) {
@@ -15712,6 +19530,9 @@ class Game {
 
     // Düşmanları Güncelle & Çarpışma Kontrolleri
     this.updateEnemies(dt);
+
+    // Arena Etkileşimli Objeleri (Kırmızı Plazma Varilleri & Mıknatıs Vakum Küreleri)
+    this.updateArenaObjects(dt);
 
     // Kristal Toplama
     this.updateGems(dt);
@@ -15766,40 +19587,94 @@ class Game {
     return true;
   }
 
-  updateWeapons(dt = 1.0) {
-    // Ateş hızı tavanı: çoklu namlu ve seri atış üst üste binince dakikada bir şelale olmasın.
-    const timeBonus = Math.min(0.10, (this.gameTime / 45) * 0.015);
-    const levelBonus = Math.min(0.08, (this.player.level - 1) * 0.008);
-    const upgradeBonus = (this.player.upgrades.fireRate - 1) * 0.045;
-    const stationaryBonus = this.player.isStationary ? 0.06 : 0.0;
-    const isCyberpunk = this.currentSkinId === 'cyberpunk';
-    const adrenalineBoost = isCyberpunk ? 0.25 : 0.06;
-    const adrenalineBonus = this.player.adrenalineTimer > 0 ? adrenalineBoost : 0.0;
-    const phaseFireBonus = (this.currentSkinId === 'phantom' && this.player.phaseTimer > 0) ? 0.12 : 0.0;
-    const archBonus = Math.min(0.08, (this.player.archetypeFireRateBonus || 1.0) - 1.0);
-    const overchargeBonus = this.hasEquippedAugment('overcharge_barrel') ? 0.35 : 0.0;
-    const wmLevel = this.player.upgrades.wingman || 0;
-    const wingmanSynergy = wmLevel > 0 ? Math.min(0.05, 0.02 + (wmLevel - 1) * 0.01) : 0;
-    const coolerBonus = ((this.player.upgrades.cooldown_cooler || 0) * 0.08);
-    const speedMult = Math.min(2.50, 1 + timeBonus + levelBonus + upgradeBonus + coolerBonus + stationaryBonus + adrenalineBonus + phaseFireBonus + archBonus + wingmanSynergy + overchargeBonus);
+  triggerDash() {
+    if (this.state !== 'PLAYING' || !this.player) return false;
+    if ((this.player.dashCooldown || 0) > 0) return false;
+    const hasSuperDash = !!(this.player.activeRelics && this.player.activeRelics.supercharged_dash);
+    this.player.dashCooldown = hasSuperDash ? 75 : 150; // Supercharged Dash eseri süreyi yarıya indirir (1.25s)
+    this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, hasSuperDash ? 32 : 23);
 
-    const baseInterval = this.player.isFever ? 10 : 17;
-    const fireFloor = this.player.isFever ? 6 : (this.hasEquippedAugment('overcharge_barrel') ? 7 : 10);
-    const fireInterval = Math.max(fireFloor, Math.round(baseInterval / speedMult));
+    const startX = this.player.x;
+    const startY = this.player.y;
+    const dx = (this.player.targetX !== undefined ? this.player.targetX - startX : 0);
+    const dy = (this.player.targetY !== undefined ? this.player.targetY - startY : 0);
+    const mag = Math.hypot(dx, dy);
+    const dirX = mag > 6 ? dx / mag : (startX < this.width * 0.5 ? 1 : -1);
+    const dirY = mag > 6 ? dy / mag : -0.35;
+    const dashDist = hasSuperDash ? 105 : 82;
+
+    this.player.x = Math.max(24, Math.min(this.width - 24, startX + dirX * dashDist));
+    this.player.y = Math.max(85, Math.min(this.height - 45, startY + dirY * dashDist));
+    this.player.targetX = this.player.x;
+    this.player.targetY = this.player.y;
+
+    // 135px mermi temizleyen kaçış şok dalgası (+ Supercharged Dash ile yakındaki düşmanlara plazma hasarı)
+    const clearRad = hasSuperDash ? 185 : 135;
+    if (Array.isArray(this.enemyProjectiles)) {
+      for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+        const eb = this.enemyProjectiles[i];
+        if (Math.hypot(eb.x - startX, eb.y - startY) <= clearRad || Math.hypot(eb.x - this.player.x, eb.y - this.player.y) <= clearRad * 0.8) {
+          this.particles.spawnExplosion(eb.x, eb.y, '#00f0ff', 3, 1.4);
+          this.removeEnemyProjectile ? this.removeEnemyProjectile(i) : this.enemyProjectiles.splice(i, 1);
+        }
+      }
+    }
+    if (hasSuperDash && Array.isArray(this.enemies)) {
+      const dashDmg = Math.round(65 * (this.player.damageMultiplier || 1));
+      for (const en of this.enemies) {
+        if (en.hp > 0 && Math.hypot(en.x - this.player.x, en.y - this.player.y) <= clearRad) {
+          en.hp -= dashDmg;
+          en.hitFlash = 6;
+        }
+      }
+    }
+
+    this.particles.spawnShockwave(startX, startY, hasSuperDash ? '#ff5500' : '#00f0ff', clearRad * 0.85);
+    this.particles.spawnShockwave(this.player.x, this.player.y, '#ffffff', 85);
+    this.particles.spawnExplosion(startX, startY, hasSuperDash ? '#ff5500' : '#00f0ff', 10, 3.2);
+    this.particles.spawnFloatingText(this.player.x, this.player.y - 30, hasSuperDash ? 'SUPER DASH NOVA!' : 'PHASE DASH!', hasSuperDash ? '#ff5500' : '#00f0ff', 13);
+    sounds.playPowerup();
+    vibrate.medium();
+    this.screenShake = Math.max(this.screenShake || 0, 4);
+    return true;
+  }
+
+  updateWeapons(dt = 1.0) {
+    // Ates hizi motoru: Vampire Survivors tarzi carpansal bekleme suresi olceklemesi (t = 0 ucu ucuna -> Lv.5 tiririri!)
+    const timeBonus = Math.min(0.12, (this.gameTime / 45) * 0.02);
+    const levelBonus = Math.min(0.10, (this.player.level - 1) * 0.01);
+    const frLvl = Math.max(1, this.player.upgrades.fireRate || 1);
+    // fireRateBonus zaten mastery + relic + overcharge_barrel bonuslarini icerir (cift sayim kaldirildi)
+    const masteryFireBonus = Math.max(0, (this.player.fireRateBonus || 1.0) - 1.0);
+    const stationaryBonus = this.player.isStationary ? 0.08 : 0.0;
+    const isCyberpunk = this.currentSkinId === 'cyberpunk';
+    const adrenalineBoost = isCyberpunk ? 0.25 : 0.10;
+    const adrenalineBonus = this.player.adrenalineTimer > 0 ? adrenalineBoost : 0.0;
+    const phaseFireBonus = (this.currentSkinId === 'phantom' && this.player.phaseTimer > 0) ? 0.16 : 0.0;
+    const archBonus = Math.min(0.18, Math.max(0, (this.player.archetypeFireRateBonus || 1.0) - 1.0));
+    const wmLevel = this.player.upgrades.wingman || 0;
+    const wingmanSynergy = wmLevel > 0 ? Math.min(0.08, 0.03 + (wmLevel - 1) * 0.015) : 0;
+    const coolerBonus = ((this.player.upgrades.cooldown_cooler || 0) * 0.10);
+    const otherSpeedMult = Math.min(2.60, 1 + timeBonus + levelBonus + masteryFireBonus + coolerBonus + stationaryBonus + adrenalineBonus + phaseFireBonus + archBonus + wingmanSynergy);
+
+    const baseInterval = this.player.isFever ? 14 : 28;
+    const fireFloor = this.player.isFever ? 4 : (this.hasEquippedAugment('overcharge_barrel') ? 5 : 6);
+    const fireInterval = Math.max(fireFloor, Math.round(baseInterval * Math.pow(0.76, frLvl - 1) / otherSpeedMult));
+    const heavyReloadSpeedMult = Math.min(2.40, Math.pow(1.18, frLvl - 1) * otherSpeedMult);
     const powerCoreMult = 1 + ((this.player.upgrades.power_core || 0) * 0.12);
 
-    // 1. Ana Silah Sistemi
+    // 1. Ana Silah Sistemi — On Hat (Balyoz Modu)
     const zone = this.player.combatZone || 'rear';
     if (zone === 'front') {
-      // === ÖN HAT (AĞIR BALYOZ): 6 GEMİNİN GÜÇ SIRALAMASI & KADANSI ===
-      // Cyberpunk (6.5/10) -> Solar (7.5/10) -> Toxic (7.8/10) -> Vortex (8.3/10) -> Phantom (8.8/10) -> CHRONO APEX (9.5/10)
+      // === ON HAT (AGIR BALYOZ): DENGELENMIS KADANS (~1.55-1.67x Lv.1 DPS) VE SEVIYE BAZLI DELME ===
       const HEAVY_CADENCE = {
-        cyberpunk: { burstCount: 2, burstSpacing: 5,  reloadFrames: 28, dmgScale: 0.65 },
-        solar:     { burstCount: 1, burstSpacing: 0,  reloadFrames: 38, dmgScale: 1.25 },
-        toxic:     { burstCount: 1, burstSpacing: 0,  reloadFrames: 30, dmgScale: 1.15 },
-        phantom:   { burstCount: 4, burstSpacing: 4,  reloadFrames: 30, dmgScale: 0.38 },
-        vortex:    { burstCount: 1, burstSpacing: 0,  reloadFrames: 34, dmgScale: 1.20 },
-        chrono:    { burstCount: 4, burstSpacing: 7,  reloadFrames: 28, dmgScale: 0.68, isAccelerating: true }
+        cyberpunk: { burstCount: 2, burstSpacing: 4,  reloadFrames: 42, dmgScale: 0.28 },
+        solar:     { burstCount: 1, burstSpacing: 0,  reloadFrames: 46, dmgScale: 0.36 },
+        toxic:     { burstCount: 1, burstSpacing: 0,  reloadFrames: 44, dmgScale: 0.30 },
+        phantom:   { burstCount: 4, burstSpacing: 3,  reloadFrames: 40, dmgScale: 0.17 },
+        vortex:    { burstCount: 1, burstSpacing: 0,  reloadFrames: 42, dmgScale: 0.34 },
+        chrono:    { burstCount: 4, burstSpacing: 4,  reloadFrames: 42, dmgScale: 0.16, isAccelerating: true },
+        nexus:     { burstCount: 3, burstSpacing: 3,  reloadFrames: 40, dmgScale: 0.20 }
       };
 
       if (typeof this.player.heavyBurstQueue !== 'number') {
@@ -15821,6 +19696,7 @@ class Game {
         this.player.heavyBurstQueue = cadence.burstCount;
         this.player.heavyShotIndex = 0;
         this.player.heavyBurstInterval = 0; // ilk atış anında tetiklenir
+        this.player._pendingHeavyReloadFrames = Math.max(16, Math.round(cadence.reloadFrames / heavyReloadSpeedMult));
       }
 
       if (this.player.heavyBurstQueue > 0) {
@@ -15830,47 +19706,49 @@ class Game {
           this.player.heavyShotIndex++;
           this.player.heavyBurstQueue--;
 
-          // Ses & Hissiyat: Gemiye ve atış indeksine özel ses profili
+          // Ses & Hissiyat: Gemiye ve atış indeksine özel ses profili (kasma hissi vermeyen dengeli sarsıntı)
           const pitch = 0.95 + (shotIdx * 0.12);
           if (skinId === 'solar') {
             sounds.playNuke();
-            this.screenShake = Math.max(this.screenShake, 6.5);
-            vibrate.heavy();
+            this.screenShake = Math.max(this.screenShake, 2.2);
+            vibrate.light();
           } else if (skinId === 'vortex') {
             sounds.playWarp();
-            this.screenShake = Math.max(this.screenShake, 4.8);
-            vibrate.medium();
+            this.screenShake = Math.max(this.screenShake, 1.8);
+            vibrate.light();
           } else {
             if (typeof sounds.playRailgun === 'function') sounds.playRailgun(pitch);
             if (cadence.burstCount === 1) {
-              this.screenShake = Math.max(this.screenShake, 5.0);
-              vibrate.heavy();
-            } else {
-              this.screenShake = Math.max(this.screenShake, 2.8);
+              this.screenShake = Math.max(this.screenShake, 1.8);
               vibrate.light();
+            } else {
+              this.screenShake = Math.max(this.screenShake, 1.2);
             }
           }
 
-          const muzzleY = this.player.y - 24;
+          const muzzleY = this.player.y - 8;
           // Fiziksel silah geri tepmesi (Recoil Kick) ve görsel namlu alevi (Muzzle Punch)
-          this.player.knockY = 3.5;
+          this.player.knockY = 1.6;
           this.particles.spawnHitSparks(this.player.x, muzzleY, 0, -1, '#ffffff');
           const lvl = this.player.upgrades.laser;
-          const isCrit = Math.random() < ((this.player.critChance || 0.08) + 0.12);
+          const isCrit = Math.random() < ((typeof this.player.critChance === 'number' ? this.player.critChance : 0.08) + 0.12);
           const isOvercharge = this.player.overchargeTimer > 0;
           const masteryCritBonus = (this.masteryTree) ? (((this.masteryTree.offense_crit || 0) * 0.12) + ((this.masteryTree.critDmg || 0) * 0.15)) : 0;
           const augCritMult = this.hasEquippedAugment('supernova_accelerator') ? 0.70 : 0.0;
           const critMult = isCrit ? (2.0 + masteryCritBonus + augCritMult) : 1.0;
-          const dmgBonus = (this.player.isFever ? 3.0 : 0) + (isOvercharge ? 2.5 : 0);
+          const rawDmgBonus = (this.player.isFever ? 3.0 : 0) + (isOvercharge ? 2.5 : 0);
+          const dmgBonus = rawDmgBonus / (cadence.burstCount || 1);
           const isVortex = !!(this.player.evolutions && this.player.evolutions.vortexLaser);
           const vortexMult = isVortex ? 1.3 : 1.0;
           const mult = critMult * (this.player.damageMultiplier || 1.0) * (1 + wingmanSynergy) * cadence.dmgScale * vortexMult * powerCoreMult;
 
           const pushHeavy = (bullet) => {
-            this.playerBullets.push({
+            this.spawnPlayerBullet({
               isCrit,
+              _critPreApplied: true,
               maxRange: 980,
               traveled: 0,
+              fromPlayer: true,
               ...bullet,
               ...(isVortex ? { isVortex: true, piercing: true, color: '#d946ef' } : {})
             });
@@ -15878,20 +19756,22 @@ class Game {
 
           if (skinId === 'solar') {
             // GÜNEŞ: Tek Devasa 26px Nükleer Güneş Topu (180px Geniş Alan Alev Patlaması)
+            this.player.solarShotCount = (this.player.solarShotCount || 0) + 1;
+            const isEighthShot = this.player.solarShotCount % (SHIP_BALANCE.solar.solarFlareEveryNShots || 8) === 0;
             pushHeavy({
               x: this.player.x, y: muzzleY, vx: 0, vy: -12,
               damage: (28 + lvl * 6.5 + dmgBonus) * mult,
               w: 26, h: 26, color: '#ffbe0b',
-              piercing: false, isSplash: true, isSolarFlare: true, splashRadius: 180, splashMul: 0.85
+              piercing: false, isSplash: true, isSolarFlare: isEighthShot, splashRadius: 180, splashMul: 0.85
             });
             this.particles.spawnShockwave(this.player.x, muzzleY, '#ff3d00', 52);
           } else if (skinId === 'toxic') {
-            // ZEHİR: Tek Kalın Delip Geçen Asit Sondası (Tüm hattı kesintisiz deler geçer)
+            // ZEHİR: Tek Kalın Delip Geçen Asit Sondası (Seviye bazli delme)
             pushHeavy({
               x: this.player.x, y: muzzleY, vx: 0, vy: -28,
               damage: (22 + lvl * 5.0 + dmgBonus) * mult,
               w: 20, h: 84, color: '#05ffa1',
-              piercing: true, pierce: 99, isPoison: true, isAcidDrill: true, isHeavyBeam: true
+              piercing: true, pierce: 2 + lvl * 2, isPoison: true, isAcidDrill: true, isHeavyBeam: true
             });
             this.particles.spawnShockwave(this.player.x, muzzleY, '#05ffa1', 40);
           } else if (skinId === 'vortex') {
@@ -15900,30 +19780,30 @@ class Game {
               x: this.player.x, y: muzzleY, vx: 0, vy: -10,
               damage: (24 + lvl * 5.2 + dmgBonus) * mult,
               w: 24, h: 24, color: '#bf5af2',
-              piercing: true, pierce: 12, isVortexOrb: true, isGravitySlug: true
+              piercing: true, pierce: 2 + lvl, isVortexOrb: true, isGravitySlug: true
             });
             this.particles.spawnShockwave(this.player.x, muzzleY, '#bf5af2', 44);
           } else if (skinId === 'phantom') {
-            // HAYALET: 4'lü Suikastçi Seri Yaylımı (ÇIK-ÇIK-ÇIK-ÇIK)
+            // HAYALET: 4'lü Suikastçi Seri Yaylımı
             const ang = (shotIdx - 1.5) * 0.05;
             pushHeavy({
               x: this.player.x + (shotIdx - 1.5) * 5,
               y: muzzleY,
               vx: Math.sin(ang) * 6,
               vy: -Math.cos(ang) * 24,
-              damage: (12 + lvl * 3.0 + dmgBonus * 0.8) * mult,
+              damage: (15 + lvl * 3.5 + dmgBonus * 0.8) * mult,
               w: 9, h: 28, color: '#00e5ff',
-              piercing: true, pierce: 6, isLaneClear: true
+              piercing: true, pierce: 1 + Math.floor(lvl / 2), isLaneClear: true
             });
             this.particles.spawnShockwave(this.player.x, muzzleY, '#00e5ff', 26);
           } else if (skinId === 'chrono') {
-            // CHRONO APEX: 4 İvmelenen Altın Zaman Mızrağı (pierce 99 + Kolon Dondurma) + Seken Altın Çakramlar
+            // CHRONO APEX: 4 İvmelenen Altın Zaman Mızrağı + Seken Altın Çakramlar
             const xOff = (shotIdx % 2 === 0 ? -8 : 8);
             pushHeavy({
               x: this.player.x + xOff, y: muzzleY, vx: 0, vy: -20 - shotIdx * 3.5,
-              damage: (20 + lvl * 4.8 + dmgBonus * 1.3) * mult,
+              damage: (16 + lvl * 3.2 + dmgBonus) * mult,
               w: 18, h: 44, color: '#ffd700',
-              piercing: true, pierce: 99, isChronoSlug: true, isCrit: true
+              piercing: true, pierce: 1 + lvl, isChronoSlug: true
             });
             this.particles.spawnShockwave(this.player.x + xOff, muzzleY, '#ffd700', 36);
             if (shotIdx === 0) {
@@ -15931,20 +19811,30 @@ class Game {
                 pushHeavy({
                   x: this.player.x + ox, y: muzzleY,
                   vx: dir, vy: -18.0,
-                  damage: (10 + lvl * 2.5 + dmgBonus) * mult * 0.65,
+                  damage: (6 + lvl * 1.5 + dmgBonus * 0.5) * mult * 0.30,
                   w: 11, h: 11, color: '#ffd700',
-                  piercing: true, pierce: 2, isChakram: true, isRicochet: true, bouncesLeft: 3
+                  piercing: true, pierce: 2, isChakram: true, isRicochet: true, bouncesLeft: 2
                 });
               }
             }
+          } else if (skinId === 'nexus') {
+            // NEXUS PHOENIX: 3'lü Anka Kıvılcımı ve Şok Küresi
+            const ox = (shotIdx - 1) * 9;
+            pushHeavy({
+              x: this.player.x + ox, y: muzzleY, vx: ox * 0.08, vy: -26,
+              damage: (16 + lvl * 3.8 + dmgBonus) * mult,
+              w: 8, h: 40, color: '#ff0055',
+              piercing: true, pierce: 1 + Math.floor(lvl / 2)
+            });
+            this.particles.spawnShockwave(this.player.x + ox, muzzleY, '#ff0055', 28);
           } else {
-            // CYBERPUNK: Çift Askeri Ray Tüfeği (Sol / Sağ alternatif namlu - ÇIV-ÇIV)
+            // CYBERPUNK: Çift Askeri Ray Tüfeği (Lv.1 pierce 2 -> Lv.5 pierce 6)
             const xOff = shotIdx === 0 ? -7 : 7;
             pushHeavy({
               x: this.player.x + xOff, y: muzzleY, vx: 0, vy: -34,
               damage: (18 + lvl * 4.2 + dmgBonus) * mult,
               w: 13, h: 64, color: isCrit ? '#ffbe0b' : '#00f0ff',
-              piercing: true, pierce: 10, isHeavyBeam: true
+              piercing: true, pierce: 1 + lvl, isHeavyBeam: true
             });
             this.particles.spawnShockwave(this.player.x + xOff, muzzleY, '#00f0ff', 32);
           }
@@ -15957,9 +19847,10 @@ class Game {
               this.particles.spawnShockwave(this.player.x, this.player.y - 12, '#05ffa1', 44);
               const scytheAngles = [-0.36, 0, 0.36];
               for (const sAng of scytheAngles) {
-                this.playerBullets.push({
+                this.spawnPlayerBullet({
+                  fromPlayer: true,
                   x: this.player.x + Math.sin(sAng) * 16,
-                  y: this.player.y - 20,
+                  y: this.player.y - 8,
                   vx: Math.sin(sAng) * 9.5,
                   vy: -Math.cos(sAng) * 16.5,
                   damage: scytheDmg,
@@ -15971,7 +19862,9 @@ class Game {
                   isHyperPlasma: true,
                   plasmaBurnTimer: 100,
                   traveled: 0,
-                  maxRange: 750
+                  maxRange: 750,
+                  isCrit,
+                  _critPreApplied: true
                 });
               }
             }
@@ -15987,14 +19880,22 @@ class Game {
             this.player.heavyBurstInterval = nextSpacing;
           } else {
             // Burst bitti, ana reload süresini başlat (fireRate hızıyla ölçeklenir)
-            this.player.heavyReloadTimer = Math.max(12, Math.round(cadence.reloadFrames / speedMult));
+            this.player.heavyReloadTimer = Math.max(16, Math.round(cadence.reloadFrames / heavyReloadSpeedMult));
           }
         }
       }
     } else {
-      // Alt bölgeye (Savunma) inildiğinde ağır burst durumunu sıfırla
+      // Alt bölgeye (Savunma) inildiğinde bekleyen burst kuyruğunu durdur ama yarım kalan burst'a tam reload uygula ve reload sayacını pasif düşür (çizgi titretme / burst-iptal exploit'i engellendi)
+      if ((this.player.heavyBurstQueue || 0) > 0 && (this.player.heavyShotIndex || 0) > 0) {
+        this.player.heavyReloadTimer = Math.max(
+          this.player.heavyReloadTimer || 0,
+          this.player._pendingHeavyReloadFrames || 32
+        );
+      }
       this.player.heavyBurstQueue = 0;
-      this.player.heavyReloadTimer = 0;
+      if (this.player.heavyReloadTimer > 0) {
+        this.player.heavyReloadTimer = Math.max(0, this.player.heavyReloadTimer - dt);
+      }
       // === 2. KADEME (ALT BÖLGE / SAVUNMA): 6 GEMİYE 6 TAMAMEN FARKLI MERMİ ARKETİPİ ===
       const effectiveInterval = fireInterval;
       this.player.shootCooldown += dt;
@@ -16004,29 +19905,32 @@ class Game {
 
         const isOvercharge = this.player.overchargeTimer > 0;
         const isVortex = this.player.evolutions.vortexLaser;
-        const isCrit = Math.random() < (this.player.critChance || 0.08);
+        const isCrit = Math.random() < (typeof this.player.critChance === 'number' ? this.player.critChance : 0.08);
         const lvl = this.player.upgrades.laser;
         const skin = this.skins[this.currentSkinId] || this.skins.cyberpunk;
 
         let bColor = isOvercharge ? '#bf5af2' : (this.player.isFever ? '#ffbe0b' : skin.primary);
         if (isVortex) bColor = '#d946ef';
 
-        const masteryCritBonus = (this.masteryTree && this.masteryTree.critDmg) ? this.masteryTree.critDmg * 0.15 : 0;
+        const masteryCritBonus = (this.masteryTree) ? (((this.masteryTree.offense_crit || 0) * 0.12) + ((this.masteryTree.critDmg || 0) * 0.15)) : 0;
         const augCritMult = this.hasEquippedAugment('supernova_accelerator') ? 0.60 : 0.0;
         const critMult = isCrit ? (1.6 + masteryCritBonus + augCritMult) : 1.0;
         const vortexMult = isVortex ? 1.3 : 1.0;
         const dmgBonus = (this.player.isFever ? 1.5 : 0) + (isOvercharge ? 1.4 : 0);
         const isPiercing = isOvercharge || isVortex;
 
-        const calcDmg = (base) => (base + dmgBonus) * critMult * vortexMult * powerCoreMult * (this.player.damageMultiplier || 1.0) * (1 + wingmanSynergy);
+        const rawDmgBonus = (this.player.isFever ? 1.5 : 0) + (isOvercharge ? 1.4 : 0);
+        const calcDmg = (base, flatBonusRatio = 1.0) => (base + rawDmgBonus * flatBonusRatio) * critMult * vortexMult * powerCoreMult * (this.player.damageMultiplier || 1.0) * (1 + wingmanSynergy);
 
         const step = (lvl - 1) * 0.28;
         const skinId = this.currentSkinId;
         const fire = (bullet) => {
-          this.playerBullets.push({
+          this.spawnPlayerBullet({
             isCrit,
+            _critPreApplied: true,
             traveled: 0,
             maxRange: 820,
+            fromPlayer: true,
             piercing: isPiercing,
             isVortex,
             color: bColor,
@@ -16035,141 +19939,330 @@ class Game {
         };
 
         if (skinId === 'phantom') {
-          // 1. PHANTOM: 5'li Geniş Kuantum Shotgun Yayılımı (Geniş açı tarama)
-          const pellet = 1.35 + step * 0.55;
-          for (const ang of [-0.18, -0.09, 0, 0.09, 0.18]) {
+          // 1. PHANTOM: Progresif Kuantum Shotgun (Lv.1 siki 2 sacma -> Lv.5 6'li hiper sacma)
+          const phantomAngs = lvl <= 1 ? [-0.04, 0.04]
+            : lvl === 2 ? [-0.07, 0, 0.07]
+            : lvl === 3 ? [-0.10, -0.035, 0.035, 0.10]
+            : lvl === 4 ? [-0.14, -0.07, 0, 0.07, 0.14]
+            : [-0.175, -0.105, -0.035, 0.035, 0.105, 0.175];
+          const phantomPerPellet = lvl <= 1 ? 2.65 : lvl === 2 ? 2.45 : lvl === 3 ? 2.70 : lvl === 4 ? 2.95 : 3.25;
+          const flatShare = 1 / phantomAngs.length;
+          for (const ang of phantomAngs) {
             fire({
               x: this.player.x + Math.sin(ang) * 8,
-              y: this.player.y - 16,
-              vx: Math.sin(ang) * 7.5,
-              vy: -Math.cos(ang) * 16.5,
-              damage: calcDmg(pellet),
-              w: 4.5, h: 8, color: '#00e5ff', isShotgunPellet: true, maxRange: 580
+              y: this.player.y - 8,
+              vx: Math.sin(ang) * 6.5,
+              vy: -Math.cos(ang) * 16.8,
+              damage: calcDmg(phantomPerPellet, flatShare),
+              w: 4.5, h: 8, color: '#00e5ff', isShotgunPellet: true, maxRange: 620,
+              ...(lvl >= 5 ? { piercing: true, pierce: 1 } : {})
             });
           }
         } else if (skinId === 'toxic') {
-          // 2. TOXIC: V Şeklinde 4'lü Biyo-Asit İğne Yelpazesi (Geniş korozif yayılım)
-          const needle = 1.85 + step * 0.75;
-          for (const [ox, vx] of [[-10, -1.8], [-4, -0.5], [4, 0.5], [10, 1.8]]) {
+          // 2. TOXIC: Progresif Biyo-Asit Igneleri (Lv.1 tek odakli igne -> Lv.5 5'li asit yelpazesi)
+          const toxicPattern = lvl <= 1 ? [[0, 0]]
+            : lvl === 2 ? [[-5, -0.35], [5, 0.35]]
+            : lvl === 3 ? [[-8, -0.85], [0, 0], [8, 0.85]]
+            : lvl === 4 ? [[-9, -1.25], [-3, -0.4], [3, 0.4], [9, 1.25]]
+            : [[-12, -1.55], [-6, -0.75], [0, 0], [6, 0.75], [12, 1.55]];
+          const toxicPerNeedle = lvl <= 1 ? 5.10 : lvl === 2 ? 3.55 : lvl === 3 ? 3.50 : lvl === 4 ? 3.60 : 3.80;
+          const flatShare = 1 / toxicPattern.length;
+          for (const [ox, vx] of toxicPattern) {
             fire({
-              x: this.player.x + ox, y: this.player.y - 16,
+              x: this.player.x + ox, y: this.player.y - 8,
               vx: vx, vy: -17.5,
-              damage: calcDmg(needle),
+              damage: calcDmg(toxicPerNeedle, flatShare),
               w: 3.5, h: 16, color: '#05ffa1',
-              piercing: true, pierce: 2, isPoison: true, poisonMul: 0.22, poisonTime: 60
+              piercing: lvl >= 5, pierce: lvl >= 5 ? 1 : 0, isPoison: true, poisonMul: 0.18, poisonTime: 60
             });
           }
         } else if (skinId === 'vortex') {
-          // 3. VORTEX: Dönen Sarmal (Sine-Wave DNA Helix) İkiz Plazma Dalgası
-          const bolt = 2.45 + step;
+          // 3. VORTEX: Progresif Sarmal (DNA Helix) Plazma (Lv.1 tek sarmal -> Lv.5 5'li tekillik sarmali)
           this.player.vortexSineToggle = !this.player.vortexSineToggle;
-          fire({
-            x: this.player.x - 8, y: this.player.y - 16,
-            vx: 0, vy: -16.5,
-            damage: calcDmg(bolt),
-            w: 8, h: 8, color: '#c084fc',
-            isSineWave: true, sinePhase: 0, sineAmp: 16, baseX: this.player.x - 8
-          });
-          fire({
-            x: this.player.x + 8, y: this.player.y - 16,
-            vx: 0, vy: -16.5,
-            damage: calcDmg(bolt),
-            w: 8, h: 8, color: '#c084fc',
-            isSineWave: true, sinePhase: Math.PI, sineAmp: 16, baseX: this.player.x + 8
-          });
-        } else if (skinId === 'chrono') {
-          // 4. CHRONO APEX: Dönen 3 Altın Testere Çakramı (3'lü Seken & Delen Altın Testereler) -> 9.5 / 10
-          const disc = 3.2 + step * 1.5;
-          for (const [ox, dir] of [[-12, -1.2], [0, 0], [12, 1.2]]) {
-            fire({
-              x: this.player.x + ox, y: this.player.y - 18,
-              vx: dir * 0.9, vy: -17.0,
-              damage: calcDmg(disc),
-              w: 11, h: 11, color: '#ffd700',
-              piercing: true, pierce: 2, isChakram: true, isRicochet: true, bouncesLeft: 3, maxRange: 880
-            });
-          }
-        } else if (skinId === 'solar') {
-          // 5. SOLAR: 3'lü Lav Bombardıman Şarapneli (Merkez ağır ateş topu + 2 kanat lavı)
-          fire({
-            x: this.player.x, y: this.player.y - 18,
-            vx: 0, vy: -15.5,
-            damage: calcDmg(3.8 + step * 1.8),
-            w: 10, h: 10, color: '#ffbe0b',
-            piercing: false, isSplash: true, splashMul: 0.35, isSolarFlare: true
-          });
-          for (const [ox, vx] of [[-10, -1.5], [10, 1.5]]) {
-            fire({
-              x: this.player.x + ox, y: this.player.y - 16,
-              vx: vx, vy: -14.5,
-              damage: calcDmg(2.1 + step),
-              w: 6, h: 6, color: '#ff5500',
-              piercing: false, isSplash: true, splashMul: 0.2
-            });
-          }
-        } else {
-          // 6. CYBERPUNK & MAIN CANNON: Namlu Evrimi & Görsel Çoklu Atış (Multi-Barrel Progression)
-          const baseBolt = 2.65 + (lvl - 1) * 0.45;
           if (lvl <= 1) {
-            // Seviye 1: Çift dar seri hat
-            this.player.gatlingToggle = !this.player.gatlingToggle;
-            const gx = this.player.gatlingToggle ? -4 : 4;
             fire({
-              x: this.player.x + gx, y: this.player.y - 18,
-              vx: 0, vy: -19,
-              damage: calcDmg(baseBolt * 1.05),
-              w: 8, h: 22, color: '#00f0ff', isGatling: true
-            });
-            fire({
-              x: this.player.x - gx * 0.5, y: this.player.y - 15,
-              vx: 0, vy: -18.5,
-              damage: calcDmg(baseBolt * 0.95),
-              w: 6, h: 18, color: '#ffffff', isGatling: true
+              x: this.player.x, y: this.player.y - 8,
+              vx: 0, vy: -16.5,
+              damage: calcDmg(5.20, 1.0),
+              w: 8, h: 8, color: '#c084fc',
+              isSineWave: true, sinePhase: this.player.vortexSineToggle ? 0 : Math.PI, sineAmp: 12, baseX: this.player.x
             });
           } else if (lvl === 2) {
-            // Seviye 2: Net İkiz Namlu (Twin Barrel) - İki yan yana paralel lazer
-            for (const ox of [-7, 7]) {
+            for (const [ox, phase] of [[-7, 0], [7, Math.PI]]) {
               fire({
-                x: this.player.x + ox, y: this.player.y - 18,
-                vx: 0, vy: -20,
-                damage: calcDmg(baseBolt * 0.95),
-                w: 5, h: 16, color: '#00f0ff', isGatling: true
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: 0, vy: -16.5,
+                damage: calcDmg(3.65, 0.50),
+                w: 8, h: 8, color: '#c084fc',
+                isSineWave: true, sinePhase: phase, sineAmp: 15, baseX: this.player.x + ox
               });
             }
           } else if (lvl === 3) {
-            // Seviye 3: Ağır İkiz Plazma (Heavy Twin) - Büyütülmüş mermiler ve sarsıcı vuruş
-            for (const ox of [-8, 8]) {
+            fire({
+              x: this.player.x, y: this.player.y - 10,
+              vx: 0, vy: -17.5,
+              damage: calcDmg(3.60, 0.34),
+              w: 8.5, h: 8.5, color: '#e879f9'
+            });
+            for (const [ox, phase] of [[-8, 0], [8, Math.PI]]) {
               fire({
-                x: this.player.x + ox, y: this.player.y - 19,
-                vx: 0, vy: -21,
-                damage: calcDmg(baseBolt * 1.1),
-                w: 6.5, h: 20, color: '#00f0ff', isGatling: true
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: 0, vy: -16.5,
+                damage: calcDmg(3.50, 0.33),
+                w: 8, h: 8, color: '#c084fc',
+                isSineWave: true, sinePhase: phase, sineAmp: 16, baseX: this.player.x + ox
               });
             }
           } else if (lvl === 4) {
-            // Seviye 4: Üçlü Yelpaze (Triple Spread Fan) - Merkez düz + iki yan açılı
-            fire({
-              x: this.player.x, y: this.player.y - 20,
-              vx: 0, vy: -21,
-              damage: calcDmg(baseBolt * 1.15),
-              w: 6, h: 20, color: '#00f0ff', isGatling: true
-            });
-            for (const [ox, vx] of [[-10, -1.8], [10, 1.8]]) {
+            for (const [ox, vx, phase] of [[-10, -0.45, 0], [-4, -0.1, Math.PI], [4, 0.1, 0], [10, 0.45, Math.PI]]) {
               fire({
-                x: this.player.x + ox, y: this.player.y - 18,
-                vx: vx, vy: -20,
-                damage: calcDmg(baseBolt * 0.95),
-                w: 5, h: 16, color: '#38bdf8', isGatling: true
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx, vy: -17.0,
+                damage: calcDmg(3.65, 0.25),
+                w: 8, h: 8, color: '#c084fc',
+                isSineWave: true, sinePhase: phase, sineAmp: 15, baseX: this.player.x + ox
               });
             }
           } else {
-            // Seviye 5: Dörtlü Ağır Baraj (Quad Barrage / Delici Dalga) - 4 namlu ateş fırtınası
-            for (const [ox, vx] of [[-13, -1.2], [-5, -0.4], [5, 0.4], [13, 1.2]]) {
+            fire({
+              x: this.player.x, y: this.player.y - 10,
+              vx: 0, vy: -18.5,
+              damage: calcDmg(4.40, 0.24),
+              w: 10, h: 10, color: '#f0abfc', piercing: true, pierce: 1
+            });
+            for (const [ox, vx, phase] of [[-12, -0.65, 0], [-5, -0.2, Math.PI], [5, 0.2, 0], [12, 0.65, Math.PI]]) {
               fire({
-                x: this.player.x + ox, y: this.player.y - 19,
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx, vy: -17.5,
+                damage: calcDmg(3.70, 0.19),
+                w: 8, h: 8, color: '#c084fc',
+                isSineWave: true, sinePhase: phase, sineAmp: 16, baseX: this.player.x + ox
+              });
+            }
+          }
+        } else if (skinId === 'chrono') {
+          // 4. CHRONO APEX: Progresif Seken Altin Cakramlar (Lv.1 tek cakram -> Lv.5 5'li altin firtina)
+          const chronoPattern = lvl <= 1 ? [[0, 0]]
+            : lvl === 2 ? [[-7, -0.55], [7, 0.55]]
+            : lvl === 3 ? [[-10, -0.95], [0, 0], [10, 0.95]]
+            : lvl === 4 ? [[-12, -1.15], [-4, -0.35], [4, 0.35], [12, 1.15]]
+            : [[-14, -1.35], [-7, -0.65], [0, 0], [7, 0.65], [14, 1.35]];
+          const chronoPerDisc = lvl <= 1 ? 5.20 : lvl === 2 ? 3.65 : lvl === 3 ? 3.60 : lvl === 4 ? 3.70 : 3.70;
+          const flatShare = 1 / chronoPattern.length;
+          for (const [ox, dir] of chronoPattern) {
+            const isCenter = dir === 0 && lvl >= 3;
+            fire({
+              x: this.player.x + ox, y: this.player.y - 8,
+              vx: dir * 0.85, vy: -17.0,
+              damage: calcDmg(chronoPerDisc, flatShare),
+              w: 11, h: 11, color: '#ffd700',
+              piercing: isCenter || lvl >= 5, pierce: (isCenter || lvl >= 5) ? 1 : 0, isChakram: true, isRicochet: true, bouncesLeft: 2, maxRange: 880
+            });
+          }
+        } else if (skinId === 'solar') {
+          // 5. SOLAR: Progresif Lav Bombasi (Lv.1 tek lav topu -> Lv.5 5'li gunes bombardimani)
+          if (lvl <= 1) {
+            fire({
+              x: this.player.x, y: this.player.y - 8,
+              vx: 0, vy: -15.5,
+              damage: calcDmg(5.20, 1.0),
+              w: 10, h: 10, color: '#ffbe0b',
+              piercing: false, isSplash: true, splashMul: 0.30
+            });
+          } else if (lvl === 2) {
+            for (const ox of [-7, 7]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: ox * 0.04, vy: -15.5,
+                damage: calcDmg(3.60, 0.50),
+                w: 9, h: 9, color: '#ffbe0b',
+                piercing: false, isSplash: true, splashMul: 0.28
+              });
+            }
+          } else if (lvl === 3) {
+            fire({
+              x: this.player.x, y: this.player.y - 8,
+              vx: 0, vy: -15.5,
+              damage: calcDmg(4.40, 0.40),
+              w: 10, h: 10, color: '#ffbe0b',
+              piercing: false, isSplash: true, splashMul: 0.30
+            });
+            for (const [ox, vx] of [[-9, -0.95], [9, 0.95]]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: vx, vy: -15.0,
+                damage: calcDmg(3.10, 0.30),
+                w: 6.5, h: 6.5, color: '#ff5500',
+                piercing: false, isSplash: true, splashMul: 0.22
+              });
+            }
+          } else if (lvl === 4) {
+            for (const ox of [-5, 5]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: ox * 0.03, vy: -15.5,
+                damage: calcDmg(4.20, 0.28),
+                w: 9.5, h: 9.5, color: '#ffbe0b',
+                piercing: false, isSplash: true, splashMul: 0.30
+              });
+            }
+            for (const [ox, vx] of [[-12, -1.15], [12, 1.15]]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: vx, vy: -15.0,
+                damage: calcDmg(3.10, 0.22),
+                w: 6.5, h: 6.5, color: '#ff5500',
+                piercing: false, isSplash: true, splashMul: 0.22
+              });
+            }
+          } else {
+            fire({
+              x: this.player.x, y: this.player.y - 10,
+              vx: 0, vy: -16.0,
+              damage: calcDmg(5.40, 0.28),
+              w: 11, h: 11, color: '#ffbe0b',
+              piercing: false, isSplash: true, splashMul: 0.34
+            });
+            for (const [ox, vx, dmg, sz, col] of [[-7, -0.35, 4.10, 8, '#ff9100'], [7, 0.35, 4.10, 8, '#ff9100'], [-13, -0.75, 3.50, 6.5, '#ff5500'], [13, 0.75, 3.50, 6.5, '#ff5500']]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx, vy: -15.2,
+                damage: calcDmg(dmg, 0.18),
+                w: sz, h: sz, color: col,
+                piercing: false, isSplash: true, splashMul: 0.24
+              });
+            }
+          }
+        } else if (skinId === 'nexus') {
+          // 6. NEXUS PHOENIX: Progresif Anka Kivilcimi & Siyan Kure (Lv.1 tek kivilcim -> Lv.5 5'li yaylim)
+          if (lvl <= 1) {
+            fire({
+              x: this.player.x, y: this.player.y - 8,
+              vx: 0, vy: -18.5,
+              damage: calcDmg(5.20, 1.0),
+              w: 6, h: 22, color: '#ff0055',
+              piercing: true, pierce: 1
+            });
+          } else if (lvl === 2) {
+            for (const ox of [-6, 6]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: ox * 0.05, vy: -18.5,
+                damage: calcDmg(3.60, 0.50),
+                w: 5.5, h: 22, color: '#ff0055',
+                piercing: true, pierce: 1
+              });
+            }
+          } else if (lvl === 3) {
+            for (const ox of [-7, 7]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: ox * 0.05, vy: -18.5,
+                damage: calcDmg(3.60, 0.34),
+                w: 5.5, h: 22, color: '#ff0055',
+                piercing: true, pierce: 1
+              });
+            }
+            fire({
+              x: this.player.x, y: this.player.y - 10,
+              vx: 0, vy: -16.5,
+              damage: calcDmg(3.40, 0.32),
+              w: 7.5, h: 7.5, color: '#00f0ff',
+              piercing: false, isSplash: true, splashRadius: 28, splashMul: 0.18
+            });
+          } else if (lvl === 4) {
+            for (const ox of [-6, 6]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: ox * 0.06, vy: -18.5,
+                damage: calcDmg(4.20, 0.28),
+                w: 5.5, h: 22, color: '#ff0055',
+                piercing: true, pierce: 1
+              });
+            }
+            for (const [ox, vx] of [[-12, -0.95], [12, 0.95]]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: vx, vy: -16.5,
+                damage: calcDmg(3.10, 0.22),
+                w: 7, h: 7, color: '#00f0ff',
+                piercing: false, isSplash: true, splashRadius: 28, splashMul: 0.18
+              });
+            }
+          } else {
+            for (const [ox, vx] of [[-8, -0.35], [0, 0], [8, 0.35]]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 9,
+                vx, vy: -19.0,
+                damage: calcDmg(4.20, 0.22),
+                w: 6, h: 24, color: '#ff0055',
+                piercing: true, pierce: 2
+              });
+            }
+            for (const [ox, vx] of [[-14, -1.15], [14, 1.15]]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx, vy: -16.8,
+                damage: calcDmg(3.30, 0.17),
+                w: 7.5, h: 7.5, color: '#00f0ff',
+                piercing: false, isSplash: true, splashRadius: 32, splashMul: 0.22
+              });
+            }
+          }
+        } else {
+          // 7. CYBERPUNK & MAIN CANNON: Gercek Power Fantasy Evrimi (Lv.1 tek odakli plazma -> Lv.5 besli delici baraj!)
+          if (lvl <= 1) {
+            // Seviye 1: Tek odakli plazma (5.20 hasar — ucu ucuna baslangic)
+            fire({
+              x: this.player.x, y: this.player.y - 8,
+              vx: 0, vy: -20,
+              damage: calcDmg(5.20, 1.0),
+              w: 7, h: 22, color: '#00f0ff', isGatling: true
+            });
+          } else if (lvl === 2) {
+            // Seviye 2: Ikiz Plazma (2 x 3.60 = 7.20)
+            for (const ox of [-7, 7]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
+                vx: 0, vy: -21,
+                damage: calcDmg(3.60, 0.50),
+                w: 7, h: 22, color: '#00f0ff', isGatling: true
+              });
+            }
+          } else if (lvl === 3) {
+            // Seviye 3: Uclu Yelpaze (4.40 + 2 x 3.10 = 10.60)
+            fire({
+              x: this.player.x, y: this.player.y - 10,
+              vx: 0, vy: -22,
+              damage: calcDmg(4.40, 0.42),
+              w: 7.5, h: 24, color: '#00f0ff', isGatling: true
+            });
+            for (const [ox, vx] of [[-9, -1.1], [9, 1.1]]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 6,
+                vx: vx, vy: -21,
+                damage: calcDmg(3.10, 0.29),
+                w: 6, h: 20, color: '#38bdf8', isGatling: true
+              });
+            }
+          } else if (lvl === 4) {
+            // Seviye 4: Dortlu Delici Plazma (4 x 3.60 = 14.40)
+            for (const [ox, vx] of [[-12, -1.2], [-4, -0.3], [4, 0.3], [12, 1.2]]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 8,
                 vx: vx, vy: -22,
-                damage: calcDmg(baseBolt * 0.95),
-                w: 5.5, h: 18, color: '#00f0ff', isGatling: true, piercing: true, pierce: 2
+                damage: calcDmg(3.60, 0.25),
+                w: 6.5, h: 22, color: '#00f0ff', isGatling: true, piercing: true, pierce: 1
+              });
+            }
+          } else {
+            // Seviye 5: Besli Super Plazma Baraji (5 x 3.80 = 19.00, delici 2)
+            for (const [ox, vx, col] of [[-15, -1.8, '#38bdf8'], [-7, -0.7, '#00f0ff'], [0, 0, '#ffffff'], [7, 0.7, '#00f0ff'], [15, 1.8, '#38bdf8']]) {
+              fire({
+                x: this.player.x + ox, y: this.player.y - 10,
+                vx: vx, vy: -23,
+                damage: calcDmg(3.80, 0.20),
+                w: ox === 0 ? 8 : 6.5, h: ox === 0 ? 26 : 22, color: col, isGatling: true, piercing: true, pierce: 2
               });
             }
           }
@@ -16182,7 +20275,7 @@ class Game {
             sounds.playNuke();
             this.particles.spawnShockwave(this.player.x, this.player.y - 20, '#ff3d00', 36);
             fire({
-              x: this.player.x, y: this.player.y - 22, vx: 0, vy: -11,
+              x: this.player.x, y: this.player.y - 8, vx: 0, vy: -11,
               damage: calcDmg(SHIP_BALANCE.solar.solarFlareBaseDmg),
               w: 12, h: 12, color: '#ff3d00',
               piercing: true, isCrit: true, isSolarFlare: true, maxRange: 900
@@ -16200,9 +20293,10 @@ class Game {
             // 3'lü Geniş Süpürücü Zümrüt Tırpan Dalgası (Yüksek Delme & Plazma Yakma DoT)
             const scytheAngles = [-0.36, 0, 0.36];
             for (const sAng of scytheAngles) {
-              this.playerBullets.push({
+              this.spawnPlayerBullet({
+                fromPlayer: true,
                 x: this.player.x + Math.sin(sAng) * 16,
-                y: this.player.y - 20,
+                y: this.player.y - 8,
                 vx: Math.sin(sAng) * 9.5,
                 vy: -Math.cos(sAng) * 16.5,
                 damage: scytheDmg,
@@ -16339,6 +20433,12 @@ class Game {
             maxRange: 820,
             traveled: 0
           });
+          if (this.particles && typeof this.particles.spawnHitSparks === 'function') {
+            this.particles.spawnHitSparks(droneX, droneY, vx * 0.15, vy * 0.15, dColor);
+          }
+        }
+        if (droneCount > 0 && sounds && typeof sounds.playLaser === 'function') {
+          sounds.playLaser();
         }
       }
     }
@@ -16696,6 +20796,17 @@ class Game {
       const b = this.playerBullets[i];
       const step = Math.hypot(b.vx * dt, b.vy * dt);
 
+      if (b._justSpawned || b.prevX === undefined || b.prevY === undefined) {
+        b._justSpawned = false;
+        if (b.prevX === undefined) b.prevX = b.x;
+        if (b.prevY === undefined) {
+          b.prevY = (b.fromPlayer === true && this.player) ? (this.player.y + (this.player.radius || 16)) : b.y;
+        }
+      } else {
+        b.prevX = b.x;
+        b.prevY = b.y;
+      }
+
       // VORTEX SARMAL SİNÜS DALGASI FİZİĞİ (DNA Helix Trajectory)
       if (b.isSineWave) {
         b.baseX = (b.baseX !== undefined ? b.baseX : b.x) + b.vx * dt;
@@ -16727,7 +20838,7 @@ class Game {
         if (Math.random() < 0.45) {
           this.particles.spawnExplosion(b.x, b.y, b.color || '#ff0055', 2, 0.7);
         }
-        this.playerBullets.splice(i, 1);
+        this.removePlayerBullet(i);
         continue;
       }
 
@@ -16749,7 +20860,7 @@ class Game {
         this.particles.spawnExplosion(b.x, b.y, '#ffd700', 3, 1.2);
         sounds.playCrit();
       } else if (b.y < -30 || b.x < -20 || b.x > this.width + 20) {
-        this.playerBullets.splice(i, 1);
+        this.removePlayerBullet(i);
       }
     }
 
@@ -16774,7 +20885,9 @@ class Game {
         } else if (enemy.type === 'elite_scout') {
           score -= 200;
         }
-        if (playerDist < 170) {
+        if (playerDist < 90) {
+          score -= 280;
+        } else if (playerDist < 170) {
           score -= 150;
         }
 
@@ -16821,8 +20934,9 @@ class Game {
           while (diff < -Math.PI) diff += Math.PI * 2;
           while (diff > Math.PI) diff -= Math.PI * 2;
           const newAngle = currentAngle + diff * Math.min(1, 0.20 * dt);
-          m.vx = Math.cos(newAngle) * m.speed;
-          m.vy = Math.sin(newAngle) * m.speed;
+          const speed = m.speed || Math.hypot(m.vx, m.vy) || 8.5;
+          m.vx = Math.cos(newAngle) * speed;
+          m.vy = Math.sin(newAngle) * speed;
         }
 
         m.x += m.vx * dt;
@@ -16849,7 +20963,7 @@ class Game {
         this.barrierFlash = 8;
 
         const validEnemies = this.enemies.filter(e => e.hp > 0 && !e.toRemove && e.y > -20 && e.y < this.height);
-        const targets = validEnemies.sort(() => 0.5 - Math.random()).slice(0, Math.min(8, Math.floor(5 + Math.random() * 4)));
+        const targets = fisherYatesShuffle(validEnemies).slice(0, Math.min(8, Math.floor(5 + Math.random() * 4)));
         for (let target of targets) {
           const stormDmg = 14 * (this.player.damageMultiplier || 1.0);
           this.applyCappedEnemyDamage(target, stormDmg);
@@ -16860,6 +20974,436 @@ class Game {
           if (target.hp <= 0) {
             this.handleEnemyDeath(target);
           }
+        }
+      }
+    }
+
+    // 4 Yeni Taktiksel Silah Arketipi ve Dallanan Evrimleri
+    this.updateTacticalWeapons(dt);
+  }
+
+  deployProximityMine(x, y, level = 1) {
+    if (!this.proximityMines) this.proximityMines = [];
+    if (this.proximityMines.length >= 10) {
+      this.proximityMines.shift();
+    }
+    const isSingularity = !!(this.player && this.player.evolutions && this.player.evolutions.singularityMine);
+    const isNano = !!(this.player && this.player.evolutions && this.player.evolutions.nanoClusterMine);
+    const dmgMult = (this.player && this.player.damageMultiplier) || 1.0;
+    const mine = {
+      x: x + (Math.random() - 0.5) * 18,
+      y: y,
+      vy: -0.45,
+      radius: 11,
+      level,
+      triggerRadius: 42 + level * 4 + (isSingularity ? 16 : 0),
+      blastRadius: 75 + level * 10 + (isSingularity ? 25 : 0),
+      damage: (45 + level * 18) * (isSingularity || isNano ? 1.35 : 1.0) * dmgMult,
+      life: 420,
+      pulse: 0,
+      isSingularity,
+      isNano
+    };
+    this.proximityMines.push(mine);
+    return mine;
+  }
+
+  detonateProximityMine(mine) {
+    if (!mine || mine.detonated) return 0;
+    mine.detonated = true;
+    const color = mine.isSingularity ? '#d946ef' : (mine.isNano ? '#05ffa1' : '#ff0055');
+    sounds.playExplosion(true);
+    this.particles.spawnShockwave(mine.x, mine.y, color, mine.blastRadius);
+    this.particles.spawnExplosion(mine.x, mine.y, color, 16, 3.2);
+
+    let totalHit = 0;
+    for (let enemy of this.enemies) {
+      if (!enemy || enemy.hp <= 0 || enemy.toRemove) continue;
+      const bRad = mine.blastRadius + (enemy.radius || 14);
+      const bdx = enemy.x - mine.x;
+      if (bdx > bRad || bdx < -bRad) continue;
+      const bdy = enemy.y - mine.y;
+      if (bdy > bRad || bdy < -bRad) continue;
+      if (bdx * bdx + bdy * bdy <= bRad * bRad) {
+        const applied = this.applyCappedEnemyDamage(enemy, mine.damage, { isBomb: true, isNuke: true, x: mine.x, y: mine.y, color });
+        this.recordWeaponDamage('missiles', applied);
+        totalHit++;
+        if (enemy.hp <= 0) {
+          this.handleEnemyDeath(enemy);
+        }
+      }
+    }
+
+    if (mine.isSingularity) {
+      if (!this.vortices) this.vortices = [];
+      this.vortices.push({ x: mine.x, y: mine.y, timer: 110, radius: 68, isNovaVortex: true });
+    }
+
+    if (mine.isNano && this.player) {
+      this.player.shield = Math.min(this.player.maxShield || 50, (this.player.shield || 0) + 6);
+      const swarmCount = 3;
+      for (let n = 0; n < swarmCount; n++) {
+        const target = this.enemies.find(e => e && e.hp > 0 && !e.toRemove) || null;
+        this.homingMissiles.push({
+          x: mine.x + (n - 1) * 10,
+          y: mine.y,
+          vx: (n - 1) * 2.5,
+          vy: -6,
+          speed: 8.5,
+          damage: mine.damage * 0.35,
+          target,
+          life: 140,
+          state: 'active',
+          color: '#05ffa1',
+          isNanoSwarm: true
+        });
+      }
+    }
+    return totalHit;
+  }
+
+  updateTacticalWeapons(dt = 1.0) {
+    if (!this.player) return;
+    const upg = this.player.upgrades || {};
+    const evo = this.player.evolutions || {};
+    const dmgMult = this.player.damageMultiplier || 1.0;
+
+    // 1. ORBITAL PLASMA SAW (plasmaSaw + orbitalSaws / voidSaw / solarVortexSaw)
+    const hasSaws = (upg.plasmaSaw || 0) > 0 || evo.orbitalSaws || evo.voidSaw || evo.solarVortexSaw;
+    if (hasSaws) {
+      const sawLvl = Math.max(upg.plasmaSaw || 0, (evo.orbitalSaws || evo.voidSaw || evo.solarVortexSaw) ? 4 : 1);
+      const isVoidSaw = !!evo.voidSaw;
+      const isSolarSaw = !!evo.solarVortexSaw;
+      const sawCount = (isVoidSaw || isSolarSaw) ? 4 : (evo.orbitalSaws && !(upg.plasmaSaw > 0) ? 2 : (1 + sawLvl));
+      const sawDist = isSolarSaw ? 84 : 72;
+      const hitRadius = (isVoidSaw || isSolarSaw) ? 32 : 26;
+      this.sawAngle = (this.sawAngle || 0) + (0.12 + sawLvl * 0.015) * dt;
+
+      for (let s = 0; s < sawCount; s++) {
+        const ang = this.sawAngle + (s * Math.PI * 2) / sawCount;
+        const sx = this.player.x + Math.cos(ang) * sawDist;
+        const sy = this.player.y + Math.sin(ang) * sawDist;
+
+        for (let enemy of this.enemies) {
+          if (!enemy || enemy.hp <= 0 || enemy.toRemove) continue;
+          const edx = enemy.x - sx;
+          const edy = enemy.y - sy;
+          const maxCheck = isVoidSaw ? 135 : (hitRadius + (enemy.radius || 14));
+          if (edx > maxCheck || edx < -maxCheck || edy > maxCheck || edy < -maxCheck) continue;
+          const dSq = edx * edx + edy * edy;
+          if (isVoidSaw && dSq < 135 * 135 && dSq > 64 && !enemy.isBoss && !(enemy.type && enemy.type.startsWith('boss'))) {
+            const d = Math.sqrt(dSq);
+            enemy.x += ((sx - enemy.x) / d) * 2.2 * dt;
+            enemy.y += ((sy - enemy.y) / d) * 2.2 * dt;
+          }
+          const hitR = hitRadius + (enemy.radius || 14);
+          if (dSq < hitR * hitR) {
+            const sawDmg = (1.6 + (upg.plasmaSaw || 0) * 0.45) * ((isVoidSaw || isSolarSaw) ? 1.45 : 1.0) * dt * dmgMult;
+            const applied = this.applyCappedEnemyDamage(enemy, sawDmg, { x: sx, y: sy, isSaw: true, knockbackWeight: 'medium', color: isVoidSaw ? '#bf5af2' : (isSolarSaw ? '#ffbe0b' : '#00f0ff') });
+            this.recordWeaponDamage('saws', applied);
+            if (isSolarSaw) {
+              enemy.plasmaBurnTimer = Math.max(enemy.plasmaBurnTimer || 0, 90);
+              enemy.plasmaBurnDmg = Math.max(enemy.plasmaBurnDmg || 0, 3.2);
+              if (!this.fireZones) this.fireZones = [];
+              if (this.fireZones.length < 4 && Math.random() < 0.08 * dt) {
+                this.fireZones.push({ x: sx, y: sy, radius: 48, timer: 90, dps: 7 });
+              }
+            }
+            if (Math.random() < 0.3 * dt) {
+              sounds.playHitmarker();
+              this.particles.spawnExplosion(sx, sy, isVoidSaw ? '#bf5af2' : (isSolarSaw ? '#ffbe0b' : '#ff0055'), 3, 1.3);
+            }
+            if (enemy.hp <= 0) {
+              this.handleEnemyDeath(enemy);
+            }
+          }
+        }
+
+        // Yörüngesel Plazma Testereleri de Kırmızı Plazma Varillerini parçalayabilir
+        if (this.arenaObjects && this.arenaObjects.length > 0) {
+          for (let ai = this.arenaObjects.length - 1; ai >= 0; ai--) {
+            const obj = this.arenaObjects[ai];
+            if (!obj || obj.toRemove || obj.type !== 'red_plasma_barrel') continue;
+            const bdx = obj.x - sx;
+            const bdy = obj.y - sy;
+            const bHitR = hitRadius + (obj.radius || 18);
+            if (bdx * bdx + bdy * bdy < bHitR * bHitR) {
+              obj.hp -= (1.8 + (upg.plasmaSaw || 0) * 0.5) * dt * dmgMult;
+              obj.hitFlash = 5;
+              if (obj.hp <= 0) {
+                this.detonatePlasmaBarrel(obj);
+              }
+            }
+          }
+        }
+
+        if (Array.isArray(this.enemyProjectiles)) {
+          for (let p = this.enemyProjectiles.length - 1; p >= 0; p--) {
+            const ep = this.enemyProjectiles[p];
+            if (!ep) continue;
+            const edx = ep.x - sx;
+            const edy = ep.y - sy;
+            if (edx * edx + edy * edy < 28 * 28) {
+              if (this.particles && this.particles.spawnHitSparks) {
+                this.particles.spawnHitSparks(ep.x, ep.y, 0, 0, '#00ffff');
+              }
+              this.removeEnemyProjectile(p);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. QUANTUM PROXIMITY MINES (proximityMines + singularityMine / nanoClusterMine)
+    const hasMines = (upg.proximityMines || 0) > 0 || evo.singularityMine || evo.nanoClusterMine;
+    if (hasMines) {
+      const mineLvl = Math.max(1, upg.proximityMines || 0, (evo.singularityMine || evo.nanoClusterMine) ? 4 : 0);
+      const deployInterval = Math.max(42, 105 - mineLvl * 14);
+      this.mineDeployTimer = (this.mineDeployTimer || 0) + dt;
+      if (this.mineDeployTimer >= deployInterval) {
+        this.mineDeployTimer = 0;
+        this.deployProximityMine(this.player.x, this.player.y + 18, mineLvl);
+      }
+    }
+
+    if (Array.isArray(this.proximityMines) && this.proximityMines.length > 0) {
+      for (let m = this.proximityMines.length - 1; m >= 0; m--) {
+        const mine = this.proximityMines[m];
+        if (!mine || mine.detonated) {
+          this.proximityMines.splice(m, 1);
+          continue;
+        }
+        mine.y += (mine.vy || -0.45) * dt;
+        mine.life -= dt;
+        mine.pulse = (mine.pulse || 0) + 0.15 * dt;
+
+        let triggered = false;
+        for (let enemy of this.enemies) {
+          if (!enemy || enemy.hp <= 0 || enemy.toRemove) continue;
+          const tr = (mine.triggerRadius || 46) + (enemy.radius || 14);
+          const mdx = enemy.x - mine.x;
+          if (mdx > tr || mdx < -tr) continue;
+          const mdy = enemy.y - mine.y;
+          if (mdy > tr || mdy < -tr) continue;
+          if (mdx * mdx + mdy * mdy <= tr * tr) {
+            triggered = true;
+            break;
+          }
+        }
+
+        if (triggered || mine.life <= 0) {
+          if (triggered) {
+            this.detonateProximityMine(mine);
+          }
+          this.proximityMines.splice(m, 1);
+        }
+      }
+    }
+
+    // 3. THERMAL FOCUS BEAM (thermalBeam + infernoRay / plasmaPrism)
+    const hasThermal = (upg.thermalBeam || 0) > 0 || evo.infernoRay || evo.plasmaPrism;
+    if (hasThermal) {
+      const beamLvl = Math.max(1, upg.thermalBeam || 0, (evo.infernoRay || evo.plasmaPrism) ? 4 : 0);
+      const isInferno = !!evo.infernoRay;
+      const isPrism = !!evo.plasmaPrism;
+      const maxRange = 420 + beamLvl * 25;
+
+      let bestTarget = null;
+      let bestHp = -1;
+      let bestDist = Infinity;
+      const maxRangeSq = maxRange * maxRange;
+      for (let e of this.enemies) {
+        if (!e || e.hp <= 0 || e.toRemove || e.isIndestructible) continue;
+        const bdx = e.x - this.player.x;
+        if (bdx > maxRange || bdx < -maxRange) continue;
+        const bdy = e.y - this.player.y;
+        if (bdy > maxRange || bdy < -maxRange) continue;
+        const dSq = bdx * bdx + bdy * bdy;
+        if (dSq <= maxRangeSq) {
+          const d = Math.sqrt(dSq);
+          if (e.hp > bestHp || (e.hp === bestHp && d < bestDist)) {
+            bestHp = e.hp;
+            bestDist = d;
+            bestTarget = e;
+          }
+        }
+      }
+
+      if (bestTarget) {
+        if (this.thermalLockTarget === bestTarget) {
+          this.thermalLockTicks = Math.min(180, (this.thermalLockTicks || 0) + dt);
+        } else {
+          this.thermalLockTarget = bestTarget;
+          this.thermalLockTicks = dt;
+        }
+        const rampMult = 1 + Math.min(1.2, (this.thermalLockTicks / 60) * 0.45);
+        const beamDmg = (3.2 + beamLvl * 1.4) * (isInferno ? 1.45 : (isPrism ? 1.30 : 1.0)) * rampMult * dmgMult * dt;
+        const applied = this.applyCappedEnemyDamage(bestTarget, beamDmg, false);
+        if ((this.frames % 6) === 0 && bestTarget && bestTarget.hp > 0) {
+          this.applyKnockback(bestTarget, this.player.x, this.player.y, 'medium');
+        }
+        this.recordWeaponDamage('laser', applied);
+
+        const refractions = [];
+        if (isInferno) {
+          bestTarget.plasmaBurnTimer = Math.max(bestTarget.plasmaBurnTimer || 0, 90);
+          bestTarget.plasmaBurnDmg = Math.max(bestTarget.plasmaBurnDmg || 0, 4.0);
+          if (Math.floor(this.thermalLockTicks) % 20 === 0) {
+            this.particles.spawnShockwave(bestTarget.x, bestTarget.y, '#ff3d00', 75);
+            if (!this.fireZones) this.fireZones = [];
+            if (this.fireZones.length < 5) {
+              this.fireZones.push({ x: bestTarget.x, y: bestTarget.y, radius: 55, timer: 90, dps: 9 });
+            }
+            for (let oe of this.enemies) {
+              if (oe !== bestTarget && oe && oe.hp > 0 && !oe.toRemove) {
+                const odx = oe.x - bestTarget.x;
+                if (odx > 75 || odx < -75) continue;
+                const ody = oe.y - bestTarget.y;
+                if (ody > 75 || ody < -75) continue;
+                if (odx * odx + ody * ody < 75 * 75) {
+                  const flareApplied = this.applyCappedEnemyDamage(oe, beamDmg * 2.2, false);
+                  this.recordWeaponDamage('laser', flareApplied);
+                  if (oe.hp <= 0) this.handleEnemyDeath(oe);
+                }
+              }
+            }
+          }
+        }
+
+        if (isPrism) {
+          let arcCount = 0;
+          for (let oe of this.enemies) {
+            if (oe !== bestTarget && oe && oe.hp > 0 && !oe.toRemove) {
+              const odx = oe.x - bestTarget.x;
+              if (odx > 190 || odx < -190) continue;
+              const ody = oe.y - bestTarget.y;
+              if (ody > 190 || ody < -190) continue;
+              if (odx * odx + ody * ody <= 190 * 190) {
+                const prismApplied = this.applyCappedEnemyDamage(oe, beamDmg * 0.65, false);
+                this.recordWeaponDamage('tesla', prismApplied);
+                refractions.push({ x: oe.x, y: oe.y });
+                if (oe.hp <= 0) this.handleEnemyDeath(oe);
+                arcCount++;
+                if (arcCount >= 3) break;
+              }
+            }
+          }
+        }
+
+        this.activeThermalBeam = {
+          x1: this.player.x,
+          y1: this.player.y - 12,
+          x2: bestTarget.x,
+          y2: bestTarget.y,
+          target: bestTarget,
+          level: beamLvl,
+          isInferno,
+          isPrism,
+          rampMult,
+          refractions
+        };
+
+        if (bestTarget.hp <= 0) {
+          this.handleEnemyDeath(bestTarget);
+        }
+      } else {
+        this.activeThermalBeam = null;
+        this.thermalLockTarget = null;
+        this.thermalLockTicks = 0;
+      }
+    } else {
+      this.activeThermalBeam = null;
+      this.thermalLockTarget = null;
+      this.thermalLockTicks = 0;
+    }
+
+    // 4. CRYO SHARDS (cryoShards + absoluteZero / blizzardVolley)
+    const hasCryo = (upg.cryoShards || 0) > 0 || evo.absoluteZero || evo.blizzardVolley;
+    if (hasCryo) {
+      const cryoLvl = Math.max(1, upg.cryoShards || 0, (evo.absoluteZero || evo.blizzardVolley) ? 4 : 0);
+      const isAbsZero = !!evo.absoluteZero;
+      const isBlizzard = !!evo.blizzardVolley;
+      const fireInterval = Math.max(22, (isBlizzard ? 34 : 52) - cryoLvl * 5);
+      this.cryoShardTimer = (this.cryoShardTimer || 0) + dt;
+      if (this.cryoShardTimer >= fireInterval) {
+        this.cryoShardTimer = 0;
+        const shardCount = isBlizzard ? (4 + cryoLvl) : (1 + Math.floor(cryoLvl / 2));
+        const shardDmg = (16 + cryoLvl * 7) * (isAbsZero ? 1.40 : (isBlizzard ? 1.25 : 1.0)) * dmgMult;
+        const spreadStep = 0.14;
+        for (let c = 0; c < shardCount; c++) {
+          const angleOffset = (c - (shardCount - 1) / 2) * spreadStep;
+          const speed = 11.5;
+          this.spawnPlayerBullet({
+            fromPlayer: true,
+            x: this.player.x + (c - (shardCount - 1) / 2) * 8,
+            y: this.player.y - 14,
+            vx: Math.sin(angleOffset) * speed,
+            vy: -Math.cos(angleOffset) * speed,
+            damage: shardDmg,
+            w: 5,
+            h: 13,
+            color: isAbsZero ? '#00f0ff' : '#38bdf8',
+            isCryoShard: true,
+            cryoSlowRatio: isBlizzard ? 0.50 : 0.35,
+            shatterCount: 3 + (isAbsZero ? 2 : 0),
+            isAbsoluteZero: isAbsZero,
+            isBlizzardVolley: isBlizzard,
+            traveled: 0,
+            maxRange: 520
+          });
+        }
+      }
+    }
+
+  }
+
+  spawnPlayerBullet(props) {
+    const b = playerBulletPool.acquire(props);
+    b._justSpawned = true;
+    const isFromPlayer = !!(props && props.fromPlayer === true);
+    b.fromPlayer = isFromPlayer;
+    b.prevX = (props && props.prevX !== undefined) ? props.prevX : b.x;
+    b.prevY = (props && props.prevY !== undefined)
+      ? props.prevY
+      : (isFromPlayer && this.player ? (this.player.y + (this.player.radius || 16)) : b.y);
+    this.playerBullets.push(b);
+    return b;
+  }
+
+  removePlayerBullet(index) {
+    const arr = this.playerBullets;
+    const len = arr.length;
+    if (index >= 0 && index < len) {
+      const b = arr[index];
+      const last = len - 1;
+      if (index !== last) {
+        arr[index] = arr[last];
+      }
+      arr.pop();
+      if (b && playerBulletPool) {
+        playerBulletPool.release(b);
+      }
+    }
+  }
+
+  clearPlayerBullets() {
+    if (this.playerBullets && playerBulletPool) {
+      for (let i = 0; i < this.playerBullets.length; i++) {
+        playerBulletPool.release(this.playerBullets[i]);
+      }
+      this.playerBullets.length = 0;
+      playerBulletPool.releaseAll();
+    }
+  }
+
+  removeEnemyProjectile(index) {
+    if (index >= 0 && index < this.enemyProjectiles.length) {
+      const ep = this.enemyProjectiles[index];
+      this.enemyProjectiles.splice(index, 1);
+      if (ep) {
+        ep.active = false;
+        if (enemyProjectilePool && typeof enemyProjectilePool.release === 'function') {
+          enemyProjectilePool.release(ep);
         }
       }
     }
@@ -16901,6 +21445,20 @@ class Game {
           enemy.slowTimer = 120 + this.player.upgrades.emp * 40;
           enemy.freezeTimer = 25 + this.player.upgrades.emp * 5;
           enemy.hitFlash = 12;
+        }
+      }
+    }
+    // EMP şok dalgası menzildeki Kırmızı Plazma Varillerini de tetikler
+    if (this.arenaObjects && this.arenaObjects.length > 0) {
+      for (let i = this.arenaObjects.length - 1; i >= 0; i--) {
+        const obj = this.arenaObjects[i];
+        if (!obj || obj.toRemove || obj.type !== 'red_plasma_barrel') continue;
+        if (Math.hypot(obj.x - this.player.x, obj.y - this.player.y) < empRadius) {
+          obj.hp -= empDmg;
+          obj.hitFlash = 8;
+          if (obj.hp <= 0) {
+            this.detonatePlasmaBarrel(obj);
+          }
         }
       }
     }
@@ -16984,22 +21542,25 @@ class Game {
         this.activeEvent = null;
         if (eventBanner) eventBanner.classList.add('hidden');
       }
-      if (this.spawnTimer >= 75) {
+      if (this.spawnTimer >= 210) {
         this.spawnTimer = 0;
-        let escortCount = 0;
-        for (let ei = 0; ei < this.enemies.length; ei++) {
-          const e = this.enemies[ei];
-          if (e && !e.toRemove && e.hp > 0 && e.type === 'escort_fighter') escortCount++;
+        const isIntroVanguard = this.currentBoss && this.currentBoss.type === 'boss_vanguard';
+        if (!isIntroVanguard) {
+          let escortCount = 0;
+          for (let ei = 0; ei < this.enemies.length; ei++) {
+            const e = this.enemies[ei];
+            if (e && !e.toRemove && e.hp > 0 && e.type === 'escort_fighter') escortCount++;
+          }
+          if (escortCount < 1) {
+            const side = Math.random() < 0.5 ? -1 : 1;
+            const sx = Math.max(35, Math.min(this.width - 35, this.currentBoss.x + side * (60 + Math.random() * 50)));
+            const sy = Math.max(15, this.currentBoss.y + 20);
+            const guardMult = Math.max(1.0, diffScale * 0.85);
+            this.enemies.push(new Enemy(sx, sy, 'escort_fighter', guardMult, 0.90 * (this.waveSpeedBonus || 1.0)));
+          }
         }
-        if (escortCount < 2) {
-          const side = Math.random() < 0.5 ? -1 : 1;
-          const sx = Math.max(35, Math.min(this.width - 35, this.currentBoss.x + side * (60 + Math.random() * 50)));
-          const sy = Math.max(15, this.currentBoss.y + 20);
-          const guardMult = Math.max(1.0, diffScale * 0.9);
-          this.enemies.push(new Enemy(sx, sy, 'escort_fighter', guardMult, 0.95 * (this.waveSpeedBonus || 1.0)));
-        }
-        // %40 yoğunlukta asteroit ve çevre baskısı
-        if (Math.random() < 0.40) {
+        // Düşük yoğunlukta asteroit çevre baskısı (boss kaçış alanını daraltmaz)
+        if (Math.random() < 0.22) {
           const x = 35 + Math.random() * (this.width - 70);
           const r = Math.random();
           const aType = r < 0.5 ? 'asteroid_s' : (r < 0.8 ? 'asteroid_m' : 'volatile_asteroid');
@@ -17039,13 +21600,47 @@ class Game {
 
       // Fırtına modunda da Düşman Öncü Filosu baskını (Her 45 saniyede bir gerçek filo mücadelesi, boss uyarısına yakınken çıkmaz)
       if (!this.stormBossWarningTriggered && (this.nextStormBossTime - this.gameTime) > 10 && this.gameTime >= (this.nextStormFleetTime || 28)) {
-        this.nextStormFleetTime = this.gameTime + 48;
+        this.nextStormFleetTime = this.gameTime + 45;
         this.spawnEnemyVanguardFleet(diffScale * bossPlayerPowerScale, speedMult);
+      }
+
+      // Fırtına Modu Dinamik Dopamin Döngüsü: Kozmik Sürü + Altın Damarı + Mor Domino Taşı + Kaçan Altın Kargo Dronu
+      if (!this.stormBossWarningTriggered && !this.currentBoss) {
+        if (this.gameTime >= (this.nextStormSwarmTime || HORDE_WAVE_CONFIG.intervalMin)) {
+          this.nextStormSwarmTime = this.gameTime + HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
+          this.spawnCosmicSwarmBurst();
+        }
+        this.maybeSpawnArenaObjects();
+        if (this.gameTime >= (this.nextStormGoldVeinTime || 20)) {
+          this.nextStormGoldVeinTime = this.gameTime + 26 + Math.random() * 6;
+          const cx = Math.max(75, Math.min(this.width - 75, 60 + Math.random() * (this.width - 120)));
+          this.enemies.push(new Enemy(cx - 55, -25, 'asteroid_gold', 0.5, 0.85 * speedMult));
+          this.enemies.push(new Enemy(cx, -42, 'asteroid_gold', 0.5, 0.82 * speedMult));
+          this.enemies.push(new Enemy(cx + 55, -25, 'asteroid_gold', 0.5, 0.85 * speedMult));
+          if (this.particles) this.particles.spawnFloatingText(cx, 95, t('float_gold_rush') || 'ALTIN DAMARI!', '#ffd700', 15);
+        }
+        if (this.gameTime >= (this.nextStormDominoTime || 26)) {
+          this.nextStormDominoTime = this.gameTime + 24 + Math.random() * 6;
+          const dx = 45 + Math.random() * (this.width - 90);
+          this.enemies.push(new Enemy(dx, -30, 'asteroid_purple', Math.max(0.8, diffScale * 0.75), speedMult * 0.92));
+        }
+        if (this.gameTime >= (this.nextStormCargoTime || 34)) {
+          this.nextStormCargoTime = this.gameTime + 36 + Math.random() * 8;
+          const spawnX = 45 + Math.random() * (this.width - 90);
+          const drone = new Enemy(spawnX, -30, 'cargo_freighter', 1.0, this.waveSpeedBonus || 1.0);
+          this.enemies.push(drone);
+          sounds.playJackpot();
+          if (this.particles) {
+            this.particles.spawnShockwave(spawnX, 40, '#ffd700', 80);
+            this.particles.spawnFloatingText(spawnX, 60, 'ALTIN KARGO DRONU!', '#ffd700', 14);
+          }
+        }
       }
 
       const effectiveStormEnemies = this.enemies.reduce((cnt, e) => {
         if (!e || e.toRemove || e.hp <= 0) return cnt;
         if (e.isDebris || e.isSplitPiece || e.type === 'asteroid_split') return cnt;
+        if (e.isSwarmer || e.type === 'cosmic_swarmer' || e.type === 'swarmer') return cnt;
         return cnt + 1;
       }, 0);
 
@@ -17056,13 +21651,13 @@ class Game {
         const waveMult = diffScale * (1 + (this.wave - 1) * 0.12);
 
         if (this.gameTime < 15) {
-          // İlk 15 saniye sakin ısınma: Sadece küçük/orta taşlar ve tek tük bomba
+          // Ilk 15 saniye gercek HP ile dengeli baslangic
           if (roll < 0.65) {
-            this.enemies.push(new Enemy(x, -20, 'asteroid_s', waveMult * 0.65, speedMult));
+            this.enemies.push(new Enemy(x, -20, 'asteroid_s', waveMult * 0.90, speedMult));
           } else if (roll < 0.90) {
-            this.enemies.push(new Enemy(x, -30, 'asteroid_m', waveMult * 0.65, speedMult * 0.95));
+            this.enemies.push(new Enemy(x, -30, 'asteroid_m', waveMult * 0.90, speedMult * 0.95));
           } else {
-            this.enemies.push(new Enemy(x, -30, 'asteroid_bomb', waveMult * 0.65, speedMult * 0.95));
+            this.enemies.push(new Enemy(x, -30, 'asteroid_bomb', waveMult * 0.90, speedMult * 0.95));
           }
         } else if (roll < 0.15) {
           const bType = this.getRandomBombType();
@@ -17103,46 +21698,69 @@ class Game {
         sounds.playBossAlarm();
       }
 
+      // Firtina modunda opsiyonel Uzay Kacakcisi istasyonu (38. sn'de ve sonrasinda 95s aralikla, boss/sandik yokken)
+      if (this.gameTime >= (this.nextStormMerchantTime || 38) && !this.currentBoss && !this.stormBossWarningTriggered && !this.modalTransition && (!this.luckyChests || this.luckyChests.length === 0)) {
+        this.nextStormMerchantTime = this.gameTime + 95;
+        this.triggerMerchantSignal();
+      }
+
       // === FIRTINA MODU & GÜNLÜK MUTATÖR MODU: KOZMİK UZAY BOSSLARI ===
+      // Boss zamanı geldiğinde yeni düşman doğurmayı durdur, mevcut düşmanları geri çekme — hepsi yok edilince boss giriş yapsın!
       const stormBossRoster = ['boss_vanguard', 'boss_dreadnought', 'boss_nebula', 'boss_titan', 'boss_apex'];
       if (!this.currentBoss && this.gameTime >= (this.nextStormBossTime - 3.5) && !this.stormBossWarningTriggered) {
         this.stormBossWarningTriggered = true;
+        this._lastBossClearBannerCount = -1;
         this.telegraphs = [];
         if (this.activeEvent) {
           this.activeEvent = null;
           if (eventBanner) eventBanner.classList.add('hidden');
         }
-        const bType = stormBossRoster[Math.min(this.stormBossIndex, stormBossRoster.length - 1)];
-        const bInfo = Enemy.getBossInfo(bType);
-        this.bossEntryDimTimer = 95;
-        flashEventBanner(`${t('boss_warning_title') || 'WARNING: CAPITAL SHIP APPROACHING'} — ${bInfo.name}`, 'threat');
-        sounds.playBossAlarm();
-        vibrate.heavy();
-        this.screenShake = 7;
+        const remCount = this.getRemainingNonBossEnemyCount();
+        if (remCount > 0) {
+          this._lastBossClearBannerCount = remCount;
+          const clearMsg = (t('banner_boss_clear_wave', { n: remCount }) || `CLEAR HOSTILES (${remCount}) — BOSS APPROACHING`);
+          flashEventBanner(clearMsg, 'threat');
+        }
       }
 
-      if (!this.currentBoss && this.gameTime >= this.nextStormBossTime) {
+      if (!this.currentBoss && this.stormBossWarningTriggered) {
+        const remCount = this.getRemainingNonBossEnemyCount();
+        if (remCount > 0) {
+          this.guideRemainingEnemiesIntoArena();
+          if (remCount !== this._lastBossClearBannerCount) {
+            this._lastBossClearBannerCount = remCount;
+            const clearMsg = (t('banner_boss_clear_wave', { n: remCount }) || `CLEAR HOSTILES (${remCount}) — BOSS APPROACHING`);
+            flashEventBanner(clearMsg, 'threat');
+          }
+          return; // Tüm mevcut düşmanlar yok edilene kadar boss bekler, yeni düşman gelmez
+        }
+
+        // Tüm düşmanlar temizlendi -> Boss dramatik giriş yapar!
         const bType = stormBossRoster[Math.min(this.stormBossIndex, stormBossRoster.length - 1)];
         this.stormBossIndex++;
-        const nextDelay = (this.activeMutator && this.activeMutator.bossFreq) ? this.activeMutator.bossFreq : 65;
-        this.nextStormBossTime = this.gameTime + nextDelay; // Bir sonraki boss
+        const nextDelay = (this.activeMutator && this.activeMutator.bossFreq) ? this.activeMutator.bossFreq : 45;
+        this.nextStormBossTime = this.gameTime + nextDelay; // Bir sonraki boss (45 sn döngüsü)
         this.stormBossWarningTriggered = false;
+        this._lastBossClearBannerCount = -1;
 
         if (bossWarningOverlay) bossWarningOverlay.classList.add('hidden');
         this.bossEntryDimTimer = 95;
+        const bInfo = Enemy.getBossInfo(bType);
+        flashEventBanner(`${t('boss_warning_title') || 'WARNING: CAPITAL SHIP APPROACHING'} — ${bInfo.name}`, 'threat');
+        this.triggerRadioCallout('boss_detected');
         sounds.playBossAlarm();
+
         sounds.setBossMode(true);
         vibrate.heavy();
         this.screenShake = 14;
 
-        // Sahnedeki tehlikeli/kalabalık asteroitleri temizle ki saf boss savaşı yaşansın
         this.clearNonBossClutterForBossEntry();
 
         const bossScale = (1.0 + (this.stormBossIndex - 1) * 0.35) * bossPlayerPowerScale;
         const bossSpeed = (this.activeMutator && this.activeMutator.enemySpeed ? this.activeMutator.enemySpeed : 1.0);
         this.currentBoss = new Enemy(this.width / 2, -75, bType, bossScale, bossSpeed);
         this.currentBoss.isBoss = true;
-        const bInfo = Enemy.getBossInfo(bType);
+        analytics.logBossEncounter(bType, this.stormBossIndex || this.wave || 1);
         this.particles.spawnShockwave(this.width / 2, 70, bInfo.color, 320);
         this.enemies.push(this.currentBoss);
         this.updateHUD();
@@ -17155,39 +21773,57 @@ class Game {
     const lvlCfg = this.getLevelConfig(this.selectedLevel);
     const bInfo = Enemy.getBossInfo(lvlCfg.bossType);
 
-    // Sinematik Boss Giriş Uyarısı (~3.5 sn önce alarm ve ekran başlığı)
+    // Boss zamanı geldiğinde yeni düşman doğurmayı durdur; mevcut tüm düşmanlar yok olana kadar boss bekler!
     if (!this.currentBoss && !this.levelBossSpawned) {
       if (this.gameTime >= Math.max(8, lvlCfg.targetDuration - 4) && !this.levelBossWarningTriggered) {
         this.levelBossWarningTriggered = true;
+        this._lastBossClearBannerCount = -1;
         this.telegraphs = [];
         if (this.activeEvent) {
           this.activeEvent = null;
           if (eventBanner) eventBanner.classList.add('hidden');
         }
-        this.bossEntryDimTimer = 95;
-        flashEventBanner(`SİSTEM İHLALİ: AMİRAL PROTOKOLÜ DEVREDE — ${bInfo.name}`, 'threat');
-        sounds.playBossAlarm();
-        vibrate.heavy();
-        this.screenShake = 7;
+        const remCount = this.getRemainingNonBossEnemyCount();
+        if (remCount > 0) {
+          this._lastBossClearBannerCount = remCount;
+          const clearMsg = (t('banner_boss_clear_wave', { n: remCount }) || `CLEAR HOSTILES (${remCount}) — BOSS APPROACHING`);
+          flashEventBanner(clearMsg, 'threat');
+        }
       }
 
-      if (this.gameTime >= lvlCfg.targetDuration) {
+      if (this.levelBossWarningTriggered) {
+        const remCount = this.getRemainingNonBossEnemyCount();
+        if (remCount > 0) {
+          this.guideRemainingEnemiesIntoArena();
+          if (remCount !== this._lastBossClearBannerCount) {
+            this._lastBossClearBannerCount = remCount;
+            const clearMsg = (t('banner_boss_clear_wave', { n: remCount }) || `CLEAR HOSTILES (${remCount}) — BOSS APPROACHING`);
+            flashEventBanner(clearMsg, 'threat');
+          }
+          return; // Tüm mevcut düşmanlar yok edilene kadar boss bekler, yeni düşman gelmez
+        }
+
+        // Tüm düşmanlar temizlendi -> Boss sahneye iner!
         this.bossArenaActive = true;
         this.levelBossSpawned = true;
+        this._lastBossClearBannerCount = -1;
         this.bossEntryDimTimer = 95;
         if (bossWarningOverlay) bossWarningOverlay.classList.add('hidden');
+        flashEventBanner(`${t('boss_warning_title') || 'WARNING: CAPITAL SHIP APPROACHING'} — ${bInfo.name}`, 'threat');
+        this.triggerRadioCallout('boss_detected');
         sounds.playBossAlarm();
+
         sounds.setBossMode(true);
         vibrate.heavy();
         this.screenShake = 14;
 
-        // Boss sahneye indiğinde normal meteor/tehlike karmaşasını temizle
         this.clearNonBossClutterForBossEntry();
 
         const effectiveBossHpMult = (lvlCfg.hpMult || 1.0) * bossPlayerPowerScale;
         this.currentBoss = new Enemy(this.width / 2, -75, lvlCfg.bossType, effectiveBossHpMult, lvlCfg.speedMult);
         this.currentBoss.isLevelBoss = true;
         this.currentLevelBoss = this.currentBoss;
+        analytics.logBossEncounter(lvlCfg.bossType, this.selectedLevel || 1);
         this.particles.spawnShockwave(this.width / 2, 70, bInfo.color, 320);
         this.enemies.push(this.currentBoss);
         this.updateHUD();
@@ -17202,13 +21838,16 @@ class Game {
 
     // === SEFER ARA ETKİNLİKLERİ (INTERMISSION DIRECTOR) ===
     if (!this.currentBoss && !this.levelBossSpawned && this.intermissionEvents) {
-      // === MİKRO PARAZİT / KOZMİK SÜRÜ PATLAMASI (COSMIC SWARM BURST - CATHARSIS) ===
+      // === MİKRO PARAZİT / KOZMİK SÜRÜ PATLAMASI (ZERO-BULLET HORDE WAVES: 18-22s) ===
       if (this.nextSwarmTime === undefined) {
-        this.nextSwarmTime = 18 + Math.random() * 6;
+        this.nextSwarmTime = HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
       }
       if (this.gameTime >= this.nextSwarmTime && (lvlCfg.targetDuration - this.gameTime) >= 6) {
-        this.nextSwarmTime = this.gameTime + 18 + Math.random() * 6;
+        this.nextSwarmTime = this.gameTime + HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
         this.spawnCosmicSwarmBurst();
+      }
+      if ((lvlCfg.targetDuration - this.gameTime) >= 8) {
+        this.maybeSpawnArenaObjects();
       }
 
       // 1. FAZ (12. sn): KOZMİK HAZİNE & ALTIN ASTEROİD AKINTISI (Gold Rush)
@@ -17221,23 +21860,42 @@ class Game {
         this.particles.spawnFloatingText(cx, 100, t('float_gold_rush'), '#ffd700', 15);
       }
 
-      // 2. FAZ (24. sn): DÜŞMAN ÖNCÜ FİLOSU BASKINI (Swarm Strike - Her Zaman Zorlayıcı Zırhlı Filo!)
-      if (this.gameTime >= 24 && !this.intermissionEvents.swarmStrike && (lvlCfg.targetDuration - this.gameTime) >= 10) {
+      // 2. FAZ (Bolum 1: 35. sn okunakli Mini-Boss + Garantili Rare Sandik; Bolum 2+: 24. sn Oncu Filo Baskini)
+      if ((this.selectedLevel || 1) === 1) {
+        if (this.gameTime >= 35 && !this.intermissionEvents.stage1MiniBoss && (lvlCfg.targetDuration - this.gameTime) >= 10) {
+          this.intermissionEvents.stage1MiniBoss = true;
+          this.spawnStage1MiniBoss(this.waveSpeedBonus || 1.0);
+        }
+      } else if (this.gameTime >= 24 && !this.intermissionEvents.swarmStrike && (lvlCfg.targetDuration - this.gameTime) >= 10) {
         this.intermissionEvents.swarmStrike = true;
-        const fleetScale = Math.max(1.15, (lvlCfg.hpMult || 1.0) * bossPlayerPowerScale);
-        this.spawnEnemyVanguardFleet(fleetScale, (this.waveSpeedBonus || 1.0));
+        const baseFleetScale = Math.max(1.15, (lvlCfg.hpMult || 1.0) * bossPlayerPowerScale);
+        this.spawnEnemyVanguardFleet(baseFleetScale, (this.waveSpeedBonus || 1.0));
       }
 
-      // 3. FAZ (38. sn): UZAY KAÇAKÇISI İSTASYONU (Opsiyonel HUD Sinyali — Komboyu zorla bölmez!)
-      if (this.gameTime >= 38 && !this.intermissionEvents.merchantVisit && (lvlCfg.targetDuration - this.gameTime) >= 14) {
+      // 3. FAZ (38. sn, sadece 90s+ uzun bolumlerde): UZAY KACAKCISI ISTASYONU
+      if (this.gameTime >= 38 && lvlCfg.targetDuration >= 90 && !this.intermissionEvents.merchantVisit && (lvlCfg.targetDuration - this.gameTime) >= 14) {
         if (!this.modalTransition) {
           this.intermissionEvents.merchantVisit = true;
           this.triggerMerchantSignal();
         }
       }
 
-      // 4. FAZ (55. sn, 80s+ süren uzun seviyelerde): ZIRHLI KRUVAZÖR KUŞATMASI (Armored Cruiser Mini-Raid)
-      if (this.gameTime >= 55 && lvlCfg.targetDuration >= 80 && !this.intermissionEvents.cruiserRaid && (lvlCfg.targetDuration - this.gameTime) >= 10) {
+      // FAZ 2.2: 40-75 sn arasında Kaçan Altın Kargo Dronu (Gold Cargo Drone) (%45 şansla)
+      if (this.gameTime >= 40 && this.gameTime <= 75 && !this.intermissionEvents.goldDroneSpawned) {
+        this.intermissionEvents.goldDroneSpawned = true;
+        if (Math.random() < 0.45) {
+          const spawnX = 40 + Math.random() * (this.width - 80);
+          const drone = new Enemy(spawnX, -30, 'cargo_freighter', 1.0, this.waveSpeedBonus || 1.0);
+          this.enemies.push(drone);
+          sounds.playJackpot();
+          this.particles.spawnShockwave(spawnX, 40, '#ffd700', 80);
+          this.particles.spawnFloatingText(spawnX, 60, 'GOLD CARGO DETECTED!', '#ffd700', 14);
+        }
+      }
+
+      // 4. FAZ (65. sn, 90s+ süren ve Seviye 3+ seviyelerde): ZIRHLI KRUVAZÖR KUŞATMASI (Armored Cruiser Mini-Raid)
+      if (this.gameTime >= 65 && lvlCfg.targetDuration >= 90 && this.selectedLevel >= 3 && !this.intermissionEvents.cruiserRaid && (lvlCfg.targetDuration - this.gameTime) >= 12) {
+
         this.intermissionEvents.cruiserRaid = true;
         sounds.playBossAlarm();
         vibrate.medium();
@@ -17289,10 +21947,11 @@ class Game {
     }
 
     // Ekranda kesintisiz aksiyon ve tatmin edici düşman yoğunluğu (SPAWN_PACING)
-    // Kırmataş ve asteroit parçaları (debris/split) ana filo ve düşman akışını asla kilitlemez!
+    // Kırmataş, asteroit parçaları ve sıfır-mermi sürü (swarmer) dalgaları ana filo akışını asla kilitlemez!
     const effectiveEnemyCount = this.enemies.reduce((cnt, e) => {
       if (!e || e.toRemove || e.hp <= 0) return cnt;
       if (e.isDebris || e.isSplitPiece || e.type === 'asteroid_split') return cnt;
+      if (e.isSwarmer || e.type === 'cosmic_swarmer' || e.type === 'swarmer') return cnt;
       return cnt + 1;
     }, 0);
     const maxEnemies = classicPacing.maxEnemies;
@@ -17343,67 +22002,70 @@ class Game {
           this.spawnTetherPair(waveMultiplier, speedMult);
         }
       }
-      // === İLK BOSS ÖNCESİ AŞAMALAR (Yumuşak Başlangıç Akışı) ===
+      // === İLK BOSS ÖNCESİ AŞAMALAR (Yüksek Tempolu Uzay Filosu Savaşı — <%25 Asteroit) ===
       else if (this.player.level <= 2 || this.gameTime < 25) {
-        const hpScale = this.gameTime < 15 ? waveMultiplier * 0.55 : waveMultiplier * 0.80;
-        if (roll < 0.58) {
-          // Kendi kendine gelen en ufak taşlar (1 vuruşta patlar, XP verir, bölünmez)
-          this.enemies.push(new Enemy(x, -20, 'asteroid_s', hpScale, speedMult));
-        } else if (roll < 0.84) {
-          // Orta taş
-          this.enemies.push(new Enemy(x, -30, 'asteroid_m', hpScale, speedMult));
-        } else if (roll < 0.94 || this.gameTime < 20) {
-          // Bomba taş (Zincirleme patlama)
+        const hpScale = this.gameTime < 15 ? waveMultiplier * 0.90 : waveMultiplier;
+        if (roll < 0.54) {
+          // Çevik avcı gemileri (gerçek uzay it dalaşı)
+          this.enemies.push(new Enemy(x, -24, 'scout', hpScale, speedMult * 1.05));
+        } else if (roll < 0.74 && this.gameTime >= 10) {
+          // 10. saniyeden itibaren dalış bombacıları
+          this.enemies.push(new Enemy(x, -26, 'dive_bomber', hpScale, speedMult));
+        } else if (roll < 0.88) {
+          // Bomba taş (Zincirleme patlama dopamini)
           const bType = this.getRandomBombType();
           this.enemies.push(new Enemy(x, -30, bType, hpScale, speedMult));
         } else {
-          // 20. saniyeden sonra nadiren Zümrüt Geod veya Buz taşı
-          if (Math.random() < 0.65) {
-            this.enemies.push(new Enemy(x, -25, 'asteroid_geode', 0.5, speedMult * 0.95));
-          } else {
-            this.enemies.push(new Enemy(x, -30, 'asteroid_cryo', hpScale, speedMult));
-          }
+          // %12 nadir kristal/altın meteor
+          const rockType = Math.random() < 0.55 ? 'asteroid_gold' : 'asteroid_s';
+          this.enemies.push(new Enemy(x, -22, rockType, hpScale, speedMult));
         }
       }
-      // 2. AŞAMA (Seviye 3): Taşlar + İlk Avcı Gemiler (Seviye 4 Geçiş Eşiği)
+      // 2. AŞAMA (Seviye 3): Filo Çatışması + Dalış Bombacıları + Eskort Avcı (elite_scout sadece 65s+ nadir mini-boss)
       else if (this.player.level === 3) {
-        if (roll < 0.35) {
-          this.enemies.push(new Enemy(x, -20, 'asteroid_s', waveMultiplier, speedMult));
-        } else if (roll < 0.65) {
-          this.enemies.push(new Enemy(x, -30, 'asteroid_m', waveMultiplier, speedMult));
-        } else if (roll < 0.82) {
-          this.enemies.push(new Enemy(x, -25, 'scout', waveMultiplier, speedMult));
-        } else {
+        if (roll < 0.45) {
+          this.enemies.push(new Enemy(x, -25, 'scout', waveMultiplier, speedMult * 1.05));
+        } else if (roll < 0.68) {
+          this.enemies.push(new Enemy(x, -26, 'dive_bomber', waveMultiplier, speedMult));
+        } else if (roll < 0.80) {
+          this.enemies.push(new Enemy(x, -28, 'escort_fighter', waveMultiplier, speedMult));
+        } else if (roll < 0.90) {
           const bType = this.getRandomBombType();
           this.enemies.push(new Enemy(x, -30, bType, waveMultiplier, speedMult));
+        } else {
+          this.enemies.push(new Enemy(x, -24, 'asteroid_m', waveMultiplier, speedMult));
         }
       }
-      // 3. AŞAMA (Seviye 4+ ve 40-70 sn): Mini Avcılar (Scout) devreye girer
+      // 3. AŞAMA (Seviye 4+ ve 40-70 sn): Tam Filo + Zırhlı Kruvazörler
       else if (this.gameTime < 70) {
-        if (roll < 0.12) {
+        if (roll < 0.38) {
+          this.enemies.push(new Enemy(x, -25, 'scout', waveMultiplier, speedMult));
+        } else if (roll < 0.58) {
+          this.enemies.push(new Enemy(x, -26, 'dive_bomber', waveMultiplier, speedMult));
+        } else if (roll < 0.74) {
+          this.enemies.push(new Enemy(x, -32, 'cruiser', waveMultiplier, speedMult));
+        } else if (roll < 0.84) {
+          this.enemies.push(new Enemy(x, -28, 'shield_vanguard', waveMultiplier, speedMult));
+        } else if (roll < 0.93) {
           const bType = this.getRandomBombType();
           this.enemies.push(new Enemy(x, -30, bType, waveMultiplier, speedMult));
-        } else if (roll < 0.40) {
-          this.enemies.push(new Enemy(x, -30, 'asteroid_m', waveMultiplier, speedMult));
-        } else if (roll < 0.70) {
-          this.enemies.push(new Enemy(x, -20, 'asteroid_s', waveMultiplier, speedMult));
         } else {
-          this.enemies.push(new Enemy(x, -25, 'scout', waveMultiplier, speedMult));
+          this.enemies.push(new Enemy(x, -24, 'asteroid_m', waveMultiplier, speedMult));
         }
       }
-      // 4. AŞAMA (70+ sn): Kruvazörler ve tam filo
+      // 4. AŞAMA (70+ sn): Tam Donanma Çatışması
       else {
-        if (roll < 0.10) {
+        if (roll < 0.34) {
+          this.enemies.push(new Enemy(x, -25, 'scout', waveMultiplier, speedMult));
+        } else if (roll < 0.54) {
+          this.enemies.push(new Enemy(x, -28, 'dive_bomber', waveMultiplier, speedMult));
+        } else if (roll < 0.74) {
+          this.enemies.push(new Enemy(x, -35, 'cruiser', waveMultiplier, speedMult));
+        } else if (roll < 0.86) {
+          this.enemies.push(new Enemy(x, -28, 'shield_vanguard', waveMultiplier, speedMult));
+        } else if (roll < 0.94) {
           const bType = this.getRandomBombType();
           this.enemies.push(new Enemy(x, -30, bType, waveMultiplier, speedMult));
-        } else if (roll < 0.35) {
-          this.enemies.push(new Enemy(x, -30, 'asteroid_m', waveMultiplier, speedMult));
-        } else if (roll < 0.60) {
-          this.enemies.push(new Enemy(x, -20, 'asteroid_s', waveMultiplier, speedMult));
-        } else if (roll < 0.82) {
-          this.enemies.push(new Enemy(x, -25, 'scout', waveMultiplier, speedMult));
-        } else if (roll < 0.92) {
-          this.enemies.push(new Enemy(x, -35, 'cruiser', waveMultiplier, speedMult));
         } else {
           this.spawnTetherPair(waveMultiplier, speedMult);
         }
@@ -17435,6 +22097,61 @@ class Game {
       const waveMult = diffScale * (1 + (this.wave - 1) * 0.12);
       this.enemies.push(new Enemy(eliteX, -35, 'elite_scout', waveMult, speedMult));
     }
+
+    // Elit Düşman Affix Varyasyonu ([Armored], [Blink/Teleport], [Cluster Swarm]) - Bölüm 1'de kapalı
+    if (this.gameTime >= 25 && (this.currentMode !== 'classic' || (this.selectedLevel || 1) >= 2) && !this.currentBoss && Math.random() < 0.0065 * dt) {
+      const activeAffixed = this.enemies.filter(e => e && e.affix && !e.toRemove && e.hp > 0).length;
+      if (activeAffixed < 3) {
+        const affixPool = ['armored', 'blink', 'cluster_swarm'];
+        const chosenAffix = affixPool[Math.floor(Math.random() * affixPool.length)];
+        const baseTypes = ['scout', 'cruiser', 'shield_vanguard'];
+        const chosenType = baseTypes[Math.floor(Math.random() * baseTypes.length)];
+        const affixX = 40 + Math.random() * (this.width - 80);
+        const waveMult = diffScale * (1 + (this.wave - 1) * 0.12);
+        this.spawnEliteWithAffix(affixX, -35, chosenType, chosenAffix, waveMult, speedMult);
+      }
+    }
+  }
+
+  spawnEliteWithAffix(x, y, type = 'scout', affix = 'armored', hpMult = 1.0, speedMult = 1.0) {
+    const elite = new Enemy(x, y, type, hpMult, speedMult, undefined, affix);
+    this.enemies.push(elite);
+    return elite;
+  }
+
+
+  getRemainingNonBossEnemyCount() {
+    if (!this.enemies || this.enemies.length === 0) return 0;
+    let count = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e || e.toRemove || e.hp <= 0) continue;
+      if (e.isBoss || (e.type && String(e.type).startsWith('boss'))) continue;
+      count++;
+    }
+    return count;
+  }
+
+  guideRemainingEnemiesIntoArena() {
+    if (!this.enemies || this.enemies.length === 0) return;
+    const minX = 28;
+    const maxX = Math.max(minX + 20, (this.width || 360) - 28);
+    const minY = 42;
+    const maxY = Math.max(minY + 40, (this.height || 740) - 110);
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e || e.toRemove || e.hp <= 0) continue;
+      if (e.isBoss || (e.type && String(e.type).startsWith('boss'))) continue;
+      e.isRetreating = false;
+      if (e.x < minX) e.x += 2.6;
+      else if (e.x > maxX) e.x -= 2.6;
+      if (e.y < minY) {
+        e.y += 2.6;
+      } else if (e.y > maxY && (e.speedY || 0) <= 0.4) {
+        // Sadece sabit/asılı kalan düşmanları atış alanına geri çek; aşağı süzülenler doğal olarak ekrandan çıkabilsin
+        e.y -= 2.0;
+      }
+    }
   }
 
   clearNonBossClutterForBossEntry() {
@@ -17445,36 +22162,156 @@ class Game {
       this.activeEvent = null;
       if (eventBanner) eventBanner.classList.add('hidden');
     }
-    // Boss girdiğinde sahnedeki bomba taşları, tehlike taşlarını ve kalabalık meteorları zarifçe temizle
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
-      const e = this.enemies[i];
-      if (!e.isBoss && !(e.type && e.type.startsWith('boss'))) {
-        this.particles.spawnExplosion(e.x, e.y, e.color || '#00f0ff', 4, 1.4);
-        this.enemies.splice(i, 1);
-      }
-    }
+    // Düşmanlar artık aniden geri çekilmez; boss tüm düşmanlar yok edildikten sonra giriş yapar.
   }
 
-  spawnCosmicSwarmBurst() {
-    const count = 20 + Math.floor(Math.random() * 6); // 20-25 adet tek vuruşluk mikro sürü
+  spawnHordeWave(formationOverride = null) {
+    return this.spawnCosmicSwarmBurst(formationOverride);
+  }
+
+  spawnCosmicSwarmBurst(formationOverride = null) {
+    const cfg = HORDE_WAVE_CONFIG;
+    let activeSwarmers = 0;
+    let totalActive = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e || e.toRemove || e.hp <= 0) continue;
+      totalActive++;
+      if (e.isSwarmer || e.type === 'cosmic_swarmer' || e.type === 'swarmer') activeSwarmers++;
+    }
+    const swarmerHeadroom = Math.max(0, cfg.maxActiveSwarmers - activeSwarmers);
+    const totalHeadroom = Math.max(0, cfg.totalActiveSoftCap - totalActive);
+    const desiredCount = cfg.countMin + Math.floor(Math.random() * (cfg.countMax - cfg.countMin + 1)); // 14-26
+    const count = Math.min(desiredCount, swarmerHeadroom, totalHeadroom);
+    if (count <= 0) return [];
+
+    const formations = cfg.formations || ['arc', 'pincer', 'v_wedge'];
+    const formation = (formationOverride && formations.includes(formationOverride))
+      ? formationOverride
+      : formations[(this.hordeFormationIndex = ((this.hordeFormationIndex || 0) + 1) % formations.length)];
+
     const waveMult = this.waveMultiplier || 1.0;
-    const speedMult = (this.waveSpeedBonus || 1.0) * 1.08;
-    const centerX = 50 + Math.random() * (this.width - 100);
+    const speedMult = (this.waveSpeedBonus || 1.0) * 1.12;
+    const w = this.width || 420;
+    const h = this.height || 760;
+    const spawned = [];
 
-    for (let s = 0; s < count; s++) {
-      const offsetX = (Math.random() - 0.5) * Math.min(this.width * 0.75, 240);
-      const spawnX = Math.max(20, Math.min(this.width - 20, centerX + offsetX));
-      const spawnY = -25 - Math.random() * 110 - (s * 7);
-
-      const swarmer = swarmerPool.acquire(spawnX, spawnY, waveMult, speedMult);
-      this.enemies.push(swarmer);
+    if (formation === 'arc') {
+      // Kavisli Yay Formasyonu (Curved Arc sweeping from top)
+      const cx = Math.max(90, Math.min(w - 90, w * 0.5 + (Math.random() - 0.5) * w * 0.25));
+      const arcRadius = Math.min(w * 0.42, 165);
+      for (let s = 0; s < count; s++) {
+        const u = count > 1 ? (s / (count - 1)) : 0.5;
+        const angle = -Math.PI * 0.42 + u * Math.PI * 0.84;
+        const spawnX = Math.max(18, Math.min(w - 18, cx + Math.sin(angle) * arcRadius));
+        const spawnY = -20 - (1 - Math.cos(angle)) * 125 - (s % 2) * 14;
+        const swarmer = swarmerPool.acquire(spawnX, spawnY, waveMult, speedMult);
+        swarmer.speedY = (2.35 + (s % 3) * 0.14) * speedMult;
+        swarmer.speedX = -Math.sin(angle) * 0.45 * speedMult;
+        swarmer.sineAmp = 1.5;
+        swarmer.sineFreq = 0.075;
+        swarmer.hordeFormation = 'arc';
+        swarmer.shootTimer = 99999;
+        this.enemies.push(swarmer);
+        spawned.push(swarmer);
+      }
+    } else if (formation === 'pincer') {
+      // Çift Taraflı Kıskaç Formasyonu (Ekran dışından pürüzsüz giriş -> merkeze kavis -> oyuncu koridoruna iniş)
+      const half = Math.ceil(count / 2);
+      const startY = Math.max(52, h * 0.11);
+      const spanY = Math.min(165, h * 0.22);
+      if (!Array.isArray(this.sideEntryTelegraphs)) this.sideEntryTelegraphs = [];
+      this.sideEntryTelegraphs.push(
+        { side: 'left', y: startY + spanY * 0.45, timer: 75, maxTimer: 75 },
+        { side: 'right', y: startY + spanY * 0.45, timer: 75, maxTimer: 75 }
+      );
+      for (let s = 0; s < count; s++) {
+        const isLeft = s < half;
+        const idx = isLeft ? s : (s - half);
+        const sideCount = isLeft ? half : (count - half);
+        const frac = sideCount > 1 ? (idx / (sideCount - 1)) : 0.5;
+        const col = idx % 6;
+        const row = Math.floor(idx / 6);
+        const offX = 20 + col * 18 + row * 24;
+        const spawnX = isLeft ? (-offX) : (w + offX);
+        const spawnY = startY + frac * spanY;
+        const swarmer = swarmerPool.acquire(spawnX, spawnY, waveMult, speedMult);
+        swarmer.speedX = (isLeft ? 1 : -1) * (2.15 + (idx % 3) * 0.12) * speedMult;
+        swarmer.speedY = (1.65 + frac * 0.35) * speedMult;
+        swarmer.pincerMaxSpeedY = Math.min(3.35, Math.max(2.15, swarmer.speedY * 1.18));
+        swarmer.sineAmp = 0.65;
+        swarmer.sineFreq = 0.06;
+        swarmer.hordeFormation = 'pincer';
+        swarmer.enteredScreen = false;
+        swarmer.pincerSide = isLeft ? -1 : 1;
+        swarmer.pincerAge = 0;
+        swarmer.pincerCurveX = w * (isLeft ? 0.34 : 0.66);
+        swarmer.lifeTimer = 0;
+        swarmer.shootTimer = 99999;
+        this.enemies.push(swarmer);
+        spawned.push(swarmer);
+      }
+    } else {
+      // V-Kaması Formasyonu (V-Wedge spearhead rushing down)
+      const cx = Math.max(100, Math.min(w - 100, w * 0.5 + (Math.random() - 0.5) * w * 0.3));
+      const wingSpread = Math.min(15, (w * 0.42) / Math.max(4, Math.ceil(count / 2)));
+      for (let s = 0; s < count; s++) {
+        const rank = Math.floor((s + 1) / 2);
+        const side = s === 0 ? 0 : (s % 2 === 1 ? -1 : 1);
+        const spawnX = Math.max(18, Math.min(w - 18, cx + side * rank * wingSpread));
+        const spawnY = -18 - rank * 16;
+        const swarmer = swarmerPool.acquire(spawnX, spawnY, waveMult, speedMult);
+        swarmer.speedX = side * 0.12 * speedMult;
+        swarmer.speedY = (2.65 + (rank % 2) * 0.12) * speedMult;
+        swarmer.sineAmp = 0.6;
+        swarmer.sineFreq = 0.07;
+        swarmer.hordeFormation = 'v_wedge';
+        swarmer.shootTimer = 99999;
+        this.enemies.push(swarmer);
+        spawned.push(swarmer);
+      }
     }
 
     if (this.particles && this.particles.spawnFloatingText) {
-      this.particles.spawnFloatingText(this.width / 2, 110, t('float_cosmic_swarm'), '#ff0077', 16);
+      this.particles.spawnFloatingText(w / 2, 108, tSafe('float_horde_wave') || t('float_cosmic_swarm'), '#ff0077', 16);
     }
     sounds.playCrit();
     vibrate.light();
+    return spawned;
+  }
+
+  spawnStage1MiniBoss(speedBonus = 1.0) {
+    const cx = (this.width || 420) / 2;
+    const miniBoss = new Enemy(cx, -42, 'elite_scout', 1.0, 0.85 * speedBonus);
+    miniBoss.hp = 78;
+    miniBoss.maxHp = 78;
+    miniBoss.radius = 24;
+    miniBoss.color = '#ffbe0b';
+    miniBoss.score = 450;
+    miniBoss.isFleetMember = true;
+    miniBoss.isFleetCommander = true;
+    miniBoss.isStage1MiniBoss = true;
+    miniBoss.maxDamagePerHitRatio = 0.35;
+    miniBoss.shootTimer = 55;
+    this.enemies.push(miniBoss);
+
+    // 2 hafif kanat eskortu (hizli temizlenir, aksiyon hissi verir)
+    const leftWing = new Enemy(Math.max(36, cx - 72), -62, 'scout', 0.85, 0.9 * speedBonus);
+    leftWing.isFleetMember = true;
+    leftWing.shootTimer = 65;
+    const rightWing = new Enemy(Math.min((this.width || 420) - 36, cx + 72), -62, 'scout', 0.85, 0.9 * speedBonus);
+    rightWing.isFleetMember = true;
+    rightWing.shootTimer = 65;
+    this.enemies.push(leftWing, rightWing);
+
+    sounds.playBossAlarm();
+    vibrate.medium();
+    this.screenShake = Math.max(this.screenShake || 0, 5);
+    if (this.particles) {
+      this.particles.spawnShockwave(cx, 56, '#ffbe0b', 140);
+      this.particles.spawnFloatingText(cx, 96, tSafe('float_miniboss_incoming') || 'MINI-BOSS DETECTED!', '#ffbe0b', 16);
+    }
+    return miniBoss;
   }
 
     spawnEnemyVanguardFleet(fleetScale = 1.2, speedBonus = 1.0) {
@@ -17492,43 +22329,108 @@ class Game {
     const w = this.width;
     const effectiveScale = Math.max(1.25, fleetScale);
 
-    // 1. Filo Komutanı (Merkezde Ağır Zırhlı Elit Komutan / Kruvazör - Tek mermide asla ölmez, yaylım ateşi açar)
-    const commanderType = this.selectedLevel >= 3 || this.wave >= 2 ? 'cruiser' : 'elite_scout';
-    const commander = new Enemy(cx, -45, commanderType, effectiveScale * 1.45, 0.78 * speedBonus);
+    const isEarly = (this.currentMode === 'classic' && (this.selectedLevel <= 2)) || (this.gameTime < 45 && this.wave <= 1);
+    const commanderType = (!isEarly && (this.selectedLevel >= 3 || this.wave >= 2)) ? 'cruiser' : 'escort_fighter';
+    const commander = new Enemy(cx, -45, commanderType, isEarly ? effectiveScale * 1.45 : effectiveScale * 1.45, 0.78 * speedBonus);
     commander.isFleetMember = true;
     commander.isFleetCommander = true;
-    commander.maxDamagePerHitRatio = 0.16; // En az 7 vuruş gerektirir
-    commander.shootTimer = 28;
+    commander.maxDamagePerHitRatio = isEarly ? 0.35 : 0.16; // Erken aşamada makul vuruş direnci
+    commander.shootTimer = 35;
     this.enemies.push(commander);
 
-    // 2. İç Kanat Zırhlı Muhafızlar (2 adet kalkanlı/zırhlı öncü gemi)
-    const leftGuard = new Enemy(Math.max(42, cx - 68), -65, 'shield_vanguard', effectiveScale * 1.15, 0.85 * speedBonus);
-    leftGuard.isFleetMember = true;
-    leftGuard.maxDamagePerHitRatio = 0.25;
-    leftGuard.shootTimer = 40;
+    if (isEarly) {
+      // 1. ve 2. Bölüm gibi erken oyunda dengeli öncü filo: 1 Eskort Komutan + 1 Kalkanlı Muhafız + 1 Avcı
+      const guard = new Enemy(cx - 55, -65, 'shield_vanguard', effectiveScale * 0.90, 0.85 * speedBonus);
+      guard.isFleetMember = true;
+      guard.maxDamagePerHitRatio = 0.35;
+      guard.shootTimer = 50;
 
-    const rightGuard = new Enemy(Math.min(w - 42, cx + 68), -65, 'shield_vanguard', effectiveScale * 1.15, 0.85 * speedBonus);
-    rightGuard.isFleetMember = true;
-    rightGuard.maxDamagePerHitRatio = 0.25;
-    rightGuard.shootTimer = 40;
-    this.enemies.push(leftGuard, rightGuard);
+      const flank = new Enemy(cx + 55, -75, 'scout', effectiveScale * 0.95, 0.95 * speedBonus);
+      flank.isFleetMember = true;
+      flank.maxDamagePerHitRatio = 0.50;
+      this.enemies.push(guard, flank);
+    } else {
+      // 2. İç Kanat Zırhlı Muhafızlar (2 adet kalkanlı/zırhlı öncü gemi)
+      const leftGuard = new Enemy(Math.max(42, cx - 68), -65, 'shield_vanguard', effectiveScale * 1.15, 0.85 * speedBonus);
+      leftGuard.isFleetMember = true;
+      leftGuard.maxDamagePerHitRatio = 0.25;
+      leftGuard.shootTimer = 40;
 
-    // 3. Dış Kanat Taarruz Avcıları (2 adet manevra yapan ve ateş eden filo avcısı)
-    const leftFlank = new Enemy(Math.max(32, cx - 125), -85, 'scout', effectiveScale * 1.35, 0.95 * speedBonus);
-    leftFlank.isFleetMember = true;
-    leftFlank.maxDamagePerHitRatio = 0.34;
-    leftFlank.shootTimer = 35;
+      const rightGuard = new Enemy(Math.min(w - 42, cx + 68), -65, 'shield_vanguard', effectiveScale * 1.15, 0.85 * speedBonus);
+      rightGuard.isFleetMember = true;
+      rightGuard.maxDamagePerHitRatio = 0.25;
+      rightGuard.shootTimer = 40;
+      this.enemies.push(leftGuard, rightGuard);
 
-    const rightFlank = new Enemy(Math.min(w - 32, cx + 125), -85, 'scout', effectiveScale * 1.35, 0.95 * speedBonus);
-    rightFlank.isFleetMember = true;
-    rightFlank.maxDamagePerHitRatio = 0.34;
-    rightFlank.shootTimer = 35;
-    this.enemies.push(leftFlank, rightFlank);
+      // 3. Dış Kanat Taarruz Avcıları (2 adet manevra yapan ve ateş eden filo avcısı)
+      const leftFlank = new Enemy(Math.max(32, cx - 125), -85, 'scout', effectiveScale * 1.35, 0.95 * speedBonus);
+      leftFlank.isFleetMember = true;
+      leftFlank.maxDamagePerHitRatio = 0.34;
+      leftFlank.shootTimer = 35;
+
+      const rightFlank = new Enemy(Math.min(w - 32, cx + 125), -85, 'scout', effectiveScale * 1.35, 0.95 * speedBonus);
+      rightFlank.isFleetMember = true;
+      rightFlank.maxDamagePerHitRatio = 0.34;
+      rightFlank.shootTimer = 35;
+      this.enemies.push(leftFlank, rightFlank);
+    }
+
   }
 
-  feelStrike(enemy, hx, hy, color) {
+  resolveKnockbackWeight(from) {
+    if (from && typeof from === 'object') {
+      if (from.knockbackWeight && KNOCKBACK_CONFIG.weights[from.knockbackWeight]) {
+        return from.knockbackWeight;
+      }
+      if (from.isMissile || from.isEmp || from.isBomb || from.isNuke || from.isSupernova || from.isMatrixBurst || from.isBarrelBlast) {
+        return 'heavy';
+      }
+      if (from.isSaw || from.isThermal || from.isFrontZone || from.isCryoShard || from.isDroneShot || from.isHeavyBeam || from.isChronoSlug) {
+        return 'medium';
+      }
+    }
+    if (this.player && this.player.combatZone === 'front') {
+      return 'medium';
+    }
+    return 'light';
+  }
+
+  applyKnockback(enemy, sourceX, sourceY, weight = 'light') {
+    if (!enemy || enemy._ballooning) return false;
+    const isBoss = !!(enemy.isBoss || (enemy.type && String(enemy.type).startsWith('boss')));
+    const profile = KNOCKBACK_CONFIG.weights[weight] || KNOCKBACK_CONFIG.weights.light;
+    enemy.hitFlash = Math.max(enemy.hitFlash || 0, profile.flash);
+    enemy.hitTremor = Math.max(enemy.hitTremor || 0, isBoss ? 1.4 : profile.tremor);
+    if (isBoss) {
+      // Bosslar fiziksel geri itmeye karşı bağışıktır (yalnızca net beyaz vuruş flaşı + mikro titreşim)
+      return false;
+    }
+    let dx = enemy.x - (typeof sourceX === 'number' ? sourceX : enemy.x);
+    let dy = enemy.y - (typeof sourceY === 'number' ? sourceY : (enemy.y + 24));
+    const len = Math.hypot(dx, dy);
+    if (len > 0.001) {
+      dx /= len;
+      dy /= len;
+    } else {
+      dx = 0;
+      dy = -1;
+    }
+    // Ağır zırhlı gemiler (cruiser/shield_vanguard/mini-boss) hafif dirençli, sürü/avcılar tam geri itilir
+    const massScale = (enemy.isStage1MiniBoss || enemy.isFleetCommander || enemy.type === 'cruiser' || enemy.type === 'shield_vanguard') ? 0.58 : 1.0;
+    const impulse = profile.impulse * massScale;
+    const cap = profile.maxSpeed * massScale;
+    enemy.kbVx = (enemy.kbVx || 0) + dx * impulse;
+    enemy.kbVy = (enemy.kbVy || 0) + dy * impulse;
+    const spd = Math.hypot(enemy.kbVx, enemy.kbVy);
+    if (spd > cap && spd > 0.001) {
+      enemy.kbVx = (enemy.kbVx / spd) * cap;
+      enemy.kbVy = (enemy.kbVy / spd) * cap;
+    }
+    return true;
+  }
+
+  feelStrike(enemy, hx, hy, color, weight = 'light') {
     if (!enemy || enemy._ballooning) return;
-    enemy.hitFlash = Math.max(enemy.hitFlash || 0, 5);
     let dx = enemy.x - hx;
     let dy = enemy.y - hy;
     const len = Math.hypot(dx, dy) || 1;
@@ -17536,25 +22438,40 @@ class Game {
     dy /= len;
     const boss = !!(enemy.isBoss || (enemy.type && enemy.type.startsWith('boss')));
     const isFleet = !!(enemy.isFleetMember || enemy.isFleetCommander || enemy.type === 'escort_fighter' || enemy.type === 'fighter' || enemy.type === 'scout' || enemy.type === 'cruiser' || enemy.type === 'shield_vanguard' || enemy.type === 'dive_bomber');
-    
-    // Düşman filo gemilerine vuruşta tatmin edici ve doğal mikro geri tepme (1-3px pushback)
-    const mag = boss ? 0.4 : (isFleet ? 2.6 : 1.4);
-    const cap = boss ? 0.6 : (isFleet ? 3.4 : 1.8);
-    enemy.knockX = (enemy.knockX || 0) + dx * mag;
-    enemy.knockY = (enemy.knockY || 0) + dy * mag;
-    const klen = Math.hypot(enemy.knockX, enemy.knockY);
-    if (klen > cap) {
-      enemy.knockX = (enemy.knockX / klen) * cap;
-      enemy.knockY = (enemy.knockY / klen) * cap;
-    }
 
-    enemy.hitTremor = isFleet ? 2.8 : 1.5;
-    this.screenShake = Math.max(this.screenShake || 0, boss ? 2.1 : (isFleet ? 1.8 : 1.4));
-    if ((this.frames || 0) >= (this._hitStopReady || 0)) {
-      this.hitStopTimer = Math.max(this.hitStopTimer || 0, isFleet ? 1.5 : 1.0);
-      this._hitStopReady = (this.frames || 0) + 7;
+    this.applyKnockback(enemy, hx, hy, weight);
+
+    const shakeBase = weight === 'heavy' ? 2.4 : (weight === 'medium' ? 1.5 : 0.9);
+    this.screenShake = Math.max(this.screenShake || 0, boss ? (weight === 'heavy' ? 3.2 : 1.9) : (isFleet ? Math.max(1.4, shakeBase) : shakeBase));
+    // Rutin mermi vuruşlarında hitStop dondurması kaldırıldı (sıfır takılma, akıcı 60fps); hitStop yalnızca Elit/Boss ölümü ve kalkan kırılmasında çalışır.
+    if (boss) {
+      // Darbe noktasını boss zırh çeperine oturt ve altıgen enerji dalgası + çok katmanlı kıvılcım oluştur
+      const rEdge = (enemy.radius || 42) * 0.72;
+      const rx = -dx * rEdge;
+      const ry = -dy * rEdge;
+      const impactX = enemy.x + rx;
+      const impactY = enemy.y + ry;
+      enemy.bossHitRecoilY = Math.min(5.5, (enemy.bossHitRecoilY || 0) + (weight === 'heavy' ? 3.2 : (weight === 'medium' ? 2.0 : 1.1)));
+      if (!enemy._bossHitRipples) enemy._bossHitRipples = [];
+      if (enemy._bossHitRipples.length >= 6) enemy._bossHitRipples.shift();
+      enemy._bossHitRipples.push({
+        rx,
+        ry,
+        life: 1.0,
+        maxRadius: weight === 'heavy' ? 46 : (weight === 'medium' ? 33 : 23),
+        color: color || enemy.color || '#00f0ff',
+        isHeavy: weight === 'heavy'
+      });
+      if (this.particles) {
+        this.particles.spawnHitSparks(impactX, impactY, -dx, -dy, color || '#00f0ff');
+        this.particles.spawnHitSparks(impactX, impactY, -dx * 0.7, -dy * 0.7, '#ffffff');
+        if (weight === 'heavy') {
+          this.particles.spawnShockwave(impactX, impactY, color || '#ffbe0b', 72);
+        }
+      }
+    } else if (this.particles) {
+      this.particles.spawnHitSparks(enemy.x, enemy.y, dx, dy, color || '#ffffff');
     }
-    if (this.particles) this.particles.spawnHitSparks(enemy.x, enemy.y, dx, dy, color || '#ffffff');
     sounds.playHitmarker();
     if (typeof vibrate !== 'undefined' && vibrate.hit) {
       vibrate.hit();
@@ -17573,13 +22490,21 @@ class Game {
       }
       if (enemy.leftPodHp <= 0) {
         enemy.leftPodDestroyed = true;
+        enemy.frozen = Math.max(enemy.frozen || 0, 90); // 1.5s boss sersemleme!
+        enemy.hp = Math.max(1, enemy.hp - Math.round((enemy.maxHp || 100) * 0.10));
         sounds.playExplosion(true);
-        this.screenShake = 9;
+        vibrate.heavy();
+        this.screenShake = 11;
+        this.hitStopTimer = Math.max(this.hitStopTimer || 0, 3);
         if (this.particles && this.particles.spawnShockwave) {
-          this.particles.spawnShockwave(enemy.x - 26, enemy.y, '#ff0055', 130);
+          this.particles.spawnShockwave(enemy.x - 26, enemy.y, '#ffd700', 165);
         }
         if (this.particles && this.particles.spawnExplosion) {
-          this.particles.spawnExplosion(enemy.x - 26, enemy.y, '#ff0055', 20, 3.5);
+          this.particles.spawnExplosion(enemy.x - 26, enemy.y, '#ffbe0b', 20, 4.2);
+          this.particles.spawnFloatingText(enemy.x - 20, enemy.y - 24, 'KANAT TARETİ İMHA! +KRİSTAL!', '#ffd700', 14);
+        }
+        for (let g = 0; g < 8; g++) {
+          this.gems.push(new Gem(enemy.x - 26 + (Math.random() - 0.5) * 44, enemy.y + (Math.random() - 0.5) * 28, 5));
         }
       }
     }
@@ -17591,13 +22516,21 @@ class Game {
       }
       if (enemy.rightPodHp <= 0) {
         enemy.rightPodDestroyed = true;
+        enemy.frozen = Math.max(enemy.frozen || 0, 90); // 1.5s boss sersemleme!
+        enemy.hp = Math.max(1, enemy.hp - Math.round((enemy.maxHp || 100) * 0.10));
         sounds.playExplosion(true);
-        this.screenShake = 9;
+        vibrate.heavy();
+        this.screenShake = 11;
+        this.hitStopTimer = Math.max(this.hitStopTimer || 0, 3);
         if (this.particles && this.particles.spawnShockwave) {
-          this.particles.spawnShockwave(enemy.x + 26, enemy.y, '#ff0055', 130);
+          this.particles.spawnShockwave(enemy.x + 26, enemy.y, '#ffd700', 165);
         }
         if (this.particles && this.particles.spawnExplosion) {
-          this.particles.spawnExplosion(enemy.x + 26, enemy.y, '#ff0055', 20, 3.5);
+          this.particles.spawnExplosion(enemy.x + 26, enemy.y, '#ffbe0b', 20, 4.2);
+          this.particles.spawnFloatingText(enemy.x + 20, enemy.y - 24, 'KANAT TARETİ İMHA! +KRİSTAL!', '#ffd700', 14);
+        }
+        for (let g = 0; g < 8; g++) {
+          this.gems.push(new Gem(enemy.x + 26 + (Math.random() - 0.5) * 44, enemy.y + (Math.random() - 0.5) * 28, 5));
         }
       }
     }
@@ -17606,9 +22539,15 @@ class Game {
   applyCappedEnemyDamage(enemy, rawDamage, from) {
     if (!enemy || enemy.isIndestructible) return 0;
     let dmg = Math.max(0, rawDamage);
+    if (enemy.armorReduction) {
+      dmg *= (1 - enemy.armorReduction);
+    }
+    if (this.player && this.player.evolutions && this.player.evolutions.absoluteZero && (enemy.cryoSlowTimer > 0 || enemy.frozen > 0 || enemy.freezeTimer > 0 || enemy.isChilled)) {
+      dmg *= 1.25;
+    }
     const isBossUnit = enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'));
     if (isBossUnit && enemy.enrageShieldTimer > 0) {
-      dmg *= 0.25; // Faz geçişi zırh koruması
+      dmg *= 0.85; // Kısa faz dönüşüm parlaması (%75 duvar kaldırıldı)
     }
     // Eklenti: Zırh Delici Plazma (Boss ve Elit gemilere +%45 hasar)
     if (this.hasEquippedAugment('armor_piercing_plasma') && (isBossUnit || enemy.isElite || enemy.isFleetCommander || enemy.type === 'elite_scout')) {
@@ -17625,35 +22564,11 @@ class Game {
 
     const isHeavyHit = (from && (from.isCrit || from.isSupernova || from.isNuke || from.isHeavyBeam || from.isChronoSlug || from.isBomb || from.isEmp || from.isMatrixBurst)) || (this.player && (this.player.isFever || (this.player.feverTimer > 0) || (this.player.overchargeTimer > 0) || this.player.hyperDriveActive));
 
-    if (enemy.maxDamagePerHitRatio && enemy.maxHp > 0) {
-      const baseRatio = isHeavyHit ? Math.max(0.40, enemy.maxDamagePerHitRatio * 2.5) : enemy.maxDamagePerHitRatio;
-      const scaledRatio = Math.min(isBossUnit ? 0.45 : 0.90, baseRatio * powerBonusScale);
-      const maxAllowed = Math.max(1, enemy.maxHp * scaledRatio);
-      dmg = Math.min(dmg, maxAllowed);
-    } else if (isBossUnit && enemy.maxHp > 0) {
-      const scaledBossHitRatio = isHeavyHit ? 0.40 : Math.min(0.28, 0.18 * powerBonusScale);
-      dmg = Math.min(dmg, Math.max(2, enemy.maxHp * scaledBossHitRatio));
-    }
-
-    // Kısa zaman penceresinde (15 kare ~0.25 sn) oyuncu patlamalarını ödüllendiren esnetilmiş Burst Penceresi
-    if ((isBossUnit || enemy.isFleetMember || enemy.maxDamagePerHitRatio) && enemy.maxHp > 0) {
-      const nowFrame = this.frames || 0;
-      if (enemy._dmgWinStart === undefined || (nowFrame - enemy._dmgWinStart) >= 15 || nowFrame < enemy._dmgWinStart) {
-        enemy._dmgWinStart = nowFrame;
-        enemy._dmgWinAccum = 0;
-      }
-      const baseWindowRatio = isBossUnit ? 0.35 : (enemy.isFleetCommander ? 0.50 : 0.65);
-      const windowCapRatio = Math.min(isBossUnit ? 0.55 : 0.90, baseWindowRatio * powerBonusScale);
-      const maxWindowDmg = Math.max(5, enemy.maxHp * windowCapRatio);
-      const remainingBudget = Math.max(0, maxWindowDmg - enemy._dmgWinAccum);
-      if (dmg > remainingBudget) {
-        if (isHeavyHit) {
-          dmg = remainingBudget + (dmg - remainingBudget) * 0.40;
-        } else {
-          dmg = remainingBudget;
-        }
-      }
-      enemy._dmgWinAccum += dmg;
+    // Normal/filo/elit düşmanlarda hasar tavanı kaldırıldı — kritik ve burst build'leri tam gücünü hissettirir!
+    // Yalnızca bosslarda tek-atmayı önleyen esnek tek-vuruş koruması bırakılır.
+    if (isBossUnit && enemy.maxHp > 0) {
+      const scaledBossHitRatio = isHeavyHit ? 0.45 : Math.min(0.32, 0.22 * powerBonusScale);
+      dmg = Math.min(dmg, Math.max(4, enemy.maxHp * scaledBossHitRatio));
     }
 
     enemy.hp -= dmg;
@@ -17661,7 +22576,8 @@ class Game {
     if (dmg > 0 && from !== false && !enemy._ballooning) {
       const hx = from && typeof from.x === 'number' ? from.x : (this.player ? this.player.x : enemy.x);
       const hy = from && typeof from.y === 'number' ? from.y : (this.player ? this.player.y : enemy.y + 28);
-      this.feelStrike(enemy, hx, hy, from && from.color);
+      const kbWeight = this.resolveKnockbackWeight(from);
+      this.feelStrike(enemy, hx, hy, from && from.color, kbWeight);
     }
 
     return dmg;
@@ -17682,16 +22598,22 @@ class Game {
         }
         continue;
       }
-      enemy.update(this.player.x, this.player.y, this.enemyProjectiles, this.width, this.height, dt);
+      const targetX = this.spectralDecoy ? this.spectralDecoy.x : this.player.x;
+      const targetY = this.spectralDecoy ? this.spectralDecoy.y : this.player.y;
+      enemy.update(targetX, targetY, this.enemyProjectiles, this.width, this.height, dt);
+      if (enemy.contactCooldown > 0) {
+        enemy.contactCooldown -= dt;
+      }
 
       // Boss Faz 2 Öfke & Acil Durum Sireni
       if ((enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'))) && enemy.justEnraged) {
         enemy.justEnraged = false;
         sounds.playEmergencySiren();
         sounds.setBossEnraged(true);
-        this.screenShake = Math.max(this.screenShake || 0, 16);
+        this.screenShake = Math.max(this.screenShake || 0, 20);
         this.particles.triggerFlash(enemy.color || '#ff0055', 0.85);
         this.flashEventBanner(t('banner_boss_enraged'), 'danger');
+        this.triggerRadioCallout('boss_enraged');
       }
 
       // Zehir Hasarı (Toxic iğneleriyle zehirlenmiş düşmanlar)
@@ -17730,32 +22652,7 @@ class Game {
           this.particles.spawnExplosion(enemy.x, enemy.y, '#ff4d00', 8, 2.2);
         }
       }
-      if ((enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'))) && enemy.justEnraged) {
-        enemy.justEnraged = false;
-        sounds.playBossAlarm();
-        sounds.setBossEnraged(true);
-        vibrate.heavy();
-        this.hitStopTimer = Math.max(this.hitStopTimer || 0, 4);
-        this.screenShake = 18;
-        this.whiteFlash = 0.48;
-        this.particles.spawnShockwave(enemy.x, enemy.y, '#ff1744', 340);
-        this.particles.spawnShockwave(enemy.x, enemy.y, '#ffd700', 220);
-        for (let a = 0; a < 14; a++) {
-          const ang = (a * Math.PI / 7);
-          this.particles.spawnExplosion(enemy.x + Math.cos(ang) * 22, enemy.y + Math.sin(ang) * 22, '#ff9100', 6, 3.2);
-        }
-        // Faz 2 Biyo-Manta Muhafız Sürüsü (Abyssal Escort Wing)
-        if (this.enemies.length < 28) {
-          for (const side of [-1, 1]) {
-            const ex = Math.max(28, Math.min(this.width - 28, enemy.x + side * 44));
-            const ey = Math.max(40, enemy.y + 14);
-            const escort = new Enemy(ex, ey, 'escort_fighter', 1.15, 1.0);
-            this.enemies.push(escort);
-            this.particles.spawnShockwave(ex, ey, '#00f0ff', 70);
-          }
-        }
-        this.particles.spawnFloatingText(this.width / 2, 200, txt('boss_armor_shed'), '#ff1744', 16);
-      }
+
 
       // Boss Ölüm Lazeri 1.2 sn (72 kare) Kırmızı Telegraf & Ateşleme Çarpışma Kontrolü
       if (enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'))) {
@@ -17773,11 +22670,20 @@ class Game {
         }
         if (enemy.laserActiveTimer > 0 && this.player) {
           this.player.beamHitCooldown = Math.max(0, (this.player.beamHitCooldown || 0) - dt);
-          const beamHalfWidth = 24 + (this.player.radius || 16) * 0.65;
-          const laserX = enemy.laserTargetX !== undefined ? enemy.laserTargetX : enemy.x;
-          if (this.player.y > enemy.y && Math.abs(this.player.x - laserX) < beamHalfWidth && (this.player.beamHitCooldown || 0) <= 0) {
-            this.player.beamHitCooldown = 20;
-            this.takeDamage(18, laserX, this.player.y, 'boss_laser');
+          const beamHalfWidth = BOSS_COMBAT_TUNING.beamBaseHalfWidth + (this.player.radius || 16) * BOSS_COMBAT_TUNING.beamPlayerRadiusFactor;
+          const muzzleX = enemy.x;
+          const muzzleY = enemy.y + enemy.radius * 0.65;
+          const angle = enemy.laserAimAngle !== undefined ? enemy.laserAimAngle : (Math.PI / 2);
+          const dirX = Math.cos(angle);
+          const dirY = Math.sin(angle);
+          const relX = this.player.x - muzzleX;
+          const relY = this.player.y - muzzleY;
+          const proj = relX * dirX + relY * dirY;
+          const perpDist = Math.abs(relX * (-dirY) + relY * dirX);
+          if (proj > 0 && proj < 920 && perpDist < beamHalfWidth && (this.player.beamHitCooldown || 0) <= 0) {
+            this.player.beamHitCooldown = BOSS_COMBAT_TUNING.beamHitCooldownFrames;
+            const isStage1Boss = (this.currentMode === 'classic' && (this.selectedLevel || 1) === 1) || enemy.type === 'boss_vanguard';
+            this.takeDamage(isStage1Boss ? 10 : BOSS_COMBAT_TUNING.bossLaserBaseDmg, this.player.x, this.player.y, 'boss_laser');
           }
         }
       }
@@ -17785,24 +22691,57 @@ class Game {
       // 1. Mermi ile Çarpışma Kontrolü (Ekran dışı erken patlama koruması: y >= 15)
       if (enemy.y >= 15) {
         for (let j = this.playerBullets.length - 1; j >= 0; j--) {
+          if (enemy.hp <= 0 || enemy.toRemove) break;
           const bullet = this.playerBullets[j];
+          if (!bullet) continue;
           if (bullet.hitEnemies && bullet.hitEnemies.has(enemy)) continue;
-          const dist = Math.hypot(bullet.x - enemy.x, bullet.y - enemy.y);
-          if (dist < enemy.radius + 6) {
+
+          const bulletRad = Math.max(8, (bullet.w || 6) * 0.5);
+          const hitRadius = enemy.radius + bulletRad;
+          const hitRadiusSq = hitRadius * hitRadius;
+
+          const x1 = (bullet.prevX !== undefined) ? bullet.prevX : bullet.x;
+          const y1 = (bullet.prevY !== undefined) ? bullet.prevY : bullet.y;
+          const x2 = bullet.x;
+          const y2 = bullet.y;
+
+          const minX = (x1 < x2 ? x1 : x2) - hitRadius;
+          const maxX = (x1 > x2 ? x1 : x2) + hitRadius;
+          if (enemy.x < minX || enemy.x > maxX) continue;
+          const minY = (y1 < y2 ? y1 : y2) - hitRadius;
+          const maxY = (y1 > y2 ? y1 : y2) + hitRadius;
+          if (enemy.y < minY || enemy.y > maxY) continue;
+
+          const segDx = x2 - x1;
+          const segDy = y2 - y1;
+          const segLenSq = segDx * segDx + segDy * segDy;
+          let closeX = x2;
+          let closeY = y2;
+          if (segLenSq > 0) {
+            let t = ((enemy.x - x1) * segDx + (enemy.y - y1) * segDy) / segLenSq;
+            if (t < 0) t = 0;
+            else if (t > 1) t = 1;
+            closeX = x1 + t * segDx;
+            closeY = y1 + t * segDy;
+          }
+
+          const cdx = enemy.x - closeX;
+          const cdy = enemy.y - closeY;
+          if (cdx * cdx + cdy * cdy < hitRadiusSq) {
             // Kullanıcı talebi: Güdümlü füzeler yok edilemez olsun! Mermiler seker, hasar almaz.
             if (enemy.isIndestructible) {
               sounds.playHitmarker();
-              this.particles.spawnExplosion(bullet.x, bullet.y, '#ffd700', 3, 1.2);
-              this.playerBullets.splice(j, 1);
+              this.particles.spawnExplosion(closeX, closeY, '#ffd700', 3, 1.2);
+              this.removePlayerBullet(j);
               continue;
             }
 
             // ÖN KALKANLI AKINCI: Ön 120 dereceden gelen mermileri tamamen saptırır (Filo üyeleri kısmi hasar alır ki ölümsüz olmasın)
-            if (enemy.hasFrontShield && bullet.y > enemy.y && !enemy.isFleetMember) {
+            if (enemy.hasFrontShield && closeY > enemy.y && !enemy.isFleetMember) {
               sounds.playDeflect();
-              this.particles.spawnShockwave(bullet.x, bullet.y, '#38bdf8', 25);
-              this.particles.spawnExplosion(bullet.x, bullet.y, '#38bdf8', 5, 1.6);
-              this.playerBullets.splice(j, 1);
+              this.particles.spawnShockwave(closeX, closeY, '#38bdf8', 25);
+              this.particles.spawnExplosion(closeX, closeY, '#38bdf8', 5, 1.6);
+              this.removePlayerBullet(j);
               continue;
             }
             let hitDamage = bullet.damage;
@@ -17840,43 +22779,40 @@ class Game {
           if (enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'))) {
             this.applyBossPodDamage(enemy, hitDamage, bullet.x);
             const relX = bullet.x - enemy.x;
-            // İki pod da yok edildiğinde: AÇIK ÇEKİRDEK - %40 KRİTİK ZAYIF NOKTA HASARI!
-            if ((enemy.coreExposed || (enemy.leftPodDestroyed && enemy.rightPodDestroyed)) && Math.abs(relX) <= 20) {
+            // İki pod da yok edildiğinde: AÇIK ÇEKİRDEK (CORE EXPOSED) - 2.5x KRİTİK HASAR!
+            if ((enemy.coreExposed || (enemy.leftPodDestroyed && enemy.rightPodDestroyed)) && Math.abs(relX) <= 16) {
               hitDamage *= 2.5;
               sounds.playCrit();
-              this.particles.spawnExplosion(bullet.x, bullet.y, '#ffe600', 12, 3.2);
-              if (this.frames % 12 === 0) {
-                this.particles.spawnFloatingText(enemy.x, enemy.y - 25, 'CORE CRIT x2.5!', '#ffd700', 16);
+              this.particles.spawnExplosion(bullet.x, bullet.y, '#ffe600', 8, 2.5);
+              if (this.particles && this.particles.spawnFloatingText) {
+                this.particles.spawnFloatingText(bullet.x, bullet.y - 10, 'CORE CRIT x2.5!', '#ffd700', 16);
               }
             }
           }
 
-          const critChance = 0.12 + (this.currentAnomaly?.type === 'quantum_surge' ? 0.30 : 0);
+          const isLowHp = this.player && this.player.maxHp > 0 && (this.player.hp / this.player.maxHp) <= 0.25;
+          const critChance = 0.12 + (this.currentAnomaly?.type === 'quantum_surge' ? 0.30 : 0) + (isLowHp ? 0.15 : 0);
           const isCrit = bullet.isCrit || Math.random() < critChance;
-          if (isCrit) {
-            const masteryCritBonus = (this.masteryTree) ? (((this.masteryTree.offense_crit || 0) * 0.12) + ((this.masteryTree.critDmg || 0) * 0.15)) : 0;
-            let critMult = (this.currentAnomaly?.type === 'void_rift' ? 2.5 : 2.0) + masteryCritBonus;
-            if (this.hasEquippedAugment('supernova_accelerator')) {
-              critMult *= 1.45;
-            }
+          if (isCrit && !bullet._critPreApplied) {
+            const masteryCritBonus = (this.masteryTree && this.masteryTree.critDmg) ? this.masteryTree.critDmg * 0.15 : 0;
+            const critMult = (this.currentAnomaly?.type === 'void_rift' ? 2.5 : 2.0) + masteryCritBonus;
             hitDamage *= critMult;
           }
 
-          if (bullet && (bullet.isEvo || bullet.isVortex || bullet.isCluster || bullet.isSupernova || bullet.isIonStorm) && (this.masteryTree && (this.masteryTree.keystone_dual_core || 0) >= 1)) {
-            hitDamage *= 1.35;
-          }
-
-          if (this.masteryTree && (this.masteryTree.tactics_synergy || 0) > 0 && this.player && this.player.evolutions) {
-            let activeEvos = 0;
-            for (const ek in this.player.evolutions) {
-              if (this.player.evolutions[ek]) activeEvos++;
-            }
-            if (activeEvos > 0) {
-              hitDamage *= (1 + activeEvos * (this.masteryTree.tactics_synergy * 0.08));
-            }
-          }
-
-          const appliedDmg = this.applyCappedEnemyDamage(enemy, hitDamage, { x: bullet.x, y: bullet.y, color: bullet.color || '#00f0ff' });
+          const bulletKbWeight = bullet.isMissile ? 'heavy'
+            : ((bullet.isHeavyBeam || bullet.isChronoSlug || bullet.isCryoShard || bullet.isDroneShot || (this.player && this.player.combatZone === 'front')) ? 'medium' : 'light');
+          const appliedDmg = this.applyCappedEnemyDamage(enemy, hitDamage, {
+            x: bullet.x,
+            y: bullet.y,
+            color: bullet.color || '#00f0ff',
+            isCrit,
+            isMissile: !!bullet.isMissile,
+            isHeavyBeam: !!bullet.isHeavyBeam,
+            isChronoSlug: !!bullet.isChronoSlug,
+            isCryoShard: !!bullet.isCryoShard,
+            isDroneShot: !!bullet.isDroneShot,
+            knockbackWeight: bulletKbWeight
+          });
           const weaponKey = bullet.isDroneShot ? 'drones' : (bullet.isMissile ? 'missiles' : 'laser');
           this.recordWeaponDamage(weaponKey, appliedDmg);
 
@@ -17884,12 +22820,57 @@ class Game {
             sounds.playCritHit();
             this.particles.spawnFloatingText(enemy.x, enemy.y - 14, `CRIT! ${Math.max(1, Math.round(appliedDmg))}`, '#ff0055', 15);
             this.particles.spawnExplosion(bullet.x, bullet.y, '#ff0055', 8, 2.5);
-            if (this.hasEquippedAugment('cryo_core')) {
-              enemy.cryoSlowTimer = Math.max(enemy.cryoSlowTimer || 0, 90);
+          }
+
+          // Kriyo Parçacıkları (Cryo Shards): %35 Yavaşlatma ve Çarpışmada Buzul Parçalanması (Shatter)
+          if (bullet.isCryoShard) {
+            enemy.cryoSlowTimer = Math.max(enemy.cryoSlowTimer || 0, 180);
+            enemy.cryoSlowRatio = Math.max(enemy.cryoSlowRatio || 0.35, bullet.cryoSlowRatio || 0.35);
+            enemy.shatteredByCryo = true;
+            if (bullet.isAbsoluteZero || (this.player.evolutions && this.player.evolutions.absoluteZero)) {
+              enemy.frozen = Math.min(120, (enemy.frozen || 0) + 55);
+              enemy.cryoFreeze = true;
+            }
+            sounds.playFreeze();
+            this.particles.spawnExplosion(bullet.x, bullet.y, '#38bdf8', 5, 1.6);
+            const shatterCnt = bullet.shatterCount || 3;
+            for (let sc = 0; sc < shatterCnt; sc++) {
+              const sAng = (sc / shatterCnt) * Math.PI * 2 + 0.3;
+              const spX = enemy.x + Math.cos(sAng) * (enemy.radius + 8);
+              const spY = enemy.y + Math.sin(sAng) * (enemy.radius + 8);
+              this.spawnPlayerBullet({
+                x: spX,
+                y: spY,
+                prevX: spX,
+                prevY: spY,
+                vx: Math.cos(sAng) * 8.5,
+                vy: Math.sin(sAng) * 8.5,
+                damage: Math.max(4, bullet.damage * 0.40),
+                w: 3,
+                h: 7,
+                color: '#bae6fd',
+                isCryoSplinter: true,
+                fromPlayer: false,
+                hitEnemies: new Set([enemy]),
+                traveled: 0,
+                maxRange: 110
+              });
+            }
+            for (let other of this.enemies) {
+              if (other !== enemy && other && !other.toRemove && other.hp > 0) {
+                if (Math.hypot(other.x - enemy.x, other.y - enemy.y) < 62) {
+                  const shDmg = this.applyCappedEnemyDamage(other, bullet.damage * 0.45, false);
+                  this.recordWeaponDamage('laser', shDmg);
+                  other.cryoSlowTimer = Math.max(other.cryoSlowTimer || 0, 120);
+                  other.cryoSlowRatio = Math.max(other.cryoSlowRatio || 0.35, bullet.cryoSlowRatio || 0.35);
+                  if (other.hp <= 0) this.handleEnemyDeath(other);
+                }
+              }
             }
           }
 
           // Mutlak Sıfır Kriyojenik Blaster Evrimi (Dondurma)
+
           if (this.player.evolutions && this.player.evolutions.cryoBlaster && this.armPerk('cryoPulse', 12 * 60)) {
             enemy.frozen = Math.min(90, (enemy.frozen || 0) + 40);
             if (Math.random() < 0.30) {
@@ -17919,6 +22900,10 @@ class Game {
                 }
               }
             }
+            if (zapCount > 0) {
+              if (sounds && typeof sounds.playTesla === 'function') sounds.playTesla();
+              if (vibrate && typeof vibrate.light === 'function') vibrate.light();
+            }
           }
 
           if (bullet.isVortex && this.vortices.length < 2 && this.armPerk('vortexHit', 8 * 60)) {
@@ -17928,8 +22913,9 @@ class Game {
           if (bullet.isSolarFlare && !bullet._burnSpawned) {
             bullet._burnSpawned = true;
             if (!this.fireZones) this.fireZones = [];
+            while (this.fireZones.length >= 2) this.fireZones.shift();
             this.fireZones.push({ x: bullet.x, y: bullet.y, radius: 55, timer: 120, dps: 8 });
-            this.particles.spawnExplosion(bullet.x, bullet.y, '#ff9100', 10, 2.2);
+            this.particles.spawnExplosion(bullet.x, bullet.y, '#ffd700', 10, 2.2);
           }
 
           if (bullet.isSplash) {
@@ -17983,7 +22969,10 @@ class Game {
               const ep = this.enemyProjectiles[p];
               const dx = ep.x - bullet.x;
               const dy = ep.y - bullet.y;
-              if (dx * dx + dy * dy < 48 * 48) this.enemyProjectiles.splice(p, 1);
+              if (dx * dx + dy * dy < 48 * 48) {
+                if (ep && enemyProjectilePool) enemyProjectilePool.release(ep);
+                this.enemyProjectiles.splice(p, 1);
+              }
             }
           }
 
@@ -17991,19 +22980,21 @@ class Game {
             // Railgun: Hedefe çarptığında güçlü şok dalgası ve patlama yaratır, birimlerin içinden geçmez!
             this.particles.spawnShockwave(bullet.x, enemy.y, '#38bdf8', 36);
             this.particles.spawnExplosion(bullet.x, enemy.y, '#ffffff', 6, 1.8);
-            this.playerBullets.splice(j, 1);
+            this.removePlayerBullet(j);
           } else if (bullet.piercing || bullet.isPiercing || (bullet.pierce && bullet.pierce > 0)) {
             if (!bullet.hitEnemies) bullet.hitEnemies = new Set();
             bullet.hitEnemies.add(enemy);
             bullet.penetrations = (bullet.penetrations || 0) + 1;
             const maxPen = bullet.pierce ? (bullet.pierce + 1) : 3;
             if (bullet.penetrations >= maxPen || enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'))) {
-              this.playerBullets.splice(j, 1);
+              this.removePlayerBullet(j);
             }
           } else {
-            this.playerBullets.splice(j, 1);
+            this.removePlayerBullet(j);
           }
-          break;
+          if (enemy.hp <= 0 || enemy.toRemove) {
+            break;
+          }
         }
       }
     }
@@ -18016,9 +23007,9 @@ class Game {
           const dist = Math.hypot(missile.x - enemy.x, missile.y - enemy.y);
           if (dist < enemy.radius + 8) {
             this.applyBossPodDamage(enemy, missile.damage, missile.x);
-            const mApplied = this.applyCappedEnemyDamage(enemy, missile.damage);
+            const mApplied = this.applyCappedEnemyDamage(enemy, missile.damage, { x: missile.x, y: missile.y, isMissile: true, knockbackWeight: 'heavy', color: '#ff5500' });
             this.recordWeaponDamage('missiles', mApplied);
-            enemy.hitFlash = 4;
+            enemy.hitFlash = Math.max(enemy.hitFlash || 0, 8);
             const isClusterMissile = missile.isCluster || this.player.evolutions.clusterMissiles;
             const mX = missile.x;
             const mY = missile.y;
@@ -18043,7 +23034,7 @@ class Game {
                   const oDy = other.y - mY;
                   if (oDx * oDx + oDy * oDy < 80 * 80) {
                     this.applyBossPodDamage(other, clusterDmg, mX);
-                    const cApplied = this.applyCappedEnemyDamage(other, clusterDmg);
+                    const cApplied = this.applyCappedEnemyDamage(other, clusterDmg, { x: mX, y: mY, isMissile: true, knockbackWeight: 'heavy', color: '#ff3d00' });
                     this.recordWeaponDamage('missiles', cApplied);
                     this.particles.spawnExplosion(other.x, other.y, '#ff5500', 3, 1.8);
                     if (other.hp <= 0) {
@@ -18076,7 +23067,7 @@ class Game {
                   const oDy = other.y - mY;
                   if (oDx * oDx + oDy * oDy < 46 * 46) {
                     this.applyBossPodDamage(other, splashDmg, mX);
-                    const sApplied = this.applyCappedEnemyDamage(other, splashDmg);
+                    const sApplied = this.applyCappedEnemyDamage(other, splashDmg, { x: mX, y: mY, isMissile: true, knockbackWeight: 'heavy', color: '#ff5500' });
                     this.recordWeaponDamage('missiles', sApplied);
                     this.particles.spawnExplosion(other.x, other.y, '#ff5500', 2, 1.3);
                     if (other.hp <= 0) {
@@ -18150,9 +23141,50 @@ class Game {
         const wasInvulnerable = (this.player.phaseTimer > 0 || this.player.invulnerableTimer > 0);
         const hitSource = isThisBoss ? (enemy.type || 'boss') : (enemy.type || (enemy.isAsteroid ? 'asteroid' : 'enemy'));
         this.takeDamage(dmg, enemy.x, enemy.y, hitSource);
-        if (!isThisBoss && !enemy.isFleetCommander) {
-          enemy.toRemove = true;
-        } else if (!wasInvulnerable) {
+
+        const isKamikaze = enemy.type === 'kamikaze' || enemy.isKamikaze || enemy.isSwarmer || enemy.type === 'cosmic_swarmer';
+        if (isKamikaze) {
+          // İntihar dronları temas anında infilak eder
+          enemy.hp = 0;
+        } else {
+          // GÖVDE ÇARPIŞMASI & RAMMING HASARI:
+          // Düşmanlar canı fark etmeksizin patlamaz! Gövde/kalkan temas hasarı alır.
+          if ((enemy.contactCooldown || 0) <= 0) {
+            enemy.contactCooldown = 28;
+            const hasShield = (this.player.shield > 0);
+            const baseRam = 32 + this.player.level * 6 + (hasShield ? 24 : 0);
+            const ramDmg = baseRam * (this.player.damageMultiplier || 1.0);
+            const applied = this.applyCappedEnemyDamage(enemy, ramDmg, {
+              x: (this.player.x + enemy.x) * 0.5,
+              y: (this.player.y + enemy.y) * 0.5,
+              color: '#00f0ff'
+            });
+            this.recordWeaponDamage('ramming', applied);
+            enemy.hitFlash = Math.max(enemy.hitFlash || 0, 10);
+            this.particles.spawnExplosion((this.player.x + enemy.x) * 0.5, (this.player.y + enemy.y) * 0.5, '#00f0ff', 5, 1.8);
+            sounds.playPlayerHit();
+            this.screenShake = Math.max(this.screenShake || 0, isThisBoss ? 6 : 4);
+          }
+
+          if (enemy.hp > 0) {
+            // Canı bu hasardan fazla ise patlamaz! Geriye doğru hafifçe itilir (Knockback & Ayrıştırma)
+            const nx = playerDist > 0 ? (enemy.x - this.player.x) / playerDist : 0;
+            const ny = playerDist > 0 ? (enemy.y - this.player.y) / playerDist : -1;
+            const overlap = (enemy.radius + this.player.radius) - playerDist;
+
+            if (!isThisBoss && !enemy.isFleetCommander) {
+              enemy.x += nx * (overlap + 5);
+              enemy.y += ny * (overlap + 5);
+              const knockForce = Math.max(5, 14 - (enemy.radius * 0.25));
+              enemy.knockX = (enemy.knockX || 0) + nx * knockForce;
+              enemy.knockY = (enemy.knockY || 0) + ny * knockForce;
+            }
+            this.player.knockY = Math.min(6, (this.player.knockY || 0) + 2.5);
+            this.player.targetY = Math.min(this.height - 30, this.player.targetY + 5);
+          }
+        }
+
+        if (!wasInvulnerable) {
           this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, 30);
         }
       } else if (!enemy.grazed && playerDist < enemy.radius + this.player.radius + 20 + (this.hasEquippedAugment('warp_thruster') ? 15 : 0) + ((this.masteryTree && this.masteryTree.defense_graze) ? this.masteryTree.defense_graze * 4 : 0)) {
@@ -18212,6 +23244,9 @@ class Game {
     }
 
     // Düşman Mermilerini Sınırla ve Güncelle (Mermilerin hareket etmesi için p.update çağrılır!)
+    if (this.chronoDilationTimer > 0) {
+      this.chronoDilationTimer = Math.max(0, this.chronoDilationTimer - dt);
+    }
     if (!this.enemyProjectiles) this.enemyProjectiles = [];
     if (this.enemyProjectiles.length > 85) {
       this.enemyProjectiles.splice(0, this.enemyProjectiles.length - 85);
@@ -18219,7 +23254,8 @@ class Game {
     for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
       const p = this.enemyProjectiles[i];
       if (!p) continue;
-      p.update(this.width, this.height, dt);
+      const pDt = (this.chronoDilationTimer > 0) ? dt * 0.45 : dt;
+      p.update(this.width, this.height, pDt);
       if (p.toRemove) {
         this.enemyProjectiles.splice(i, 1);
         continue;
@@ -18263,7 +23299,10 @@ class Game {
         const dmgMult = this.currentMode === 'classic' ? (lvlCfg.enemyDmgMult || 1.0) : 1.0;
         const diffScale = this.getDifficultyScale ? this.getDifficultyScale() : 1.0;
         const timeDmgScale = Math.max(1.0, Math.pow(diffScale, 0.55));
-        const pDmg = Math.round(18 * dmgMult * timeDmgScale);
+        const isStage1OrVanguard = (this.currentMode === 'classic' && (this.selectedLevel || 1) === 1) || p.sourceType === 'boss_vanguard';
+        const isBossProj = typeof p.sourceType === 'string' && p.sourceType.startsWith('boss');
+        const baseProjDmg = isStage1OrVanguard ? 10 : (isBossProj ? BOSS_COMBAT_TUNING.bossBulletBaseDmg : 18);
+        const pDmg = isStage1OrVanguard ? 10 : Math.round(baseProjDmg * dmgMult * timeDmgScale);
         this.takeDamage(pDmg, p.x, p.y, p.sourceType || 'projectile');
         this.particles.spawnExplosion(p.x, p.y, '#ff0055', 6, 2);
         p.toRemove = true;
@@ -18321,14 +23360,11 @@ class Game {
       this.pilotStats.totalGraze = (this.pilotStats.totalGraze || 0) + 1;
     }
 
-    // Yakın teğet geçişinde bonus Overdrive şarjı, XP ve Adrenalin
+    // Yakın teğet geçişinde bonus Overdrive şarjı ve Adrenalin (ücretsiz XP enjeksiyonu kaldırıldı)
     const chargeBonus = 5.0 * (this.player.reactorChargeMult || 1.0);
     if (!this.player.isFever) {
       this.player.feverCharge = Math.min(100, (this.player.feverCharge || 0) + chargeBonus);
     }
-    const xpMult = 1 + ((this.masteryTree && this.masteryTree.xpBonus) ? this.masteryTree.xpBonus * 0.08 : 0);
-    this.player.xp += 0.3 * xpMult;
-    if (this.player.xp >= this.player.nextXp) this.checkLevelUp();
     this.player.score += 45;
     // 2 sn Adrenalin Patlaması (+%25 seri ateş hızı)
     this.player.adrenalineTimer = this.currentSkinId === 'cyberpunk' ? 120 : 80;
@@ -18439,15 +23475,24 @@ class Game {
     enemy._deathHandled = true;
     enemy.toRemove = true;
     const isThisBoss = enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'));
+    const isSwarmer = enemy.isSwarmer || enemy.type === 'cosmic_swarmer' || enemy.type === 'swarmer';
     if (isThisBoss) {
       this.bossesDefeated = (this.bossesDefeated || 0) + 1;
       this.checkAugmentBlueprintDrop('boss');
+      if (sounds && typeof sounds.duckMusic === 'function') {
+        sounds.duckMusic(-4, 0.18);
+      }
+      this.addScreenTrauma(0.65);
     } else if (enemy.isElite || enemy.type === 'elite_scout') {
       this.elitesKilled = (this.elitesKilled || 0) + 1;
       this.checkAugmentBlueprintDrop('elite');
     }
-    sounds.playExplosion(isThisBoss || enemy.type === 'asteroid_l');
-    vibrate.medium();
+    if (!isSwarmer) {
+      sounds.playExplosion(isThisBoss || enemy.type === 'asteroid_l');
+      vibrate.medium();
+    } else if (Math.random() < 0.25) {
+      sounds.playHitmarker();
+    }
 
     // Eklenti: Kanlı Hasatçı (Her 25 imhada +4 HP onar)
     if (this.hasEquippedAugment('blood_harvester') && this.player) {
@@ -18465,6 +23510,30 @@ class Game {
     if (this.comboCount > 1) {
       sounds.playComboStreak(this.comboCount);
     }
+
+    // Zehir Neon: Zehir Zinciri (Chain Spores) - Öldürülen her düşman arkasında 2 sn asit sporu bırakır
+    if (this.currentSkinId === 'toxic') {
+      if (!this.acidSpores) this.acidSpores = [];
+      if (this.acidSpores.length < 12) {
+        this.acidSpores.push({
+          x: enemy.x,
+          y: enemy.y,
+          radius: (SHIP_BALANCE.toxic && SHIP_BALANCE.toxic.sporeRadius) || 44,
+          timer: (SHIP_BALANCE.toxic && SHIP_BALANCE.toxic.sporeDurationFrames) || 120,
+          dps: (SHIP_BALANCE.toxic && SHIP_BALANCE.toxic.sporeDps) || 14
+        });
+        this.particles.spawnExplosion(enemy.x, enemy.y, '#05ffa1', 3, 1.4);
+      }
+    }
+
+    // Siberpunk: Adrenalin İtkisi - Her 10 kombo öldürmede 3 sn boyunca +%20 seri atış hızı
+    if (this.currentSkinId === 'cyberpunk' && this.comboCount > 0 && this.comboCount % 10 === 0) {
+      this.player.adrenalineTimer = (SHIP_BALANCE.cyberpunk && SHIP_BALANCE.cyberpunk.comboAdrenalineDurationFrames) || 180;
+      sounds.playPowerup();
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 35, '[ADRENALİN İTKİSİ +%20]', '#00f0ff', 15);
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 95);
+    }
+
     const comboMult = 1 + (this.comboCount - 1) * 0.12;
     
     const points = Math.round(enemy.score * (this.currentMode === 'storm' ? comboMult * 1.25 : comboMult));
@@ -18518,35 +23587,36 @@ class Game {
       this.particles.spawnFloatingText(this.width / 2, this.height * 0.25, '[COMBO 250X] SINGULARITY TRANSCENDENCE!', '#00f0ff', 32);
     }
     
-    // Kombo XP Bonusu: 15+ komboda her 5 adımda ekstra XP
-    if (this.comboCount >= 15 && this.comboCount % 5 === 0) {
-      const xpMult = 1 + ((this.masteryTree && this.masteryTree.xpBonus) ? this.masteryTree.xpBonus * 0.08 : 0);
-      this.player.xp += 2 * xpMult;
-      if (this.player.xp >= this.player.nextXp) this.checkLevelUp();
-    }
-
     this.player.score += points;
 
     // Mini Görev İlerlemesi (Öldürme ve Kombo)
     this.updateMiniQuestProgress('kill', 1);
     this.updateMiniQuestProgress('combo', this.comboCount, true);
 
-    // Kriyojenik Buz Kırılması (Cryo Shatter)
-    if (this.player.evolutions && this.player.evolutions.cryoBlaster && enemy.frozen > 0) {
+    // Kriyojenik Buz Kırılması (Cryo Shatter & Absolute Zero Nova)
+    if (this.player.evolutions && (this.player.evolutions.cryoBlaster || this.player.evolutions.absoluteZero) && (enemy.frozen > 0 || enemy.cryoSlowTimer > 0 || enemy.cryoFreeze)) {
       sounds.playFreeze();
       this.particles.spawnShockwave(enemy.x, enemy.y, '#38bdf8', 115);
       for (let other of this.enemies) {
-        if (other !== enemy && other.hp > 0 && !other.toRemove && Math.hypot(other.x - enemy.x, other.y - enemy.y) < 95) {
-          const applied = this.applyCappedEnemyDamage(other, 22 * (this.player.damageMultiplier || 1.0));
-          this.recordWeaponDamage('laser', applied);
-          other.frozen = Math.min(120, (other.frozen || 0) + 40);
-          this.particles.spawnExplosion(other.x, other.y, '#38bdf8', 5, 1.5);
-          if (other.hp <= 0) {
-            this.handleEnemyDeath(other);
+        if (other !== enemy && other.hp > 0 && !other.toRemove) {
+          const cdx = other.x - enemy.x;
+          if (cdx > 105 || cdx < -105) continue;
+          const cdy = other.y - enemy.y;
+          if (cdy > 105 || cdy < -105) continue;
+          if (cdx * cdx + cdy * cdy < 105 * 105) {
+            const applied = this.applyCappedEnemyDamage(other, 26 * (this.player.damageMultiplier || 1.0));
+            this.recordWeaponDamage('laser', applied);
+            other.frozen = Math.min(120, (other.frozen || 0) + 45);
+            other.cryoSlowTimer = Math.max(other.cryoSlowTimer || 0, 150);
+            this.particles.spawnExplosion(other.x, other.y, '#38bdf8', 5, 1.5);
+            if (other.hp <= 0) {
+              this.handleEnemyDeath(other);
+            }
           }
         }
       }
     }
+
 
     // Rekor Kırma Kontrolü & Canlı Bildirim
     const currentBest = this.highScores[this.currentMode] || 0;
@@ -18558,15 +23628,18 @@ class Game {
         vibrate.success();
       }
       this.highScores[this.currentMode] = this.player.score;
-      localStorage.setItem(`neon_high_score_${this.currentMode}`, this.player.score.toString());
-      localStorage.setItem('neon_space_high_score', this.highScores['classic'].toString());
     }
 
-    this.screenShake = isThisBoss ? 24 : 5;
-    this.particles.spawnExplosion(enemy.x, enemy.y, '#ffffff', isThisBoss ? 10 : 6, 3.2);
-    this.particles.spawnExplosion(enemy.x, enemy.y, enemy.color, isThisBoss ? 45 : 14, 4.2);
-    this.particles.spawnShockwave(enemy.x, enemy.y, '#ffffff', isThisBoss ? 90 : Math.max(26, (enemy.radius || 12) * 2.4));
-    this.particles.spawnDebris(enemy.x, enemy.y, enemy.color || '#ff0055', enemy.isBoss ? 18 : 6);
+    if (isSwarmer) {
+      this.screenShake = Math.max(this.screenShake || 0, 1.2);
+      this.particles.spawnExplosion(enemy.x, enemy.y, enemy.color || '#ff0077', 3, 2.0);
+    } else {
+      this.screenShake = isThisBoss ? 24 : 5;
+      this.particles.spawnExplosion(enemy.x, enemy.y, '#ffffff', isThisBoss ? 10 : 6, 3.2);
+      this.particles.spawnExplosion(enemy.x, enemy.y, enemy.color, isThisBoss ? 45 : 14, 4.2);
+      this.particles.spawnShockwave(enemy.x, enemy.y, '#ffffff', isThisBoss ? 90 : Math.max(26, (enemy.radius || 12) * 2.4));
+      this.particles.spawnDebris(enemy.x, enemy.y, enemy.color || '#ff0055', enemy.isBoss ? 18 : 6);
+    }
 
     // Boss ölümünde epik sinematik efektler & art arda patlamalar
     if (isThisBoss) {
@@ -18828,8 +23901,27 @@ class Game {
     }
 
 
+    // Kampanya Bolum 1 (t=35s Mini-Boss -> 1 garantili rare sandik) & Bolum 2+ (1 garantili rare/epic sandik, tek sandik anti-spam)
+    const isStage1MiniBossKill = (this.selectedLevel || 1) === 1 && !!enemy.isStage1MiniBoss;
+    const isStage2PlusMiniBossKill = (this.selectedLevel || 1) >= 2 && (enemy.isFleetCommander || enemy.type === 'elite_scout');
+    if (
+      !this.isTestFlight &&
+      this.currentMode === 'classic' &&
+      this.intermissionEvents &&
+      !this.intermissionEvents.midStageChestDropped &&
+      (isStage1MiniBossKill || isStage2PlusMiniBossKill) &&
+      !enemy.isBoss &&
+      !(enemy.type && enemy.type.startsWith('boss'))
+    ) {
+      this.intermissionEvents.midStageChestDropped = true;
+      const readyEvos = this.getAvailableEvolutions ? this.getAvailableEvolutions() : [];
+      const chestTier = isStage1MiniBossKill ? 'rare' : (readyEvos.length > 0 ? 'epic' : 'rare');
+      this.luckyChests.push(new LuckyChest(enemy.x, enemy.y, chestTier));
+    }
+
     // Kristal ve Yetenek Düşürme Sistemi:
     if (enemy.isBoss || enemy.type.startsWith('boss')) {
+      analytics.logBossDefeated(enemy.type, this.gameTime || 0);
       const isIntro = enemy.type === 'boss_vanguard';
       if (isIntro) {
         this.introBossDefeated = true;
@@ -18849,7 +23941,9 @@ class Game {
         swarmStrike: false,
         cruiserRaid: false,
         hazardCore: false,
-        eliteDuel: false
+        eliteDuel: false,
+        stage1MiniBoss: false,
+        midStageChestDropped: false
       };
       this.slowMoTimer = 75;
       this.whiteFlash = 1.0;
@@ -18858,14 +23952,25 @@ class Game {
       sounds.setBossMode(false);
       bossBarContainer.classList.add('hidden');
       this.particles.spawnShockwave(enemy.x, enemy.y, enemy.color || '#ffbe0b', 320);
-      // Altın Uzay Sandığı Ganimeti (Fırtına modunda sandık düşer, Sefer modunda doğrudan Rota Seçimi açılır)
+      // Altın Uzay Sandığı & Fırtına Boss Dalga Ödülü (+150 CR) — Yalnızca TEK modal (LuckyChest), yığılma yok
       if (this.currentMode !== 'classic') {
         this.luckyChests.push(new LuckyChest(enemy.x, enemy.y, 'legendary'));
+        const stormBossBounty = 150;
+        this.totalCrystals = (this.totalCrystals || 0) + stormBossBounty;
+        this.crystalsEarnedThisRun = (this.crystalsEarnedThisRun || 0) + stormBossBounty;
+        if (this.pilotStats) {
+          this.pilotStats.lifetimeCrystals = (this.pilotStats.lifetimeCrystals || 0) + stormBossBounty;
+          this.savePilotStats();
+        }
+        localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+        this.updateCrystalsDisplay();
+        if (this.particles) {
+          this.particles.spawnFloatingText(enemy.x, Math.max(60, enemy.y - 25), tSafe('float_storm_boss_bounty') || '+150 CR STORM BOSS BOUNTY!', '#ffd700', 18);
+        }
+        this.showToast(tSafe('toast_storm_boss_bounty') || '+150 CR STORM BOSS WAVE BOUNTY!', '#ffd700');
       }
       // Can yenile
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + (isIntro ? 35 : 45));
-      // Sütun 1: Boss Zaferinde Kozmik Eser (Relic Drafting) Modalı
-      this.triggerRelicDraft();
       // Boss Zafer Vakumu: Ekrandaki tüm XP kristallerini oyuncuya çeken epik çekim dalgası (Dopamin Patlaması)
       this.player.vacuumTimer = Math.max(this.player.vacuumTimer || 0, 180);
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 320);
@@ -18937,44 +24042,87 @@ class Game {
       this.screenShake = 8;
       this.particles.spawnShockwave(enemy.x, enemy.y, '#ffd700', 180);
       this.particles.spawnFloatingText(enemy.x, enemy.y, t('float_cargo_loot'), '#ffd700', 15);
+      // Anlik kesintisiz odul: +25 CR, Overdrive sarji ve powerup (modal yok)
+      if (!this.isTestFlight) {
+        const cargoCrystals = Math.round(25 * (this.player.crystalMultiplier || 1));
+        this.totalCrystals = (this.totalCrystals || 0) + cargoCrystals;
+        this.crystalsEarnedThisRun = (this.crystalsEarnedThisRun || 0) + cargoCrystals;
+        localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+        this.updateCrystalsDisplay();
+        this.particles.spawnFloatingText(enemy.x, enemy.y - 22, `+${cargoCrystals} CR`, '#ffd700', 14);
+      }
+      if (!this.player.isFever) {
+        this.player.feverCharge = Math.min(100, (this.player.feverCharge || 0) + 12);
+      }
       const pTypes = ['overcharge', 'shield', 'magnet'];
       const pType = pTypes[Math.floor(Math.random() * pTypes.length)];
       this.powerups.push(new PowerUp(enemy.x, enemy.y, pType));
-      // Elit Düşman Zaferinde %45 Şansla Kozmik Eser Keşfi
-      if (Math.random() < 0.45) {
-        this.triggerRelicDraft();
-      }
     } else if (enemy.type === 'elite_scout') {
       sounds.playLevelUp();
       vibrate.success();
       this.screenShake = 8;
+      this.hitStopTimer = Math.max(this.hitStopTimer || 0, 3);
       this.particles.spawnShockwave(enemy.x, enemy.y, '#ffbe0b', 160);
-      this.luckyChests.push(new LuckyChest(enemy.x, enemy.y, Math.random() < 0.35 ? 'epic' : 'rare'));
+      // Anlik kesintisiz mini-boss odulu: Kristal + Govde/Kalkan onarimi + Overdrive + powerup (modal yok)
+      if (!this.isTestFlight) {
+        const eliteCrystals = Math.round(35 * (this.player.crystalMultiplier || 1));
+        this.totalCrystals = (this.totalCrystals || 0) + eliteCrystals;
+        this.crystalsEarnedThisRun = (this.crystalsEarnedThisRun || 0) + eliteCrystals;
+        localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+        this.updateCrystalsDisplay();
+        this.particles.spawnFloatingText(enemy.x, enemy.y - 22, `+${eliteCrystals} CR`, '#ffbe0b', 15);
+      }
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 10);
+      this.player.shield = Math.min(this.player.maxShield, (this.player.shield || 0) + 12);
+      if (!this.player.isFever) {
+        this.player.feverCharge = Math.min(100, (this.player.feverCharge || 0) + 15);
+      }
       const pTypes = ['overcharge', 'shield', 'magnet'];
       const pType = pTypes[Math.floor(Math.random() * pTypes.length)];
       this.powerups.push(new PowerUp(enemy.x, enemy.y, pType));
+      // Plasma Leech eseri: Elit öldürünce anında ekstra +8 HP ve +10 Kalkan yeniler
+      if (this.player && this.player.activeRelics && this.player.activeRelics.plasma_leech) {
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 8);
+        this.player.shield = Math.min(this.player.maxShield, (this.player.shield || 0) + 10);
+      }
     } else if (enemy.isChampion) {
       sounds.playLevelUp();
       vibrate.success();
       this.screenShake = 7;
       this.particles.spawnShockwave(enemy.x, enemy.y, '#bf5af2', 150);
-      if (Math.random() < 0.5) {
-        this.luckyChests.push(new LuckyChest(enemy.x, enemy.y, Math.random() < 0.30 ? 'rare' : 'common'));
-      } else {
-        const pTypes = ['overcharge', 'shield', 'magnet'];
-        const pType = pTypes[Math.floor(Math.random() * pTypes.length)];
-        this.powerups.push(new PowerUp(enemy.x, enemy.y, pType));
+      // Anlik kesintisiz sampiyon odulu: Kristal + Overdrive + Kalkan onarimi + powerup (LuckyChest yok)
+      if (!this.isTestFlight) {
+        const champCrystals = Math.round(15 * (this.player.crystalMultiplier || 1));
+        this.totalCrystals = (this.totalCrystals || 0) + champCrystals;
+        this.crystalsEarnedThisRun = (this.crystalsEarnedThisRun || 0) + champCrystals;
+        localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
+        this.updateCrystalsDisplay();
+        this.particles.spawnFloatingText(enemy.x, enemy.y - 20, `+${champCrystals} CR`, '#bf5af2', 13);
       }
-      if (enemy.affix === 'split') {
-        for (let s = -1; s <= 1; s += 2) {
-          const minion = new Enemy(enemy.x + s * 18, enemy.y, 'scout', this.waveMultiplier, this.currentSector);
-          minion.hp = Math.round(minion.hp * 0.5);
+      this.player.shield = Math.min(this.player.maxShield, (this.player.shield || 0) + 8);
+      if (!this.player.isFever) {
+        this.player.feverCharge = Math.min(100, (this.player.feverCharge || 0) + 10);
+      }
+      const pTypes = ['overcharge', 'shield', 'magnet'];
+      const pType = pTypes[Math.floor(Math.random() * pTypes.length)];
+      this.powerups.push(new PowerUp(enemy.x, enemy.y, pType));
+      if (enemy.affix === 'split' || enemy.affix === 'cluster_swarm' || enemy.spawnsClusterOnDeath) {
+        const clusterCount = enemy.clusterCount || (enemy.affix === 'cluster_swarm' ? 3 : 2);
+        for (let c = 0; c < clusterCount; c++) {
+          const spreadX = (c - (clusterCount - 1) / 2) * 18;
+          const minion = new Enemy(enemy.x + spreadX, enemy.y, 'scout', this.waveMultiplier || 1.0, 1.15, null, false);
+          minion.hp = Math.max(1, Math.round((enemy.maxHp || 16) * 0.28));
           minion.maxHp = minion.hp;
-          minion.radius = 11;
-          minion.speedX = s * 1.3;
+          minion.radius = 10;
+          minion.speedX = (c - (clusterCount - 1) / 2) * 1.4;
+          minion.isChampion = false;
+          minion.affix = null;
+          minion.isClusterMinion = true;
+          minion._balloonDone = true;
           this.enemies.push(minion);
         }
       }
+
     } else if (enemy.type === 'asteroid_gold') {
       sounds.playLevelUp();
       vibrate.success();
@@ -19007,10 +24155,11 @@ class Game {
       this.player.feverCharge = Math.min(100, this.player.feverCharge + 0.4);
 
       if (Math.random() < 0.06 && this.powerups.length < 3) {
-        const pTypes = ['overcharge', 'shield', 'magnet'];
+        const pTypes = this.isCriticalBreach ? ['nano_repair', 'shield', 'overcharge'] : ['overcharge', 'shield', 'magnet', 'nano_repair'];
         const pType = pTypes[Math.floor(Math.random() * pTypes.length)];
         this.powerups.push(new PowerUp(enemy.x, enemy.y, pType));
       }
+
     } else if (enemy.type === 'escort_fighter' || enemy.type === 'dive_bomber') {
       this.player.feverCharge = Math.min(100, this.player.feverCharge + 0.5);
     }
@@ -19177,7 +24326,10 @@ class Game {
     dy /= len;
     this.player.knockX = dx * 1.1;
     this.player.knockY = dy * 1.1;
+    this.player.squashX = 1.28;
+    this.player.squashY = 0.76;
     this.screenShake = Math.max(this.screenShake || 0, hull ? 2.2 : 1.5);
+    this.addDirectionalShake(dx, dy, hull ? 9 : 5);
     if ((this.frames || 0) >= (this._hitStopReady || 0)) {
       this.hitStopTimer = 2;
       this._hitStopReady = (this.frames || 0) + 8;
@@ -19267,13 +24419,28 @@ class Game {
     // Hayalet Plazma Kuantum Faz & Diriliş Dokunulmazlık Koruması
     if (this.player.phaseTimer > 0 || this.player.invulnerableTimer > 0) return;
 
+    // Hayalet Plazma: Darbe anında 30px faz kayması ve arkasında 1 sn hedef saptıran Spektral Gölge (Decoy)
     if (this.currentSkinId === 'phantom' && (!this.player.phaseCooldown || this.player.phaseCooldown <= 0)) {
-      this.player.phaseTimer = SHIP_BALANCE.phantom.phaseInvulnFrames;
-      this.player.phaseCooldown = SHIP_BALANCE.phantom.phaseCooldownFrames;
+      this.player.phaseCooldown = (SHIP_BALANCE.phantom && SHIP_BALANCE.phantom.phaseCooldownFrames) || 600;
+      this.spectralDecoy = {
+        x: this.player.x,
+        y: this.player.y,
+        timer: (SHIP_BALANCE.phantom && SHIP_BALANCE.phantom.spectralDecoyDurationFrames) || 60
+      };
+      const shiftY = Math.max(70, this.player.y - 30);
+      const shiftX = this.player.x < this.width / 2 ? Math.min(this.width - 40, this.player.x + 18) : Math.max(40, this.player.x - 18);
+      this.player.x = shiftX;
+      this.player.targetX = shiftX;
+      this.player.y = shiftY;
+      this.player.targetY = shiftY;
+      this.player.invulnerableTimer = 24;
+      this.player.phaseTimer = 24;
+
       sounds.playDeflect();
-      vibrate.heavy();
-      this.particles.spawnShockwave(this.player.x, this.player.y, '#00e5ff', 90);
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, t('perk_phase_active'), '#00e5ff', 14);
+      vibrate.medium();
+      this.particles.spawnShockwave(this.spectralDecoy.x, this.spectralDecoy.y, '#00e5ff', 90);
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#80deea', 60);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 30, '[SPEKTRAL GÖLGE]', '#00e5ff', 14);
       return;
     }
 
@@ -19282,10 +24449,14 @@ class Game {
       amount = Math.round(amount * 1.15);
     }
 
-    // Titan Çift Kalkan Modunda Alınan Hasar %50 Azalır
+    // Titan Çift Kalkan Modunda Alınan Hasar %40 Azalır
     if (this.player.titanShieldTimer > 0) {
-      amount = Math.max(1, Math.round(amount * 0.5));
+      const dr = (typeof PILOT_BALANCE !== 'undefined' && PILOT_BALANCE.dreadnought && PILOT_BALANCE.dreadnought.damageReduction) || 0.40;
+      amount = Math.max(1, Math.round(amount * (1 - dr)));
     }
+
+    // Brotato Lineer EHP Zirh Formulu: puan basina +%5 EHP
+    amount = calcArmorTaken(amount, this.player.armor || 0);
 
     const incoming = amount;
     this.lastDamageAmount = incoming;
@@ -19308,6 +24479,35 @@ class Game {
     if (this.player.shield > 0) {
       sounds.playShieldHit();
       vibrate.medium();
+
+      // Güneş Fırtınası: Reaktif Güneş Zırhı - Kalkan darbe aldığında 180px altın şok dalgası saçar
+      if (this.currentSkinId === 'solar') {
+        sounds.playBomb();
+        vibrate.medium();
+        this.screenShake = Math.max(this.screenShake || 0, 5);
+        this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 180);
+        this.particles.spawnShockwave(this.player.x, this.player.y, '#ffffff', 120);
+        this.particles.spawnFloatingText(this.player.x, this.player.y - 35, '[GÜNEŞ ZIRHI]', '#ffd700', 15);
+        if (Array.isArray(this.enemyProjectiles)) {
+          for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+            const ep = this.enemyProjectiles[i];
+            if (ep && Math.hypot(ep.x - this.player.x, ep.y - this.player.y) <= 180) {
+              this.particles.spawnExplosion(ep.x, ep.y, '#ffd700', 2, 0.9);
+              this.removeEnemyProjectile ? this.removeEnemyProjectile(i) : this.enemyProjectiles.splice(i, 1);
+            }
+          }
+        }
+        for (let enemy of this.enemies) {
+          if (!enemy || enemy.hp <= 0 || enemy.toRemove) continue;
+          if (Math.hypot(enemy.x - this.player.x, enemy.y - this.player.y) <= 180) {
+            const applied = this.applyCappedEnemyDamage(enemy, 25 * (this.player.damageMultiplier || 1), false);
+            this.recordWeaponDamage('special', applied);
+            this.particles.spawnHitSparks(enemy.x, enemy.y, 0, 3, '#ffd700');
+            if (enemy.hp <= 0) this.handleEnemyDeath(enemy);
+          }
+        }
+      }
+
       if (this.player.shield >= amount) {
         this.player.shield -= amount;
         amount = 0;
@@ -19319,6 +24519,11 @@ class Game {
 
     // Kalkan Parçalanması / Kırılması (Shield-Gate & Crystalline Glass Shatter)
     if (hadShield && this.player.shield <= 0) {
+      // Pilot Yeteneği Acil Durum Refleksi (Vega Kaçınması / Acil Durum Kalkanı)
+      // Tehlike anında (HP <= %50) kalkan kırılınca otomatik acil durum refleksi devreye girer
+      if (this.player.abilityCooldown <= 0 && this.player.hp <= this.player.maxHp * 0.5) {
+        this.triggerPilotAbility();
+      }
       // Kozmik Eser: Reaktif Aşırı Yükleme EMP Şok Dalgası
       if (this.player.activeRelics && this.player.activeRelics.reactive_overload) {
         sounds.playExplosion(true);
@@ -19408,6 +24613,11 @@ class Game {
         this.particles.spawnFloatingText(this.player.x, this.player.y - 34, `-${amount} HP [${hitLabel}]`, '#ff3b30', 13);
       }
 
+      // Pilot Acil Durum Refleksi (Tehlike anında otomatik kaçınma / kalkan)
+      if (this.player.hp > 0 && this.player.hp <= this.player.maxHp * 0.35 && this.player.abilityCooldown <= 0) {
+        this.triggerPilotAbility();
+      }
+
       // Savunma Protokolü: Acil Durum Bariyeri (defense_barrier)
       if (this.masteryTree && (this.masteryTree.defense_barrier || 0) > 0 && !this.player.defenseBarrierUsed) {
         if (this.player.hp > 0 && this.player.hp <= this.player.maxHp * 0.25) {
@@ -19423,10 +24633,14 @@ class Game {
       }
     }
 
-    // Post-Hit Invulnerability (I-Frames): Aynı karede çoklu mermi/düşman tek atmasını engeller
+    // Post-Hit Invulnerability (I-Frames): Ayni karede coklu mermi/dusman tek atmasini engeller
     if (incoming > 0 && (hadShield || amount > 0)) {
       const shieldBroke = hadShield && this.player.shield <= 0;
-      const normalInvuln = shieldBroke ? 18 : 28;
+      const baseInvuln = (PLAYER_BASE_CONFIG && PLAYER_BASE_CONFIG.invulnerableTimeOnHit) || 42;
+      const isStage1Early = this.currentMode === 'classic' && (this.selectedLevel || 1) === 1 && (this.gameTime || 0) < 90;
+      const stage1Bonus = isStage1Early ? ((PLAYER_BASE_CONFIG && PLAYER_BASE_CONFIG.stage1EarlyInvulnBonus) || 18) : 0;
+      const totalInvuln = baseInvuln + stage1Bonus;
+      const normalInvuln = shieldBroke ? Math.round(totalInvuln * 0.75) : totalInvuln;
       this.player.invulnerableTimer = Math.max(this.player.invulnerableTimer || 0, normalInvuln);
       this.feelPlayerHit(sx, sy, amount > 0);
     }
@@ -19470,10 +24684,9 @@ class Game {
         return;
       }
 
-      // Anka Protokolü (Phoenix Shield): Koşu başına en fazla 1 kez dirilme
-      if (this.player.hasPhoenix && !this.player.phoenixUsed && (this.revivesUsed || 0) < 1) {
+      // Anka Protokolü (Phoenix Shield): Koşu başına en fazla 1 kez pasif dirilme (dirilme butonu hakkını yemez)
+      if (this.player.hasPhoenix && !this.player.phoenixUsed) {
         this.player.phoenixUsed = true;
-        this.revivesUsed = (this.revivesUsed || 0) + 1;
         const pLvl = (this.techUpgrades && this.techUpgrades.phoenix) ? this.techUpgrades.phoenix : 1;
         const revivePct = pLvl === 1 ? 0.35 : (pLvl === 2 ? 0.60 : 1.0);
         this.player.hp = Math.round(this.player.maxHp * revivePct);
@@ -19501,10 +24714,42 @@ class Game {
         return;
       }
 
-      // Keystone: Anka Reaktörü (Keystone Phoenix: %60 Can + Tam Kalkan ile Diriliş & Süpernova)
-      if (this.masteryTree && (this.masteryTree.keystone_phoenix || 0) >= 1 && !this.player.masteryPhoenixUsed && (this.revivesUsed || 0) < 1) {
+      // Nexus Phoenix Rebirth (Anka Kuşu Dirilişi): Koşuda 1 kez can 0'a indiğinde patlamak yerine tüm ekranı temizleyen bir anka aleviyle canının %40'ı ile küllerinden doğar!
+      if (this.currentSkinId === 'nexus' && !this.player.nexusRebirthUsed) {
+        this.player.nexusRebirthUsed = true;
+        const rebirthPct = (SHIP_BALANCE.nexus && SHIP_BALANCE.nexus.rebirthHpRatio) || 0.40;
+        this.player.hp = Math.max(1, Math.round(this.player.maxHp * rebirthPct));
+        this.player.shield = this.player.maxShield;
+        this.player.invulnerableTimer = 120; // 2 sn dokunulmazlık
+        sounds.playNuke();
+        sounds.playLevelUp();
+        vibrate.heavy();
+        this.screenShake = 18;
+        this.whiteFlash = 1.0;
+        this.particles.spawnShockwave(this.player.x, this.player.y, '#ff0055', 380);
+        this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 280);
+        this.particles.spawnFloatingText(this.player.x, this.player.y - 35, '[ANKA KUŞU DİRİLİŞİ!]', '#ff0055', 20);
+        this.enemyProjectiles = [];
+        for (let enemy of this.enemies) {
+          if (!enemy || enemy.hp <= 0 || enemy.toRemove) continue;
+          const isBossTarget = enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'));
+          if (isBossTarget) {
+            const applied = this.applyCappedEnemyDamage(enemy, 500, { isNuke: true });
+            this.recordWeaponDamage('special', applied);
+          } else {
+            enemy.hp = 0;
+            this.recordWeaponDamage('special', enemy.maxHp || 50);
+          }
+          this.particles.spawnExplosion(enemy.x, enemy.y, '#ff0055', 6, 2.0);
+          if (enemy.hp <= 0) {
+            this.handleEnemyDeath(enemy);
+          }
+        }
+        this.updateHUD();
+        return;
+      }
+      if (this.masteryTree && (this.masteryTree.keystone_phoenix || 0) >= 1 && !this.player.masteryPhoenixUsed) {
         this.player.masteryPhoenixUsed = true;
-        this.revivesUsed = (this.revivesUsed || 0) + 1;
         this.player.hp = Math.round(this.player.maxHp * 0.60);
         this.player.shield = this.player.maxShield;
         this.player.invulnerableTimer = 150;
@@ -19539,6 +24784,9 @@ class Game {
       if (sigBtn) sigBtn.classList.add('hidden');
       this.deathPopMax = 36;
       this.deathPop = 36;
+      this.slowMoTimer = 9;
+      this.slowMoFactor = 0.15;
+      this.whiteFlash = Math.max(this.whiteFlash || 0, 0.35);
       const killerLabel = this.getDamageSourceLabel(this.lastDamageSource);
       if (this.particles) {
         this.particles.spawnShockwave(this.player.x, this.player.y, '#ff0055', 140);
@@ -19554,13 +24802,16 @@ class Game {
   handleEnemyEscaped(enemy) {
     if (enemy) {
       if (!enemy.isSwarmer && enemy.type !== 'asteroid_s' && enemy.type !== 'cosmic_swarmer') {
-        const diffScale = this.getDifficultyScale ? this.getDifficultyScale() : 1.0;
-        const timeDmgScale = Math.max(1.0, Math.pow(diffScale, 0.55));
-        const leakDmg = Math.round(6 * timeDmgScale);
-        this.takeDamage(leakDmg, enemy.x, this.height, 'barrier_breach');
         this.comboCount = Math.max(1, Math.floor((this.comboCount || 1) / 2));
-        if (this.particles) {
-          this.particles.spawnFloatingText(enemy.x, this.height - 25, `-[BARRIER LEAK: ${leakDmg}]`, '#ff3b30', 12);
+        const noLeakDamage = (this.currentMode === 'storm') || (this.currentMode === 'classic' && (this.selectedLevel || 1) <= 3);
+        if (!noLeakDamage) {
+          const diffScale = this.getDifficultyScale ? this.getDifficultyScale() : 1.0;
+          const timeDmgScale = Math.max(1.0, Math.pow(diffScale, 0.55));
+          const leakDmg = Math.round(6 * timeDmgScale);
+          this.takeDamage(leakDmg, enemy.x, this.height, 'barrier_breach');
+          if (this.particles) {
+            this.particles.spawnFloatingText(enemy.x, this.height - 25, `-[BARRIER LEAK: ${leakDmg}]`, '#ff3b30', 12);
+          }
         }
       }
       enemy.toRemove = true;
@@ -19568,25 +24819,405 @@ class Game {
     this.updateHUD();
   }
 
+  maybeSpawnArenaObjects() {
+    if (!this.arenaObjects) this.arenaObjects = [];
+    if (this.currentBoss || this.levelBossWarningTriggered || this.stormBossWarningTriggered) return;
+
+    const w = this.width || 420;
+    let activeBarrels = 0;
+    let activeMagnetOrbs = 0;
+    for (let i = 0; i < this.arenaObjects.length; i++) {
+      const obj = this.arenaObjects[i];
+      if (!obj || obj.toRemove) continue;
+      if (obj.type === 'red_plasma_barrel') activeBarrels++;
+      else if (obj.type === 'magnet_orb') activeMagnetOrbs++;
+    }
+
+    if (this.nextBarrelTime === undefined) this.nextBarrelTime = 14 + Math.random() * 5;
+    if (this.gameTime >= this.nextBarrelTime && activeBarrels < 2) {
+      this.nextBarrelTime = this.gameTime + 16 + Math.random() * 6;
+      const bx = 44 + Math.random() * Math.max(40, w - 88);
+      this.spawnRedPlasmaBarrel(bx, -26);
+    }
+
+    if (this.nextMagnetOrbTime === undefined) this.nextMagnetOrbTime = 24 + Math.random() * 6;
+    const gemOverflowReady = (this.gameTime >= 18 && this.gems && this.gems.length >= 16 && (this.nextMagnetOrbTime - this.gameTime) > 8);
+    if ((this.gameTime >= this.nextMagnetOrbTime || gemOverflowReady) && activeMagnetOrbs < 1) {
+      this.nextMagnetOrbTime = this.gameTime + 28 + Math.random() * 8;
+      const ox = 48 + Math.random() * Math.max(40, w - 96);
+      this.spawnMagnetVacuumOrb(ox, -24);
+    }
+  }
+
+  spawnRedPlasmaBarrel(x, y = -26) {
+    if (!this.arenaObjects) this.arenaObjects = [];
+    const barrel = {
+      type: 'red_plasma_barrel',
+      x,
+      y,
+      radius: 18,
+      hp: 18,
+      maxHp: 18,
+      vy: 0.85,
+      vx: 0,
+      pulse: Math.random() * Math.PI * 2,
+      hitFlash: 0,
+      blastRadius: 210,
+      blastDamage: 55,
+      toRemove: false
+    };
+    this.arenaObjects.push(barrel);
+    return barrel;
+  }
+
+  spawnMagnetVacuumOrb(x, y = -24) {
+    if (!this.arenaObjects) this.arenaObjects = [];
+    const orb = {
+      type: 'magnet_orb',
+      x,
+      y,
+      radius: 16,
+      vy: 1.05,
+      vx: 0,
+      pulse: Math.random() * Math.PI * 2,
+      toRemove: false
+    };
+    this.arenaObjects.push(orb);
+    return orb;
+  }
+
+  detonatePlasmaBarrel(barrel) {
+    if (!barrel || barrel._detonated) return 0;
+    barrel._detonated = true;
+    barrel.toRemove = true;
+
+    const bx = barrel.x;
+    const by = barrel.y;
+    const blastR = barrel.blastRadius || 210;
+    const blastDmg = (barrel.blastDamage || 55) * Math.max(1.0, Math.sqrt((this.player && this.player.damageMultiplier) || 1.0));
+
+    if (typeof sounds.playCoreDetonate === 'function') sounds.playCoreDetonate();
+    else sounds.playExplosion(true);
+    if (vibrate && vibrate.heavy) vibrate.heavy();
+    this.screenShake = Math.max(this.screenShake || 0, 12);
+
+    if (this.particles) {
+      this.particles.spawnShockwave(bx, by, '#ff2a3c', blastR);
+      this.particles.spawnShockwave(bx, by, '#ff8c00', Math.round(blastR * 0.7));
+      this.particles.spawnExplosion(bx, by, '#ff3d00', 22, 3.8);
+      this.particles.spawnExplosion(bx, by, '#ffbe0b', 10, 2.5);
+      this.particles.spawnFloatingText(bx, Math.max(60, by - 22), tSafe('float_plasma_barrel_blast') || 'PLASMA DETONATION!', '#ff5500', 16);
+    }
+
+    let affectedCount = 0;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (!e || e.hp <= 0 || e.toRemove || e.isIndestructible) continue;
+      const dist = Math.hypot(e.x - bx, e.y - by);
+      if (dist <= blastR + (e.radius || 12)) {
+        affectedCount++;
+        const falloff = Math.max(0.55, 1 - (dist / (blastR + 30)) * 0.45);
+        this.applyCappedEnemyDamage(e, blastDmg * falloff, {
+          x: bx,
+          y: by,
+          isBarrelBlast: true,
+          isBomb: true,
+          knockbackWeight: 'heavy',
+          color: '#ff2a3c'
+        });
+        if (this.particles) {
+          this.particles.spawnExplosion(e.x, e.y, '#ff5500', 4, 1.8);
+        }
+        if (e.hp <= 0 && !e._deathHandled) {
+          this.handleEnemyDeath(e);
+          if (!e._ballooning) {
+            if (e.isSwarmer || e.type === 'cosmic_swarmer') swarmerPool.release(e);
+            this.enemies.splice(i, 1);
+          }
+        }
+      }
+    }
+
+    // Zincirleme varil patlaması (yakındaki diğer Kırmızı Plazma Varilleri de tetiklenir)
+    if (Array.isArray(this.arenaObjects)) {
+      for (let k = this.arenaObjects.length - 1; k >= 0; k--) {
+        const otherObj = this.arenaObjects[k];
+        if (!otherObj || otherObj === barrel || otherObj._detonated || otherObj.toRemove || otherObj.type !== 'red_plasma_barrel') continue;
+        if (Math.hypot(otherObj.x - bx, otherObj.y - by) <= blastR + (otherObj.radius || 18)) {
+          otherObj.hp = 0;
+          this.detonatePlasmaBarrel(otherObj);
+        }
+      }
+    }
+    return affectedCount;
+  }
+
+  triggerMagnetVacuumOrb(orb) {
+    if (!orb || orb._collected) return 0;
+    orb._collected = true;
+    orb.toRemove = true;
+
+    this.player.vacuumTimer = Math.max(this.player.vacuumTimer || 0, 210);
+    let magnetizedCount = 0;
+    if (Array.isArray(this.gems)) {
+      for (let i = 0; i < this.gems.length; i++) {
+        const g = this.gems[i];
+        if (!g || g.toRemove) continue;
+        g.isVacuumPulled = true;
+        const dx = this.player.x - g.x;
+        const dy = this.player.y - g.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const swirl = (i % 2 === 0 ? 1 : -1) * 3.4;
+        g.vacuumSwirlDir = (i % 2 === 0 ? 1 : -1);
+        g.vx = (g.vx || 0) + (-dy / d) * swirl;
+        g.vy = (g.vy || 0) + (dx / d) * swirl;
+        magnetizedCount++;
+      }
+    }
+
+    sounds.playPowerup();
+    if (vibrate && vibrate.success) vibrate.success();
+    this.screenShake = Math.max(this.screenShake || 0, 4);
+    if (this.particles) {
+      this.particles.spawnShockwave(orb.x, orb.y, '#00f0ff', 240);
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 180);
+      this.particles.spawnFloatingText(this.player.x, Math.max(60, this.player.y - 42), tSafe('float_magnet_vacuum') || 'MAGNETIC VACUUM!', '#00f0ff', 17);
+    }
+    return magnetizedCount;
+  }
+
+  updateArenaObjects(dt = 1.0) {
+    if (!this.arenaObjects || this.arenaObjects.length === 0) return;
+
+    const h = this.height || 760;
+    for (let i = this.arenaObjects.length - 1; i >= 0; i--) {
+      const obj = this.arenaObjects[i];
+      if (!obj || obj.toRemove) {
+        this.arenaObjects.splice(i, 1);
+        continue;
+      }
+
+      obj.pulse = (obj.pulse || 0) + 0.08 * dt;
+      if (obj.hitFlash > 0) obj.hitFlash = Math.max(0, obj.hitFlash - dt);
+
+      if (obj.type === 'red_plasma_barrel') {
+        obj.y += (obj.vy || 0.85) * dt;
+        obj.x += Math.sin(obj.pulse * 0.6) * 0.25 * dt;
+
+        // Oyuncu mermileri ile çarpışma (vurulup patlatılabilir varil)
+        if (obj.y >= 10 && Array.isArray(this.playerBullets)) {
+          for (let j = this.playerBullets.length - 1; j >= 0; j--) {
+            const b = this.playerBullets[j];
+            if (!b) continue;
+            if (b._hitBarrels && b._hitBarrels.has(obj)) continue;
+            const hitR = obj.radius + Math.max(6, (b.w || 6) * 0.5);
+            const dx = obj.x - b.x;
+            const dy = obj.y - b.y;
+            if (dx * dx + dy * dy < hitR * hitR) {
+              obj.hp -= (b.damage || 6);
+              obj.hitFlash = 6;
+              sounds.playHitmarker();
+              if (this.particles) {
+                this.particles.spawnHitSparks(b.x, b.y, 0, -1, '#ff5500');
+              }
+              const isPiercingBullet = !!(b.piercing || b.isPiercing || (b.pierce && b.pierce > 0));
+              if (!isPiercingBullet) {
+                this.removePlayerBullet(j);
+              } else {
+                if (!b._hitBarrels) b._hitBarrels = new Set();
+                b._hitBarrels.add(obj);
+              }
+              if (obj.hp <= 0) {
+                this.detonatePlasmaBarrel(obj);
+                break;
+              }
+            }
+          }
+        }
+        // Güdümlü füzeler de Kırmızı Plazma Varillerini patlatabilir
+        if (!obj.toRemove && obj.y >= 10 && Array.isArray(this.homingMissiles)) {
+          for (let m = this.homingMissiles.length - 1; m >= 0; m--) {
+            const missile = this.homingMissiles[m];
+            if (!missile || (missile.state && missile.state !== 'active')) continue;
+            const mdx = obj.x - missile.x;
+            const mdy = obj.y - missile.y;
+            const mHitR = obj.radius + 10;
+            if (mdx * mdx + mdy * mdy < mHitR * mHitR) {
+              obj.hp -= (missile.damage || 24);
+              obj.hitFlash = 8;
+              this.homingMissiles.splice(m, 1);
+              if (obj.hp <= 0) {
+                this.detonatePlasmaBarrel(obj);
+                break;
+              }
+            }
+          }
+        }
+      } else if (obj.type === 'magnet_orb') {
+        const dx = this.player.x - obj.x;
+        const dy = this.player.y - obj.y;
+        const dist = Math.hypot(dx, dy);
+        const pullRange = Math.max(120, (this.player.magnetRange || 130) * 1.1);
+        if (dist < pullRange && dist > 1) {
+          const pull = Math.min(7.5, 2.2 + (pullRange - dist) * 0.045);
+          obj.x += (dx / dist) * pull * dt;
+          obj.y += (dy / dist) * pull * dt;
+        } else {
+          obj.y += (obj.vy || 1.05) * dt;
+          obj.x += Math.sin(obj.pulse * 0.9) * 0.55 * dt;
+        }
+        const collectR = obj.radius + (this.player.radius || 16) + 10;
+        if (dist < collectR) {
+          this.triggerMagnetVacuumOrb(obj);
+        }
+      }
+
+      if (obj.toRemove || obj.y > h + 45) {
+        this.arenaObjects.splice(i, 1);
+      }
+    }
+  }
+
+  drawArenaObjects() {
+    if (!this.arenaObjects || this.arenaObjects.length === 0) return;
+
+    for (let i = 0; i < this.arenaObjects.length; i++) {
+      const obj = this.arenaObjects[i];
+      if (!obj || obj.toRemove) continue;
+
+      ctx.save();
+      ctx.translate(obj.x, obj.y);
+
+      if (obj.type === 'red_plasma_barrel') {
+        const r = obj.radius || 18;
+        const pulse = 0.5 + Math.sin(obj.pulse * 2.2) * 0.5;
+        const isFlash = obj.hitFlash > 0;
+
+        // Dış tehlike halesi (saf vektör katman, bulanıklık yok)
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 5 + pulse * 3, 0, Math.PI * 2);
+        ctx.fillStyle = isFlash ? 'rgba(255, 255, 255, 0.35)' : `rgba(255, 42, 60, ${0.14 + pulse * 0.12})`;
+        ctx.fill();
+
+        // Koyu obsidyen varil gövdesi
+        const bw = r * 1.35;
+        const bh = r * 1.65;
+        ctx.fillStyle = isFlash ? '#ffffff' : '#141824';
+        ctx.strokeStyle = isFlash ? '#ffffff' : '#ff2a3c';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(-bw * 0.5, -bh * 0.5, bw, bh, 5);
+        } else {
+          ctx.rect(-bw * 0.5, -bh * 0.5, bw, bh);
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        // Kızıl-turuncu tehlike şeritleri (hazard stripes)
+        if (!isFlash) {
+          ctx.fillStyle = '#ff2a3c';
+          ctx.fillRect(-bw * 0.44, -bh * 0.34, bw * 0.88, 4.5);
+          ctx.fillStyle = '#ff6a00';
+          ctx.fillRect(-bw * 0.44, -bh * 0.08, bw * 0.88, 5);
+          ctx.fillStyle = '#ff2a3c';
+          ctx.fillRect(-bw * 0.44, bh * 0.20, bw * 0.88, 4.5);
+
+          // Parlayan plazma çekirdek göstergesi
+          ctx.beginPath();
+          ctx.arc(0, 0, 4.2 + pulse * 1.1, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffbe0b';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+        }
+
+        // Mini hasar çubuğu (hasar aldıysa)
+        if (obj.hp < obj.maxHp) {
+          const pct = Math.max(0, obj.hp / Math.max(1, obj.maxHp));
+          ctx.fillStyle = 'rgba(7, 11, 25, 0.8)';
+          ctx.fillRect(-14, -bh * 0.5 - 8, 28, 3.5);
+          ctx.fillStyle = '#ff6a00';
+          ctx.fillRect(-14, -bh * 0.5 - 8, 28 * pct, 3.5);
+        }
+      } else if (obj.type === 'magnet_orb') {
+        const r = obj.radius || 16;
+        const pulse = 0.5 + Math.sin(obj.pulse * 2.5) * 0.5;
+
+        // Dış cyan-altın manyetik alan halkaları (saf vektör katman)
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 7 + pulse * 4, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(0, 240, 255, ${0.14 + pulse * 0.10})`;
+        ctx.fill();
+
+        ctx.strokeStyle = '#ffd700';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 2 + pulse * 2, obj.pulse, obj.pulse + Math.PI * 0.75);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 2 + pulse * 2, obj.pulse + Math.PI, obj.pulse + Math.PI * 1.75);
+        ctx.stroke();
+
+        // Koyu çekirdek + parlak cyan-altın merkez
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+        ctx.fillStyle = '#0c1b2e';
+        ctx.fill();
+        ctx.strokeStyle = '#00f0ff';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        // U-mıknatıs sembolü (vektör, sıfır emoji)
+        ctx.strokeStyle = '#ffd700';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 1, 5.5, 0, Math.PI, false);
+        ctx.stroke();
+        ctx.fillStyle = '#00f0ff';
+        ctx.fillRect(-7, -6, 3.2, 7.5);
+        ctx.fillStyle = '#ff2a3c';
+        ctx.fillRect(3.8, -6, 3.2, 7.5);
+      }
+
+      ctx.restore();
+    }
+  }
+
   updateGems(dt = 1.0) {
     const magnetDistance = (this.player.isFever || this.player.vacuumTimer > 0) ? 9999 : this.player.magnetRange;
 
-    // Kristal Havuzunu Sınırla (Maksimum 60 kristal - Fazlalıkları Hyper-Gem olarak birleştir, XP kaybını %100 engelle)
-    if (this.gems.length > 60) {
-      const excess = this.gems.splice(0, this.gems.length - 60);
-      let totalMergedVal = 0;
-      let avgX = 0;
-      let avgY = 0;
-      for (const g of excess) {
-        totalMergedVal += (g.value || 1);
-        avgX += g.x;
-        avgY += g.y;
-        gemPool.release(g);
+    // Kristal Havuzunu Birlestir (80+ miknatislanmamis kristal -> en eski 20'yi tek Hiper-Kristal'de topla, %0 XP kaybi)
+    if (this.gems.length > 80) {
+      const candidates = [];
+      for (let idx = 0; idx < this.gems.length && candidates.length < 20; idx++) {
+        const g = this.gems[idx];
+        if (!g.isMagnetized && !g.toRemove) candidates.push(idx);
       }
-      if (excess.length > 0 && totalMergedVal > 0) {
-        avgX /= excess.length;
-        avgY /= excess.length;
-        this.gems.push(new Gem(avgX, avgY, totalMergedVal));
+      if (candidates.length >= 20) {
+        let totalMergedVal = 0;
+        let avgX = 0;
+        let avgY = 0;
+        for (let k = candidates.length - 1; k >= 0; k--) {
+          const g = this.gems[candidates[k]];
+          totalMergedVal += (g.value || 1);
+          avgX += g.x;
+          avgY += g.y;
+          gemPool.release(g);
+          this.gems.splice(candidates[k], 1);
+        }
+        if (totalMergedVal > 0) {
+          avgX /= candidates.length;
+          avgY /= candidates.length;
+          const hyper = gemPool.acquire(avgX, avgY, totalMergedVal);
+          if (hyper) {
+            hyper.isHyperCrystal = true;
+            hyper.radius = Math.max(hyper.radius || 7, 10);
+            this.gems.push(hyper);
+          }
+        }
       }
     }
 
@@ -19598,11 +25229,15 @@ class Game {
         continue;
       }
 
-      gem.update(this.player.x, this.player.y, magnetDistance, dt, this.height);
+      if (typeof gem.update === 'function') {
+        gem.update(this.player.x, this.player.y, magnetDistance, dt, this.height);
+      }
 
-      // Oyuncuya Ulaşma
-      const dist = Math.hypot(gem.x - this.player.x, gem.y - this.player.y);
-      if (dist < gem.radius + this.player.radius) {
+      // Oyuncuya Ulaşma (Fast squared distance check)
+      const collR = gem.radius + this.player.radius;
+      const gdx = gem.x - this.player.x;
+      const gdy = gem.y - this.player.y;
+      if (Math.abs(gdx) <= collR && Math.abs(gdy) <= collR && (gdx * gdx + gdy * gdy < collR * collR)) {
         this.collectGem(gem, this.player.x, this.player.y);
         gemPool.release(gem);
         this.gems.splice(i, 1);
@@ -19624,15 +25259,19 @@ class Game {
     const gridBottom = this.height;
 
     ctx.save();
-    // 1. Ufuk Çizgisi Radyal Parıltısı
-    const glowGrad = ctx.createRadialGradient(
-      this.width / 2, horizonY, 5,
-      this.width / 2, horizonY, this.width * 0.6
-    );
-    glowGrad.addColorStop(0, 'rgba(0, 240, 255, 0.16)');
-    glowGrad.addColorStop(0.4, 'rgba(255, 0, 119, 0.08)');
-    glowGrad.addColorStop(1, 'transparent');
-    ctx.fillStyle = glowGrad;
+    // 1. Ufuk Çizgisi Radyal Parıltısı (Cached 0-GC Gradient)
+    if (!this._cachedMenuCyberGlow || this._cachedMenuCyberW !== this.width || this._cachedMenuCyberH !== horizonY) {
+      this._cachedMenuCyberGlow = ctx.createRadialGradient(
+        this.width / 2, horizonY, 5,
+        this.width / 2, horizonY, this.width * 0.6
+      );
+      this._cachedMenuCyberGlow.addColorStop(0, 'rgba(0, 240, 255, 0.16)');
+      this._cachedMenuCyberGlow.addColorStop(0.4, 'rgba(255, 0, 119, 0.08)');
+      this._cachedMenuCyberGlow.addColorStop(1, 'transparent');
+      this._cachedMenuCyberW = this.width;
+      this._cachedMenuCyberH = horizonY;
+    }
+    ctx.fillStyle = this._cachedMenuCyberGlow;
     ctx.fillRect(0, horizonY - 40, this.width, gridBottom - horizonY + 40);
 
     // 2. Neon Ufuk Çizgisi
@@ -19698,11 +25337,15 @@ class Game {
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    // Zemin yukarı dikey mavi projeksiyon konisi
-    const beamGrad = ctx.createLinearGradient(cx, haloY, cx, sy - 30);
-    beamGrad.addColorStop(0, 'rgba(0, 240, 255, 0.10)');
-    beamGrad.addColorStop(1, 'transparent');
-    ctx.fillStyle = beamGrad;
+    // Zemin yukarı dikey mavi projeksiyon konisi (Cached 0-GC Gradient)
+    if (!this._cachedMenuBeamGrad || this._cachedMenuBeamHaloY !== haloY || this._cachedMenuBeamSy !== sy) {
+      this._cachedMenuBeamGrad = ctx.createLinearGradient(cx, haloY, cx, sy - 30);
+      this._cachedMenuBeamGrad.addColorStop(0, 'rgba(0, 240, 255, 0.10)');
+      this._cachedMenuBeamGrad.addColorStop(1, 'transparent');
+      this._cachedMenuBeamHaloY = haloY;
+      this._cachedMenuBeamSy = sy;
+    }
+    ctx.fillStyle = this._cachedMenuBeamGrad;
     ctx.beginPath();
     ctx.moveTo(cx - 50, haloY);
     ctx.lineTo(cx - 18, sy - 30);
@@ -19852,7 +25495,112 @@ class Game {
     ctx.restore();
   }
 
+  // Taktiksel Muharebe Hatlarını Çiz
+  drawSingularityVortex(targetCtx, vortex) {
+    const c = targetCtx || ctx;
+    if (!c || !vortex) return null;
+    const rot = (this.frames || 0) * 0.08;
+    const pulse = 1.0 + Math.sin((this.frames || 0) * 0.15) * 0.12;
+    const vRadius = Math.max(22, (vortex.radius || 45) * 0.65 * pulse);
+
+    // 1. Radyal Arka Plan Yıldız & Uzay-Zaman Izgarası Kütleçekimsel Bükülmesi
+    let lensStats = { bentStarsCount: 0, gridRings: 3, radialGeodesics: 8 };
+    if (this.particles && typeof this.particles.drawGravitationalLensing === 'function') {
+      lensStats = this.particles.drawGravitationalLensing(c, vortex.x, vortex.y, vRadius, this.frames || 0);
+    }
+
+    c.save();
+    c.translate(vortex.x, vortex.y);
+
+    // 2. Çok Katmanlı Akresyon Diski & Uzay-Zaman Kırılma Halkaları (Accretion Disk Warp Rings - 0 Allocation)
+    if (!Game._staticWarpRings) {
+      Game._staticWarpRings = [
+        { mult: 1.55, speed: 0.75, span: Math.PI * 1.55, width: 2.2, colorNormal: 'rgba(56, 189, 248, 0.55)', colorNova: 'rgba(168, 85, 247, 0.55)' },
+        { mult: 1.35, speed: 1.0, span: Math.PI * 1.4, width: 3.0, colorNormal: '#38bdf8', colorNova: '#d946ef' },
+        { mult: 1.15, speed: -1.3, span: Math.PI * 1.25, width: 2.2, colorNormal: '#00f0ff', colorNova: '#00f0ff' },
+        { mult: 0.92, speed: 1.65, span: Math.PI * 1.15, width: 1.8, colorNormal: '#ffd700', colorNova: '#ffd700' }
+      ];
+    }
+    const warpRings = Game._staticWarpRings;
+    for (const wr of warpRings) {
+      c.strokeStyle = vortex.isNovaVortex ? wr.colorNova : wr.colorNormal;
+      c.lineWidth = wr.width;
+      c.beginPath();
+      const startA = rot * wr.speed;
+      c.arc(0, 0, vRadius * wr.mult, startA, startA + wr.span);
+      c.stroke();
+    }
+
+    // 3. İçe Bükülen Foton Işık Hüzmeleri (Inward-Curving Light Rays)
+    const rayCount = 8;
+    for (let i = 0; i < rayCount; i++) {
+      const baseAngle = (i * Math.PI * 2 / rayCount) - rot * 1.15;
+      const startR = vRadius * 1.75;
+      const midR = vRadius * 1.05;
+      const endR = vRadius * 0.62;
+      const sx = Math.cos(baseAngle) * startR;
+      const sy = Math.sin(baseAngle) * startR;
+      const cx = Math.cos(baseAngle + 0.55) * midR;
+      const cy = Math.sin(baseAngle + 0.55) * midR;
+      const ex = Math.cos(baseAngle + 1.05) * endR;
+      const ey = Math.sin(baseAngle + 1.05) * endR;
+
+      c.strokeStyle = (i % 2 === 0) ? 'rgba(0, 240, 255, 0.72)' : 'rgba(217, 70, 239, 0.72)';
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(sx, sy);
+      if (typeof c.quadraticCurveTo === 'function') {
+        c.quadraticCurveTo(cx, cy, ex, ey);
+      } else {
+        c.lineTo(ex, ey);
+      }
+      c.stroke();
+    }
+
+    // 4. Olay Ufku Kırılma Aurası
+    c.fillStyle = vortex.isNovaVortex ? 'rgba(217, 70, 239, 0.28)' : 'rgba(56, 189, 248, 0.24)';
+    c.beginPath();
+    c.arc(0, 0, vRadius, 0, Math.PI * 2);
+    c.fill();
+
+    // 5. Olay Ufku Karanlık Çekirdeği & Kromatik Kenar Parıltısı (Event Horizon Dark Core + Chromatic Rim Glow)
+    const coreR = vRadius * 0.65;
+    c.fillStyle = '#030816';
+    c.beginPath();
+    c.arc(0, 0, coreR, 0, Math.PI * 2);
+    c.fill();
+
+    // Kromatik Sapma Kenar Halkaları (Cyan + Magenta + Beyaz Foton Çemberi)
+    c.strokeStyle = 'rgba(0, 240, 255, 0.85)';
+    c.lineWidth = 2.2;
+    c.beginPath();
+    c.arc(-1.2, -0.8, coreR * 1.03, 0, Math.PI * 2);
+    c.stroke();
+
+    c.strokeStyle = 'rgba(255, 0, 85, 0.82)';
+    c.lineWidth = 2.0;
+    c.beginPath();
+    c.arc(1.2, 0.8, coreR * 1.03, 0, Math.PI * 2);
+    c.stroke();
+
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.arc(0, 0, coreR, 0, Math.PI * 2);
+    c.stroke();
+
+    c.restore();
+    return {
+      ...lensStats,
+      accretionWarpRings: warpRings.length,
+      inwardLightRays: rayCount,
+      chromaticRimLayers: 3,
+      eventHorizonRadius: coreR
+    };
+  }
+
   drawTacticalZones() {
+
     if (!this.zoneLineFlashTimer || this.zoneLineFlashTimer <= 0) return;
     const alpha = Math.min(1, this.zoneLineFlashTimer / 35);
     const y = Math.round(this.height * 0.70);
@@ -19879,29 +25627,35 @@ class Game {
 
   // === ÇİZİM MOTORU (RENDER) ===
   draw() {
-    const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2.5);
+    const isLowCore = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+    const maxDpr = isLowCore ? 1.25 : 1.5;
+    const dpr = this.dpr || Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, maxDpr);
     if (ctx.resetTransform) ctx.resetTransform();
     else ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.scale(dpr, dpr);
     ctx.imageSmoothingEnabled = false;
 
-    // 1. Ekranı tamamen temizle ve zemin rengiyle doldur (kenar bozulmalarını ve iz kalmasını önler)
-    ctx.clearRect(0, 0, this.width, this.height);
+    // 1. Zemin rengiyle tamamen doldur (opak fillRect oncesi gereksiz clearRect kaldirildi)
     ctx.fillStyle = this.particles.bgBase || '#070B19';
     ctx.fillRect(-60, -60, this.width + 120, this.height + 120);
 
     ctx.save();
 
-    // Ekran Sarsıntısı (Screen Shake - Pixel-Snapped Tam Sayı Sarsıntı)
-    if (this.screenShake > 0) {
-      const shakeAmt = Math.min(10, this.screenShake * 0.65);
-      const shakeX = Math.round((Math.random() - 0.5) * shakeAmt);
-      const shakeY = Math.round((Math.random() - 0.5) * shakeAmt);
+    // Ekran Sarsıntısı (Screen Shake - Yönlü Darbe + Pixel-Snapped Tam Sayı Sarsıntı)
+    if (this.screenShake > 0 || this.shakeOffsetX || this.shakeOffsetY) {
+      const shakeAmt = this.screenShake > 0 ? Math.min(10, this.screenShake * 0.65) : 0;
+      const shakeX = Math.round((Math.random() - 0.5) * shakeAmt + (this.shakeOffsetX || 0));
+      const shakeY = Math.round((Math.random() - 0.5) * shakeAmt + (this.shakeOffsetY || 0));
       ctx.translate(shakeX, shakeY);
     }
 
     // Yıldızlar, Nebulalar, Sektör Közleri & Efektler
-    this.particles.render(ctx);
+    // Zemin katmani: Yildizlar, nebulalar ve derin uzay arka plani (L0)
+    if (typeof this.particles.renderBackground === 'function') {
+      this.particles.renderBackground(ctx);
+    } else {
+      this.particles.render(ctx);
+    }
 
     // Ana Menü Ekranı: Canlı Siber Izgara ve Fırlatma Vitrini
     if (this.state === 'MENU') {
@@ -19921,22 +25675,26 @@ class Game {
       if (!gem.toRemove) gem.draw(ctx);
     }
 
-    // Karadelik Girdapları (Vortices) — Temiz Retro Neon Çember
+    // Karadelik Girdapları (Vortices) — Uzay-Zaman Kütleçekimsel Merceklenme & Olay Ufku
     if (this.vortices && this.vortices.length > 0) {
+      let totalBentStars = 0;
       for (let vortex of this.vortices) {
-        ctx.save();
-        ctx.strokeStyle = '#d946ef';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(vortex.x, vortex.y, 16, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillStyle = '#f0abfc';
-        ctx.beginPath();
-        ctx.arc(vortex.x, vortex.y, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        const stats = this.drawSingularityVortex(ctx, vortex);
+        if (stats && typeof stats.bentStarsCount === 'number') {
+          totalBentStars += stats.bentStarsCount;
+        }
       }
+      this.lastVortexRenderStats = {
+        renderedCount: this.vortices.length,
+        accretionWarpRings: 4,
+        inwardLightRays: 8,
+        chromaticRimLayers: 3,
+        bentStarsCount: totalBentStars,
+        hasEventHorizonCore: true
+      };
     }
+
+
 
     // Tehlike Uyarılarını Çiz (Kullanıcı İsteği: Lazer ve Güdümlü Füze uyarıları tamamen farklı olsun)
     for (let tel of this.telegraphs) {
@@ -20051,14 +25809,12 @@ class Game {
       p.draw(ctx);
     }
 
+    // Arena Etkileşimli Objeleri (Kırmızı Plazma Varilleri & Mıknatıs Vakum Küreleri)
+    this.drawArenaObjects();
+
     // Altın Uzay Sandıklarını Çiz
     for (let chest of this.luckyChests) {
       chest.draw(ctx);
-    }
-
-    // Düşman Mermilerini Çiz
-    for (let ep of this.enemyProjectiles) {
-      ep.draw(ctx);
     }
 
     // İkili Lazer Bağı Dronları (Tether Drone) Hatlarını Çiz
@@ -20069,11 +25825,41 @@ class Game {
       enemy.draw(ctx);
     }
 
+    // Yan Kenar Sürü Giriş Telegrafları (Kıskaç ve yan filo için ekran kenarı uyarı okları - 0 shadowBlur, zamanlayıcı update(dt)'de ilerler)
+    if (Array.isArray(this.sideEntryTelegraphs) && this.sideEntryTelegraphs.length > 0) {
+      for (let ti = 0; ti < this.sideEntryTelegraphs.length; ti++) {
+        const tel = this.sideEntryTelegraphs[ti];
+        if (!tel || tel.timer <= 0) continue;
+        const prog = tel.timer / (tel.maxTimer || 75);
+        const pulse = 0.45 + 0.55 * Math.abs(Math.sin(tel.timer * 0.28));
+        const alpha = Math.min(0.9, prog * 1.4) * pulse;
+        const isLeft = tel.side === 'left';
+        const baseX = isLeft ? 12 : ((this.width || 420) - 12);
+        const dir = isLeft ? 1 : -1;
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 0, 119, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = 2.6;
+        for (let c = 0; c < 2; c++) {
+          const cx = baseX + dir * (c * 9);
+          ctx.beginPath();
+          ctx.moveTo(cx - dir * 5, tel.y - 10);
+          ctx.lineTo(cx + dir * 4, tel.y);
+          ctx.lineTo(cx - dir * 5, tel.y + 10);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
     // Süpernova Plazma Havuzlarını ve Kürelerini Çiz
     this.drawSupernovaEffects();
 
     // Kıyamet Tesla Matrisi Lazer Ağı Çiz
     this.drawTeslaMatrix();
+    this.drawProximityMines();
+    this.drawThermalFocusBeam();
+    this.drawSpecialZonesAndDecoys();
+
 
     // Oyuncu Mermilerini Çiz
     this.drawPlayerBullets();
@@ -20089,6 +25875,14 @@ class Game {
       this.drawOrbitalSaws();
       this.drawCompanionDrone();
       this.drawDeathTelemetry();
+    }
+
+    // L4 (EN UST OYUN KATMANI): Dusman Mermileri & On Plan Patlama/Hasar Sayilari (asla gizlenmez)
+    for (let ep of this.enemyProjectiles) {
+      ep.draw(ctx);
+    }
+    if (typeof this.particles.renderForeground === 'function') {
+      this.particles.renderForeground(ctx);
     }
 
     // Overdrive / Süper Güç Barı
@@ -20123,25 +25917,31 @@ class Game {
 
     // === VİNYET / DOĞAL HASAR VE KRİTİK CAN KENAR EFEKTİ (SARI/KIRMIZI KÖŞE FLAŞLARI KALDIRILDI) ===
     if (this.state === 'PLAYING') {
-      const isCriticalHp = this.player && (this.player.hp / Math.max(1, this.player.maxHp)) <= 0.20;
+      const hpRatio = this.player ? (this.player.hp / Math.max(1, this.player.maxHp)) : 1;
+      const isCriticalHp = this.player && hpRatio <= 0.30;
       const isDamaged = (this.damageFlash || 0) > 0.04;
 
       if (isCriticalHp || isDamaged) {
         ctx.save();
         const pulse = 0.5 + Math.sin((this.frames || 0) * 0.08) * 0.5;
-        const edgeColor = 'rgba(255, 0, 45, ';
-        const maxAlpha = isDamaged ? Math.min(0.32, (this.damageFlash || 0) * 0.45) : (0.12 + pulse * 0.06);
-
-        const radius = Math.max(this.width, this.height) * 0.72;
-        const grad = ctx.createRadialGradient(
-          this.width / 2, this.height / 2, Math.min(this.width, this.height) * 0.40,
-          this.width / 2, this.height / 2, radius
-        );
-        grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-        grad.addColorStop(0.72, 'rgba(0, 0, 0, 0)');
-        grad.addColorStop(1, `${edgeColor}${maxAlpha.toFixed(3)})`);
-
-        ctx.fillStyle = grad;
+        const dangerScale = isCriticalHp ? Math.min(1, (0.30 - hpRatio) / 0.25 + 0.35) : 0;
+        const maxAlpha = isDamaged ? Math.min(0.34, (this.damageFlash || 0) * 0.45) : ((0.10 + pulse * 0.10) * dangerScale);
+        const vigKey = `${this.width}x${this.height}`;
+        if (!this._cachedDamageVignetteGrad || this._cachedDamageVignetteKey !== vigKey || this._cachedDamageVignetteCtx !== ctx) {
+          const radius = Math.max(this.width, this.height) * 0.72;
+          const grad = ctx.createRadialGradient(
+            this.width / 2, this.height / 2, Math.min(this.width, this.height) * 0.40,
+            this.width / 2, this.height / 2, radius
+          );
+          grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+          grad.addColorStop(0.72, 'rgba(0, 0, 0, 0)');
+          grad.addColorStop(1, 'rgba(255, 0, 45, 1)');
+          this._cachedDamageVignetteGrad = grad;
+          this._cachedDamageVignetteKey = vigKey;
+          this._cachedDamageVignetteCtx = ctx;
+        }
+        ctx.globalAlpha = maxAlpha;
+        ctx.fillStyle = this._cachedDamageVignetteGrad;
         ctx.fillRect(0, 0, this.width, this.height);
         ctx.restore();
       }
@@ -20188,6 +25988,7 @@ class Game {
     // Canlı Kozmik Lig Rakip Takip Çubuğu (Live Rival Progress Bar)
     if (this.state === 'PLAYING' && !this.isTestFlight) {
       this.drawRivalTracker(ctx);
+      this.drawFtueGuide(ctx);
     }
 
     // Boss Ölüm Sinematik Beyaz Parlaması
@@ -20210,13 +26011,20 @@ class Game {
     // Graze (Sıyırma) Siyan Periferik Flaş / Vinyet
     if (this.grazePulse > 0) {
       ctx.save();
-      const grad = ctx.createRadialGradient(
-        this.width / 2, this.height / 2, Math.min(this.width, this.height) * 0.35,
-        this.width / 2, this.height / 2, Math.max(this.width, this.height) * 0.65
-      );
-      grad.addColorStop(0, 'rgba(0, 240, 255, 0)');
-      grad.addColorStop(1, `rgba(0, 240, 255, ${this.grazePulse * 0.35})`);
-      ctx.fillStyle = grad;
+      const vigKey = `${this.width}x${this.height}`;
+      if (!this._cachedGrazeVignetteGrad || this._cachedGrazeVignetteKey !== vigKey || this._cachedGrazeVignetteCtx !== ctx) {
+        const grad = ctx.createRadialGradient(
+          this.width / 2, this.height / 2, Math.min(this.width, this.height) * 0.35,
+          this.width / 2, this.height / 2, Math.max(this.width, this.height) * 0.65
+        );
+        grad.addColorStop(0, 'rgba(0, 240, 255, 0)');
+        grad.addColorStop(1, 'rgba(0, 240, 255, 1)');
+        this._cachedGrazeVignetteGrad = grad;
+        this._cachedGrazeVignetteKey = vigKey;
+        this._cachedGrazeVignetteCtx = ctx;
+      }
+      ctx.globalAlpha = Math.min(1, this.grazePulse * 0.35);
+      ctx.fillStyle = this._cachedGrazeVignetteGrad;
       ctx.fillRect(0, 0, this.width, this.height);
       ctx.restore();
     }
@@ -20278,8 +26086,9 @@ class Game {
     ctx.font = '800 9.5px "Rajdhani", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
+    const passedWord = tSafe('hud_rank_passed') || (getCurrentLanguage() === 'tr-TR' ? 'GEÇİLDİ!' : 'PASSED!');
     const labelText = isCelebratingPass
-      ? `★ #${cache.passedRank} GEÇİLDİ!`
+      ? `#${cache.passedRank} ${passedWord}`
       : `#${cache.rivalRank} ${cache.rivalName} -${diff}`;
     ctx.fillText(labelText, x + 6, y + 5);
 
@@ -20369,7 +26178,9 @@ class Game {
 
   drawTetherBeams() {
     if (!this.enemies || this.enemies.length === 0) return;
-    const drawnPairs = new Set();
+    if (!this._drawnTetherPairs) this._drawnTetherPairs = new Set();
+    this._drawnTetherPairs.clear();
+    const drawnPairs = this._drawnTetherPairs;
     for (let enemy of this.enemies) {
       if (enemy.isTetherDrone && enemy.tetherPartner && !enemy.toRemove && !enemy.tetherPartner.toRemove && enemy.hp > 0 && enemy.tetherPartner.hp > 0) {
         const p = enemy.tetherPartner;
@@ -20413,6 +26224,57 @@ class Game {
         ctx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
         ctx.restore();
       }
+    }
+  }
+
+  drawSpecialZonesAndDecoys() {
+    if (!ctx) return;
+    if (this.acidSpores && this.acidSpores.length > 0) {
+      ctx.save();
+      for (const spore of this.acidSpores) {
+        const alpha = Math.min(0.40, (spore.timer / 120) * 0.40);
+        ctx.fillStyle = `rgba(5, 255, 161, ${alpha * 0.35})`;
+        ctx.strokeStyle = `rgba(5, 255, 161, ${alpha * 0.9})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(spore.x, spore.y, spore.radius || 44, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (this.fireZones && this.fireZones.length > 0) {
+      ctx.save();
+      for (const zone of this.fireZones) {
+        const alpha = Math.min(0.50, (zone.timer / 90) * 0.50);
+        ctx.fillStyle = `rgba(255, 215, 0, ${alpha * 0.3})`;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.85})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(zone.x, zone.y, zone.radius || 55, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (this.spectralDecoy && this.spectralDecoy.timer > 0) {
+      ctx.save();
+      ctx.translate(this.spectralDecoy.x, this.spectralDecoy.y);
+      const alpha = Math.min(0.75, (this.spectralDecoy.timer / 60) * 0.75);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "rgba(0, 229, 255, 0.45)";
+      ctx.strokeStyle = "#e0f7fa";
+      ctx.lineWidth = 2;
+      const r = 16;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.5);
+      ctx.lineTo(r * 1.2, r * 1.2);
+      ctx.lineTo(0, r * 0.7);
+      ctx.lineTo(-r * 1.2, r * 1.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -20612,7 +26474,8 @@ class Game {
       // SİBERPUNK: Zaman Bükücü 6'lı Hiper Plazma Mızrağı (Hexa Chrono Spears)
       this.slowMoTimer = Math.max(this.slowMoTimer || 0, 6);
       for (let angle of [-0.30, -0.18, -0.06, 0.06, 0.18, 0.30]) {
-        this.playerBullets.push({
+        this.spawnPlayerBullet({
+          fromPlayer: true,
           x: this.player.x,
           y: this.player.y - 14,
           vx: Math.sin(angle) * 17,
@@ -20631,7 +26494,8 @@ class Game {
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ff5500', 150);
       for (let a = 0; a < 8; a++) {
         const ang = (a * Math.PI / 4);
-        this.playerBullets.push({
+        this.spawnPlayerBullet({
+          fromPlayer: true,
           x: this.player.x,
           y: this.player.y,
           vx: Math.cos(ang) * 11,
@@ -20658,7 +26522,8 @@ class Game {
       // ZEHİR NEON: 10 Yöne Asit Plazma Fırtınası (Radial Piercing Bio-Spores)
       for (let a = 0; a < 10; a++) {
         const ang = (a * Math.PI * 2 / 10) + (Math.random() - 0.5) * 0.12;
-        this.playerBullets.push({
+        this.spawnPlayerBullet({
+          fromPlayer: true,
           x: this.player.x,
           y: this.player.y,
           vx: Math.cos(ang) * 10.5,
@@ -20707,7 +26572,8 @@ class Game {
       this.slowMoTimer = Math.max(this.slowMoTimer || 0, 34);
       sounds.playLevelUp();
       for (let angle of [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36]) {
-        this.playerBullets.push({
+        this.spawnPlayerBullet({
+          fromPlayer: true,
           x: this.player.x,
           y: this.player.y - 18,
           vx: Math.sin(angle) * 20,
@@ -20725,7 +26591,27 @@ class Game {
   }
 
   drawPlayerAfterimages() {
-    return;
+    if (!ctx || !this.player || !this.player.afterimages || this.player.afterimages.length === 0) return;
+    ctx.save();
+    for (const ai of this.player.afterimages) {
+      if (!ai || ai.alpha <= 0) continue;
+      ctx.save();
+      ctx.translate(ai.x, ai.y);
+      if (ai.tilt) ctx.rotate(ai.tilt);
+      const col = ai.color || '#00f0ff';
+      const a = Math.max(0, Math.min(1, ai.alpha * 0.7));
+      // Dış hafif neon aura (Sıfır shadowBlur, 60fps)
+      ctx.globalAlpha = a * 0.35;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 3.6;
+      ctx.strokeRect(-13, -13, 26, 26);
+      // Keskin iç kontur
+      ctx.globalAlpha = a;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(-12, -12, 24, 24);
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   // Parmak Görüşünü Kapatmayan Dinamik Nişan Kılavuzu & Reticle
@@ -20752,18 +26638,23 @@ class Game {
     ctx.restore();
   }
 
-  // Kriyojenik / Buzul Taşı Dondurma Efekti (Kenar Buzul Aurası)
+  // Kriyojenik / Buzul Taşı Dondurma Efekti (Kenar Buzul Aurası - Cached 0-GC Gradient)
   drawCryoFrostVignette() {
     if (!this.player || !(this.player.cryoSlowTimer > 0)) return;
     ctx.save();
     const alpha = Math.min(0.38, (this.player.cryoSlowTimer / 75) * 0.38);
-    const grad = ctx.createRadialGradient(
-      this.width / 2, this.height / 2, this.width * 0.35,
-      this.width / 2, this.height / 2, this.width * 0.75
-    );
-    grad.addColorStop(0, 'rgba(56, 189, 248, 0)');
-    grad.addColorStop(1, `rgba(56, 189, 248, ${alpha})`);
-    ctx.fillStyle = grad;
+    if (!this._cachedFrostGrad || this._cachedFrostW !== this.width || this._cachedFrostH !== this.height) {
+      this._cachedFrostGrad = ctx.createRadialGradient(
+        this.width / 2, this.height / 2, this.width * 0.35,
+        this.width / 2, this.height / 2, this.width * 0.75
+      );
+      this._cachedFrostGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+      this._cachedFrostGrad.addColorStop(1, 'rgba(56, 189, 248, 0.38)');
+      this._cachedFrostW = this.width;
+      this._cachedFrostH = this.height;
+    }
+    ctx.globalAlpha = alpha / 0.38;
+    ctx.fillStyle = this._cachedFrostGrad;
     ctx.fillRect(0, 0, this.width, this.height);
     ctx.restore();
   }
@@ -20837,6 +26728,11 @@ class Game {
     ctx.save();
     ctx.translate(this.player.x, this.player.y);
     ctx.rotate(this.player.tilt);
+    const sx = this.player.squashX || 1;
+    const sy = this.player.squashY || 1;
+    if (sx !== 1 || sy !== 1) {
+      ctx.scale(sx, sy);
+    }
     if (this.deathPop > 0) {
       const maxPop = this.deathPopMax || 36;
       const swell = 1 + (1 - this.deathPop / maxPop) * 0.6;
@@ -20875,20 +26771,21 @@ class Game {
     const secondaryColor = this.player.isFever ? '#ffffff' : skin.secondary;
     const cockpitColor = this.player.isFever ? '#ffffff' : skin.cockpit;
 
-    // Overcharge / Hyper-Start Overdrive Aurası (Dual Cyan & Mor Gradyan ve Şok Halkaları)
+    // Overcharge / Hyper-Start Overdrive Aurası (Dual Cyan & Mor Gradyan ve Şok Halkaları - 0 GC)
     if (this.player.overchargeTimer > 0) {
       ctx.save();
       const pulse1 = Math.sin(this.gameTime * 15) * 3;
       const pulse2 = Math.cos(this.gameTime * 18) * 3;
 
-      // Çift renkli radyal aura
-      const auraGrad = ctx.createRadialGradient(0, 0, r * 0.6, 0, 0, r + 16 + pulse1);
-      auraGrad.addColorStop(0, 'rgba(0, 240, 255, 0.15)');
-      auraGrad.addColorStop(0.6, 'rgba(191, 90, 242, 0.25)');
-      auraGrad.addColorStop(1, 'rgba(191, 90, 242, 0)');
-      ctx.fillStyle = auraGrad;
+      // Çift renkli radyal aura (0 per-frame heap gradient allocation)
+      ctx.fillStyle = 'rgba(0, 240, 255, 0.12)';
       ctx.beginPath();
       ctx.arc(0, 0, r + 18 + pulse1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(191, 90, 242, 0.18)';
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 10 + pulse1 * 0.5, 0, Math.PI * 2);
       ctx.fill();
 
       // Dış siyan şok halkası
@@ -20924,13 +26821,9 @@ class Game {
       const auraAlpha = Math.min(1.0, this.player.elementalAuraTimer / 45);
       ctx.globalAlpha = auraAlpha;
 
-      // Volumetrik iç parlama
+      // Volumetrik iç parlama (0 per-frame heap gradient allocation)
       const runicR = r + 20 + Math.sin((this.frames || 0) * 0.12) * 2;
-      const auraGrad = ctx.createRadialGradient(0, 0, r * 0.5, 0, 0, runicR);
-      auraGrad.addColorStop(0, auraColor + '22');
-      auraGrad.addColorStop(0.7, auraColor + '44');
-      auraGrad.addColorStop(1, auraColor + '00');
-      ctx.fillStyle = auraGrad;
+      ctx.fillStyle = auraColor + '22';
       ctx.beginPath();
       ctx.arc(0, 0, runicR, 0, Math.PI * 2);
       ctx.fill();
@@ -20988,10 +26881,12 @@ class Game {
       baseFlame = `hsl(${((this.frames || 0) * 10) % 360}, 100%, 65%)`;
     }
     let thrusterColor = baseFlame;
-    if (this.player.combatZone === 'front') {
-      thrusterColor = '#38bdf8';
-    } else if (this.player.combatZone === 'rear') {
-      thrusterColor = '#ff0055';
+    if (!activeTrail || activeTrail.id === 'default') {
+      if (this.player.combatZone === 'front') {
+        thrusterColor = '#38bdf8';
+      } else if (this.player.combatZone === 'rear') {
+        thrusterColor = '#ff0055';
+      }
     }
     ctx.fillStyle = thrusterColor;
     ctx.fillRect(-8, r * 0.8, 3, 3);
@@ -21006,16 +26901,18 @@ class Game {
     ctx.fillStyle = thrusterColor;
 
     if (isOvercharge) {
-      // Overdrive sırasında çok katmanlı siyan/mor gradyan alev geometrisi ve şok halkaları
-      const leftGrad = ctx.createLinearGradient(-6.5, r * 0.85, -6.5, r * 0.85 + flameLen);
-      leftGrad.addColorStop(0, '#00f0ff');
-      leftGrad.addColorStop(0.5, '#bf5af2');
-      leftGrad.addColorStop(1, 'rgba(191, 90, 242, 0)');
-
-      const rightGrad = ctx.createLinearGradient(6.5, r * 0.85, 6.5, r * 0.85 + flameLen);
-      rightGrad.addColorStop(0, '#00f0ff');
-      rightGrad.addColorStop(0.5, '#bf5af2');
-      rightGrad.addColorStop(1, 'rgba(191, 90, 242, 0)');
+      // Overdrive sırasında çok katmanlı siyan/mor gradyan alev geometrisi (önbellekli 0-GC dikey gradyan)
+      if (!this._cachedOverchargeFlameGrad || this._cachedOverchargeFlameR !== r || this._cachedOverchargeFlameCtx !== ctx) {
+        const fg = ctx.createLinearGradient(0, r * 0.85, 0, r * 0.85 + baseFlameLen);
+        fg.addColorStop(0, '#00f0ff');
+        fg.addColorStop(0.5, '#bf5af2');
+        fg.addColorStop(1, 'rgba(191, 90, 242, 0)');
+        this._cachedOverchargeFlameGrad = fg;
+        this._cachedOverchargeFlameR = r;
+        this._cachedOverchargeFlameCtx = ctx;
+      }
+      const leftGrad = this._cachedOverchargeFlameGrad;
+      const rightGrad = this._cachedOverchargeFlameGrad;
 
       // Sol itki alevi (Geniş plazma alevi)
       ctx.fillStyle = leftGrad;
@@ -21122,11 +27019,16 @@ class Game {
 
     // 4. Ana Gemi Gövdesi ve Kanat Yapısı (Yüksek Kontrastlı, Net ve Kusursuz Görsel)
     ctx.save();
-    const bodyGrad = ctx.createLinearGradient(0, -r * 1.55, 0, r * 1.05);
-    bodyGrad.addColorStop(0, '#1e293b'); // Koyu titanyum gri
-    bodyGrad.addColorStop(0.5, '#0f172a'); // Derin metalik donanma mavisi
-    bodyGrad.addColorStop(1, '#1e293b');
-    ctx.fillStyle = bodyGrad;
+    if (!this._cachedShipBodyGrad || this._cachedShipBodyGradR !== r || this._cachedShipBodyGradCtx !== ctx) {
+      const bg = ctx.createLinearGradient(0, -r * 1.55, 0, r * 1.05);
+      bg.addColorStop(0, '#1e293b'); // Koyu titanyum gri
+      bg.addColorStop(0.5, '#0f172a'); // Derin metalik donanma mavisi
+      bg.addColorStop(1, '#1e293b');
+      this._cachedShipBodyGrad = bg;
+      this._cachedShipBodyGradR = r;
+      this._cachedShipBodyGradCtx = ctx;
+    }
+    ctx.fillStyle = this._cachedShipBodyGrad;
     ctx.strokeStyle = primaryColor;
     ctx.lineWidth = 2.6;
 
@@ -21469,17 +27371,19 @@ class Game {
     }
 
     // === MİMARİ MİKRO-KAÇINMA ÇEKİRDEK NOKTASI (HITBOX CORE DOT) ===
-    // Yoğun mermi cehennemi ve micro-dodging anlarında oyuncunun gerçek merkezini net gösteren parlak çekirdek
+    // Yoğun mermi cehennemi ve micro-dodging anlarında oyuncunun gerçek merkezini net gösteren parlak çekirdek (0 shadowBlur, 60fps)
     ctx.save();
-    ctx.shadowColor = '#00f0ff';
-    ctx.shadowBlur = 10;
+    ctx.fillStyle = 'rgba(0, 240, 255, 0.35)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 6.0, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.fillStyle = '#00f0ff';
     ctx.beginPath();
     ctx.arc(0, 0, 4.0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
-    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.arc(0, 0, 2.0, 0, Math.PI * 2);
     ctx.fill();
@@ -21545,58 +27449,240 @@ class Game {
 
       ctx.save();
       ctx.translate(dx, dy);
-      ctx.fillStyle = dColor;
-      ctx.shadowColor = dColor;
-      ctx.shadowBlur = 8;
+      ctx.rotate(angle + Math.PI / 2);
+
+      // Tactical obsidian interceptor pod matching fleet hull DNA (0 shadowBlur, 60fps)
+      ctx.fillStyle = '#0b1120';
+      ctx.strokeStyle = dColor;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+      ctx.moveTo(0, -7.5);
+      ctx.lineTo(5.8, 1.5);
+      ctx.lineTo(3.2, 6.0);
+      ctx.lineTo(0, 3.6);
+      ctx.lineTo(-3.2, 6.0);
+      ctx.lineTo(-5.8, 1.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner cockpit trim & pinpoint white core
+      ctx.fillStyle = dColor;
+      ctx.beginPath();
+      ctx.arc(0, -1.2, 2.2, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#ffffff';
-      ctx.shadowBlur = 0;
       ctx.beginPath();
-      ctx.arc(0, 0, 2, 0, Math.PI * 2);
+      ctx.arc(0, -1.2, 1.0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
     ctx.restore();
   }
 
-  drawOrbitalSaws() {
-    if (!this.player.evolutions || !this.player.evolutions.orbitalSaws) return;
+  drawProximityMines() {
+    if (!Array.isArray(this.proximityMines) || this.proximityMines.length === 0) return;
     ctx.save();
-    const sawDist = 72;
-    for (let s = 0; s < 2; s++) {
-      const ang = (this.sawAngle || 0) + s * Math.PI;
+    for (const mine of this.proximityMines) {
+      if (!mine || mine.detonated) continue;
+      const color = mine.isSingularity ? '#d946ef' : (mine.isNano ? '#05ffa1' : '#ff3366');
+      const pulse = Math.sin(mine.pulse || 0);
+      const r = (mine.radius || 10) + pulse * 1.2;
+      ctx.save();
+      ctx.translate(mine.x, mine.y);
+
+      // Subtle low-alpha proximity sensor perimeter
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.24 + pulse * 0.08;
+      ctx.lineWidth = 1.2;
+      if (ctx.setLineDash) ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, mine.triggerRadius || 46, 0, Math.PI * 2);
+      ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+
+      // 4 armored stabilizer prongs matching ship obsidian hull
+      ctx.rotate((this.frames || 0) * 0.02);
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.rotate((i * Math.PI) / 2);
+        ctx.fillRect(-2, -r - 4, 4, 5);
+        ctx.strokeRect(-2, -r - 4, 4, 5);
+        ctx.restore();
+      }
+
+      // Octagonal tactical hull chassis
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 + Math.PI / 8;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#0b1120';
+      ctx.fill();
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Armed neon ring + pinpoint white core
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.8 + pulse * 0.6, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.3, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  drawThermalFocusBeam() {
+    const beam = this.activeThermalBeam;
+    if (!beam || !beam.target || beam.target.hp <= 0 || beam.target.toRemove) return;
+    ctx.save();
+    const outerColor = beam.isPrism ? '#00f0ff' : (beam.isInferno ? '#ff1744' : '#ff5500');
+    const coreColor = beam.isPrism ? '#e0f2fe' : '#ffe600';
+    const widthScale = Math.min(1.9, beam.rampMult || 1.0);
+    const pulse = 0.85 + Math.sin((this.frames || 0) * 0.45) * 0.15;
+
+    ctx.lineCap = 'round';
+    // Translucent outer plasma sheath
+    ctx.globalAlpha = 0.28;
+    ctx.strokeStyle = outerColor;
+    ctx.lineWidth = (7.5 + (beam.level || 1) * 1.1) * widthScale * pulse;
+    ctx.beginPath();
+    ctx.moveTo(beam.x1, beam.y1);
+    ctx.lineTo(beam.x2, beam.y2);
+    ctx.stroke();
+
+    // Primary focused energy beam
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = outerColor;
+    ctx.lineWidth = (3.2 + (beam.level || 1) * 0.6) * widthScale;
+    ctx.beginPath();
+    ctx.moveTo(beam.x1, beam.y1);
+    ctx.lineTo(beam.x2, beam.y2);
+    ctx.stroke();
+
+    // Incandescent core
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = coreColor;
+    ctx.lineWidth = 1.5 * widthScale;
+    ctx.beginPath();
+    ctx.moveTo(beam.x1, beam.y1);
+    ctx.lineTo(beam.x2, beam.y2);
+    ctx.stroke();
+
+    // Emitter muzzle flare & target burn impact ring
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(beam.x1, beam.y1, 3.2 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = outerColor;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(beam.x2, beam.y2, 6.5 * widthScale * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(beam.x2, beam.y2, 3.0 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (Array.isArray(beam.refractions)) {
+      ctx.strokeStyle = '#00f0ff';
+      ctx.lineWidth = 2.0;
+      for (const ref of beam.refractions) {
+        ctx.beginPath();
+        ctx.moveTo(beam.x2, beam.y2);
+        ctx.lineTo(ref.x, ref.y);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  drawOrbitalSaws() {
+    const upg = (this.player && this.player.upgrades) || {};
+    const evo = (this.player && this.player.evolutions) || {};
+    const hasSaws = (upg.plasmaSaw || 0) > 0 || evo.orbitalSaws || evo.voidSaw || evo.solarVortexSaw;
+    if (!hasSaws) return;
+    ctx.save();
+    const sawLvl = Math.max(upg.plasmaSaw || 0, (evo.orbitalSaws || evo.voidSaw || evo.solarVortexSaw) ? 4 : 1);
+    const isVoidSaw = !!evo.voidSaw;
+    const isSolarSaw = !!evo.solarVortexSaw;
+    const sawCount = (isVoidSaw || isSolarSaw) ? 4 : (evo.orbitalSaws && !(upg.plasmaSaw > 0) ? 2 : (1 + sawLvl));
+    const sawDist = isSolarSaw ? 84 : 72;
+    const edgeColor = isVoidSaw ? '#c084fc' : (isSolarSaw ? '#ffbe0b' : '#00f0ff');
+    const accentColor = isVoidSaw ? '#a855f7' : (isSolarSaw ? '#ff5500' : '#38bdf8');
+
+    // Subtle orbital guide track matching ship HUD aesthetic
+    ctx.strokeStyle = edgeColor;
+    ctx.globalAlpha = 0.14;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(this.player.x, this.player.y, sawDist, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    for (let s = 0; s < sawCount; s++) {
+      const ang = (this.sawAngle || 0) + (s * Math.PI * 2) / sawCount;
       const sx = this.player.x + Math.cos(ang) * sawDist;
       const sy = this.player.y + Math.sin(ang) * sawDist;
 
       ctx.save();
       ctx.translate(sx, sy);
-      ctx.rotate((this.frames || 0) * 0.35 + s);
+      ctx.rotate((this.frames || 0) * 0.32 + s);
 
-      // Neon Dönen Testere Bıçağı
-      ctx.strokeStyle = '#ff0055';
-      ctx.fillStyle = '#ffbe0b';
-      ctx.lineWidth = 2.2;
-
-      const teeth = 8;
-      const rOuter = 16;
-      const rInner = 9;
+      // Sleek 4-blade obsidian & plasma chakram disc
+      const blades = 4;
+      const rOuter = 15;
+      const rMid = 9.5;
+      ctx.fillStyle = '#0b1120';
+      ctx.strokeStyle = edgeColor;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      for (let t = 0; t < teeth; t++) {
-        const a1 = (t / teeth) * Math.PI * 2;
-        const a2 = ((t + 0.5) / teeth) * Math.PI * 2;
+      for (let b = 0; b < blades; b++) {
+        const a0 = (b / blades) * Math.PI * 2;
+        const a1 = a0 + 0.45;
+        const a2 = a0 + Math.PI / blades;
+        if (b === 0) ctx.moveTo(Math.cos(a0) * rMid, Math.sin(a0) * rMid);
         ctx.lineTo(Math.cos(a1) * rOuter, Math.sin(a1) * rOuter);
-        ctx.lineTo(Math.cos(a2) * rInner, Math.sin(a2) * rInner);
+        ctx.lineTo(Math.cos(a2) * rMid, Math.sin(a2) * rMid);
       }
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#ffffff';
+      // Inner titanium ring + neon core
       ctx.beginPath();
-      ctx.arc(0, 0, 4, 0, Math.PI * 2);
+      ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#111827';
+      ctx.fill();
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
       ctx.fill();
 
       ctx.restore();
@@ -21655,38 +27741,53 @@ class Game {
       ctx.restore();
       this.drawMiniJet(cd.x, cd.y, 0, 0.62);
       return;
-    } else {
-      // Drone dış halkası
-      ctx.strokeStyle = cd.cfg.color;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.arc(0, 0, 7, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Drone iç çekirdeği (nabız gibi atar)
-      const p = 0.7 + Math.sin((this.frames || 0) * 0.15) * 0.3;
-      ctx.fillStyle = cd.cfg.color;
-      ctx.beginPath();
-      ctx.arc(0, 0, 3 * p, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (cd.cfg.type === 'tesla') {
-        // Mini elektrik kıvılcımları
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        const a = (this.frames || 0) * 0.2;
-        ctx.moveTo(Math.cos(a) * 6, Math.sin(a) * 6);
-        ctx.lineTo(Math.cos(a + 2) * 8, Math.sin(a + 2) * 8);
-        ctx.stroke();
-      }
     }
 
-    // Drone seviye rozeti
+    const accent = cd.cfg.color || '#00f0ff';
+    const pulse = 0.75 + Math.sin((this.frames || 0) * 0.16) * 0.25;
+
+    // Twin mini stabilizer wings
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.3;
+    ctx.fillRect(-11, -3, 4, 6);
+    ctx.strokeRect(-11, -3, 4, 6);
+    ctx.fillRect(7, -3, 4, 6);
+    ctx.strokeRect(7, -3, 4, 6);
+
+    // Hexagonal obsidian drone hull
+    ctx.beginPath();
+    ctx.moveTo(0, -9);
+    ctx.lineTo(7, -4);
+    ctx.lineTo(7, 4);
+    ctx.lineTo(0, 9);
+    ctx.lineTo(-7, 4);
+    ctx.lineTo(-7, -4);
+    ctx.closePath();
+    ctx.fillStyle = '#0b1120';
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Glowing optic core
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.2 * pulse, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 8px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(`${cd.level}`, 0, 15);
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Compact level pips underneath (replaces raw monospace text)
+    const pips = Math.min(5, Math.max(1, cd.level || 1));
+    const pipSpacing = 4;
+    const startX = -((pips - 1) * pipSpacing) / 2;
+    ctx.fillStyle = accent;
+    for (let i = 0; i < pips; i++) {
+      ctx.fillRect(startX + i * pipSpacing - 1, 11.5, 2, 2);
+    }
 
     ctx.restore();
   }
@@ -21850,9 +27951,9 @@ class Game {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#0b1120';
     ctx.strokeStyle = primary;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.moveTo(0, -r * 1.4);
     ctx.lineTo(r * 0.3, -r * 0.8);
@@ -21872,7 +27973,7 @@ class Game {
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#1e293b';
     ctx.strokeStyle = secondary;
     ctx.lineWidth = 1.3;
     ctx.beginPath();
@@ -21908,8 +28009,10 @@ class Game {
     let elapsed = timestamp - this.lastTime;
     this.lastTime = timestamp;
 
-    if (elapsed > 100) elapsed = 100;
-    const rawDt = Math.max(0.2, Math.min(2.0, elapsed / 16.667));
+    // Web/PC Hayatta Kalma Kilidi: dt tavanı 50ms (0.05s) — sekme değişiminde fizik fırlamaz
+    if (elapsed > 50) elapsed = 50;
+    if (elapsed < 0) elapsed = 0;
+    const rawDt = Math.max(0.2, Math.min(3.0, elapsed / 16.667));
     let dt = rawDt;
 
     // Hitstop mikro-etkisi (Döngüyü dondurmadan yumuşak geçiş)
@@ -21976,8 +28079,13 @@ class Game {
     this.initLuckyWheel();
     this.updateWheelUI();
     if (this.renderLeaderboard) this.renderLeaderboard(this.lbMode || 'storm');
+    if (this.updateSeasonCountdown) this.updateSeasonCountdown();
     if (this.renderLanguageGrid) this.renderLanguageGrid();
     if (this.updateSettingsToggles) this.updateSettingsToggles();
+    if (this.updateNoAdsUI) this.updateNoAdsUI();
+    if (this.updateStarterPackUI) this.updateStarterPackUI();
+    if (this.applyMenuProgression) this.applyMenuProgression();
+
     this.updateMenuShipPreview();
     this.updatePilotRankDisplay();
     this.updateLevelDisplay();
@@ -22034,7 +28142,21 @@ class Game {
 function bootGame() {
   try {
     const game = new Game();
-    try { notifications.init(); } catch (e) {}
+    try {
+      notifications.setActionHandler((action) => {
+        if (!action || game.state !== 'MENU') return;
+        if (action.actionId === 'open_hangar' && typeof game.openHangar === 'function') {
+          game.openHangar(null, 'tech');
+        } else if (action.actionId === 'claim_reward') {
+          if (action.eventType === 'cosmic_chest_24h' && typeof game.checkDailyReward === 'function') {
+            game.checkDailyReward();
+          } else if (typeof game.checkOfflineEarnings === 'function') {
+            game.checkOfflineEarnings();
+          }
+        }
+      });
+      notifications.init();
+    } catch (e) {}
     game.loop();
   } catch (err) {
     console.error("Oyun başlatma hatası:", err);

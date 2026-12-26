@@ -58,8 +58,9 @@ runTest('Graze', '1.1: 50 simultaneous bullets within graze radius in 1 frame tr
   game.player.y = 500;
   game.player.radius = 20;
 
-  // Clear existing floating texts and enemy projectiles
-  game.particles.floatingTexts = [];
+  // Clear existing floating texts (resetting ring-buffer pool slots) and enemy projectiles
+  game.particles.floatingTexts.forEach(ft => { ft.active = false; });
+  game.particles._floatingTextCursor = 0;
   game.enemyProjectiles = [];
 
   // Generate 50 bullets all passing within graze radius in a single frame
@@ -97,13 +98,14 @@ runTest('Graze', '1.1: 50 simultaneous bullets within graze radius in 1 frame tr
   assert.equal(grazedCount, 50, `All 50 bullets should be flagged grazed (got ${grazedCount})`);
 
   // 2. Exactly ONE floating callout text spawned due to 0.8s throttle
+  const activeFloatingTexts = game.particles.floatingTexts.filter(ft => ft.active);
   assert.equal(
-    game.particles.floatingTexts.length,
+    activeFloatingTexts.length,
     1,
-    `Throttle failed! Expected exactly 1 floating text, got ${game.particles.floatingTexts.length}`
+    `Throttle failed! Expected exactly 1 floating text, got ${activeFloatingTexts.length}`
   );
   assert.equal(
-    game.particles.floatingTexts[0].text,
+    activeFloatingTexts[0].text,
     t('graze_callout'),
     'Floating text must match localized graze_callout'
   );
@@ -123,39 +125,41 @@ runTest('Graze', '1.2: Subsequent frame 0.8s throttle window enforcement (48 fra
   const game = getGame();
   game.gameTime = 5.0;
   game._lastGrazeCalloutTime = 0;
-  game.particles.floatingTexts = [];
+  game.particles.floatingTexts.forEach(ft => { ft.active = false; });
+  game.particles._floatingTextCursor = 0;
 
   // Frame 0: Initial graze callout
   game.triggerGraze(game.player.x + 30, game.player.y);
-  assert.equal(game.particles.floatingTexts.length, 1, 'Initial callout spawned');
+  assert.equal(game.particles.getActiveFloatingTextCount(), 1, 'Initial callout spawned');
   assert.equal(game._lastGrazeCalloutTime, 5.0);
 
   // Frame 1 (t = 5.0 + 1/60s): Cooldown active
   game.gameTime = 5.0 + 1 / 60;
   game.triggerGraze(game.player.x + 30, game.player.y);
-  assert.equal(game.particles.floatingTexts.length, 1, 'Frame 1: text suppressed by 0.8s throttle');
+  assert.equal(game.particles.getActiveFloatingTextCount(), 1, 'Frame 1: text suppressed by 0.8s throttle');
 
   // Frame 47 (t = 5.0 + 47/60s = 5.7833s): Cooldown still active
   game.gameTime = 5.0 + 47 / 60;
   game.triggerGraze(game.player.x + 30, game.player.y);
-  assert.equal(game.particles.floatingTexts.length, 1, 'Frame 47: text suppressed by 0.8s throttle');
+  assert.equal(game.particles.getActiveFloatingTextCount(), 1, 'Frame 47: text suppressed by 0.8s throttle');
 
   // Frame 48 (t = 5.0 + 48/60s = 5.8000s; IEEE 754 diff = 0.7999999999999998 < 0.8): Cooldown still strictly holds
   game.gameTime = 5.0 + 48 / 60;
   game.triggerGraze(game.player.x + 30, game.player.y);
-  assert.equal(game.particles.floatingTexts.length, 1, 'Frame 48: text suppressed at exact 48-frame boundary');
+  assert.equal(game.particles.getActiveFloatingTextCount(), 1, 'Frame 48: text suppressed at exact 48-frame boundary');
 
   // Frame 49 (t = 5.0 + 49/60s = 5.8167s > 0.8s): Throttle expires, next callout allowed
   game.gameTime = 5.0 + 49 / 60;
   game.triggerGraze(game.player.x + 30, game.player.y);
-  assert.equal(game.particles.floatingTexts.length, 2, 'Frame 49: exactly 2nd floating text spawned once 0.8s elapsed');
+  assert.equal(game.particles.getActiveFloatingTextCount(), 2, 'Frame 49: exactly 2nd floating text spawned once 0.8s elapsed');
   assert.equal(game._lastGrazeCalloutTime, game.gameTime, '_lastGrazeCalloutTime updated to Frame 49 time');
 });
 
 runTest('Graze', '1.3: High-frequency barrage memory footprint & particle capping', () => {
   const game = getGame();
   game.particles.particles = [];
-  game.particles.floatingTexts = [];
+  game.particles.floatingTexts.forEach(ft => { ft.active = false; });
+  game.particles._floatingTextCursor = 0;
   game._lastGrazeCalloutTime = 0; // Isolated reset
 
   // Simulate 10 frames of intense 50-bullet graze spam (500 grazes total)
@@ -176,10 +180,11 @@ runTest('Graze', '1.3: High-frequency barrage memory footprint & particle cappin
   );
 
   // Floating texts must only have spawned once during the 10 frames (10 frames = 0.166s < 0.8s)
+  const activeCount = game.particles.getActiveFloatingTextCount();
   assert.equal(
-    game.particles.floatingTexts.length,
+    activeCount,
     1,
-    `Floating texts must be strictly throttled to 1 during 10-frame spam (got: ${game.particles.floatingTexts.length})`
+    `Floating texts must be strictly throttled to 1 during 10-frame spam (got: ${activeCount})`
   );
 });
 

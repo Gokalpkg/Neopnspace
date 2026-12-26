@@ -220,6 +220,7 @@ test('V17.9: Excess gems (> 60) are merged into hyper-gems without XP loss', () 
 test('V17.10: Escaped enemies inflict barrier leak damage and halve combo', () => {
   resetLocalStorage();
   game.startNewGame();
+  game.selectedLevel = 4;
   game.player.hp = 100;
   game.player.shield = 50;
   game.comboCount = 10;

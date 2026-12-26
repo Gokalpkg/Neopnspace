@@ -823,49 +823,49 @@
     ]
   },
   {
-    "s": "⚠️ FAZ 2: ZIRH DÖKÜLDÜ & ÇEKİRDEK SAVUNMASIZ! ⚠️",
+    "s": "️ FAZ 2: ZIRH DÖKÜLDÜ & ÇEKİRDEK SAVUNMASIZ! ️",
     "loc": [
       "src/game.js:11716"
     ]
   },
   {
-    "s": "⚡ EVRİM: ${evoName}!",
+    "s": " EVRİM: ${evoName}!",
     "loc": [
       "src/game.js:8723"
     ]
   },
   {
-    "s": "⚡ SEVİYE ATLADIN! ⚡",
+    "s": " SEVİYE ATLADIN! ",
     "loc": [
       "src/game.js:8090"
     ]
   },
   {
-    "s": "⚡ SİLAH EVRİMİ: ${evoName} (+3sn OVERDRIVE!)",
+    "s": " SİLAH EVRİMİ: ${evoName} (+3sn OVERDRIVE!)",
     "loc": [
       "src/game.js:8724"
     ]
   },
   {
-    "s": "🏆 SEFER TAMAMLANDI! (ANA MENÜ)",
+    "s": " SEFER TAMAMLANDI! (ANA MENÜ)",
     "loc": [
       "src/game.js:5140"
     ]
   },
   {
-    "s": "🚀 [TEST SÜRÜŞÜ] ${this.skins[skinId].name} (15 Sn Simülasyon)",
+    "s": " [TEST SÜRÜŞÜ] ${this.skins[skinId].name} (15 Sn Simülasyon)",
     "loc": [
       "src/game.js:3344"
     ]
   },
   {
-    "s": "🚀 ${testedName} Test Sürüşü Tamamlandı! Hangardan Kilidini Açabilirsin.",
+    "s": " ${testedName} Test Sürüşü Tamamlandı! Hangardan Kilidini Açabilirsin.",
     "loc": [
       "src/game.js:3381"
     ]
   },
   {
-    "s": "🚀 DENEME UÇUŞU • ${remSec}sn KALDI",
+    "s": " DENEME UÇUŞU • ${remSec}sn KALDI",
     "loc": [
       "src/game.js:13426"
     ]

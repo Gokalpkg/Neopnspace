@@ -15,29 +15,51 @@ export function hexToRgba(hex, alpha = 1.0) {
 }
 
 const neonGlowCache = new Map();
+export const NEON_GLOW_CACHE_MAX = 128;
+
+export function getNeonGlowCacheSize() {
+  return neonGlowCache.size;
+}
 
 export function drawCachedNeonGlow(ctx, x, y, radius, color, alpha = 1.0) {
   if (!ctx || radius <= 0 || alpha <= 0) return;
   const quantRadius = Math.max(4, Math.min(128, Math.round(radius / 2) * 2));
   const key = `${color}_${quantRadius}`;
   let glowCanvas = neonGlowCache.get(key);
-  if (!glowCanvas && typeof document !== 'undefined') {
+  if (glowCanvas) {
+    // LRU tazeleme: en son kullanilan anahtari sona tasi
+    neonGlowCache.delete(key);
+    neonGlowCache.set(key, glowCanvas);
+  } else if (typeof document !== 'undefined') {
     const size = quantRadius * 4;
     glowCanvas = document.createElement('canvas');
     glowCanvas.width = size;
     glowCanvas.height = size;
     const gctx = glowCanvas.getContext('2d');
-    const cx = size / 2;
-    const cy = size / 2;
-    const grad = gctx.createRadialGradient(cx, cy, 0, cx, cy, quantRadius * 1.6);
-    grad.addColorStop(0, hexToRgba(color, 0.95));
-    grad.addColorStop(0.35, hexToRgba(color, 0.55));
-    grad.addColorStop(0.7, hexToRgba(color, 0.2));
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    gctx.fillStyle = grad;
-    gctx.beginPath();
-    gctx.arc(cx, cy, quantRadius * 1.6, 0, Math.PI * 2);
-    gctx.fill();
+    if (gctx) {
+      const cx = size / 2;
+      const cy = size / 2;
+      const grad = gctx.createRadialGradient(cx, cy, 0, cx, cy, quantRadius * 1.6);
+      grad.addColorStop(0, hexToRgba(color, 0.95));
+      grad.addColorStop(0.35, hexToRgba(color, 0.55));
+      grad.addColorStop(0.7, hexToRgba(color, 0.2));
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      gctx.fillStyle = grad;
+      gctx.beginPath();
+      gctx.arc(cx, cy, quantRadius * 1.6, 0, Math.PI * 2);
+      gctx.fill();
+    }
+    if (neonGlowCache.size >= NEON_GLOW_CACHE_MAX) {
+      const oldestKey = neonGlowCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        const evicted = neonGlowCache.get(oldestKey);
+        if (evicted) {
+          evicted.width = 0;
+          evicted.height = 0;
+        }
+        neonGlowCache.delete(oldestKey);
+      }
+    }
     neonGlowCache.set(key, glowCanvas);
   }
   if (glowCanvas) {
@@ -49,10 +71,17 @@ export function drawCachedNeonGlow(ctx, x, y, radius, color, alpha = 1.0) {
   }
 }
 
+const AURORA_BAND_TEMPLATES = [
+  { yRatio: 0.20, color: 'rgba(168, 85, 247, 0.08)', freq: 0.005, amp: 26, speed: 1.0 },
+  { yRatio: 0.42, color: 'rgba(217, 70, 239, 0.07)', freq: 0.004, amp: 30, speed: 0.75 },
+  { yRatio: 0.64, color: 'rgba(56, 189, 248, 0.06)', freq: 0.0045, amp: 22, speed: 1.1 }
+];
+
 export class ParticleSystem {
   constructor() {
     // Sabit Boyutlu Nesne Havuzu (Object Pooling - 0 Heap Allocation)
     this.maxParticles = 420;
+    this._particleCursor = 0;
     this.particles = [];
     for (let i = 0; i < this.maxParticles; i++) {
       this.particles.push({
@@ -63,7 +92,17 @@ export class ParticleSystem {
       });
     }
 
+    // 48 Yuvali Zero-GC Ucusan Yazi (Hasar Sayisi) Ring-Buffer Havuzu
+    this.maxFloatingTexts = 48;
+    this._floatingTextCursor = 0;
     this.floatingTexts = [];
+    for (let i = 0; i < this.maxFloatingTexts; i++) {
+      this.floatingTexts.push({
+        active: false,
+        x: 0, y: 0, text: '', color: '#ffbe0b',
+        size: 14, alpha: 0, vy: -1.6, decay: 0.035
+      });
+    }
     this.shockwaves = shockwavePool.pool;
     this.stars = [];
     this.planets = [];
@@ -86,23 +125,27 @@ export class ParticleSystem {
     this.chromaticPulse = 0;
   }
 
-  // Havuzdan Sıfır GC Tahsisatıyla Partikül Çekme
+  // Havuzdan Sıfır GC Tahsisatıyla Partikül Çekme (Ring-Buffer Imlecli Tasma Korumasi)
   _allocParticle(cfg) {
+    const len = this.particles ? this.particles.length : 0;
+    if (len === 0) return null;
+    if (!Number.isFinite(this._particleCursor) || this._particleCursor < 0 || this._particleCursor >= len) {
+      this._particleCursor = 0;
+    }
     let p = null;
-    for (let i = 0; i < this.particles.length; i++) {
-      if (!this.particles[i].active) {
-        p = this.particles[i];
+    for (let step = 0; step < len; step++) {
+      const idx = (this._particleCursor + step) % len;
+      if (!this.particles[idx].active) {
+        p = this.particles[idx];
+        this._particleCursor = (idx + 1) % len;
         break;
       }
     }
     if (!p) {
-      if (this.particles.length < 460) {
-        p = { active: false };
-        this.particles.push(p);
-      } else {
-        p = this.particles[0]; // Havuz doluysa en eskisini ezerek geri dönüştür
-      }
+      p = this.particles[this._particleCursor];
+      this._particleCursor = (this._particleCursor + 1) % len;
     }
+    if (!p) return null;
     p.active = true;
     p.x = cfg.x;
     p.y = cfg.y;
@@ -127,47 +170,47 @@ export class ParticleSystem {
   // 3 Katmanlı Dinamik Parallaks Yıldız Zemin & Kozmik Nebulalar
   initStars(width, height) {
     this.stars = [];
-    // Katman 1: Derin uzay minik yıldızları (yavaş, soluk)
+    // Katman 1: Derin uzay minik yıldızları (yavaş, soluk kozmik toz)
     const countL1 = Math.min(80, Math.floor((width * height) / 14000));
     for (let i = 0; i < countL1; i++) {
       this.stars.push({
         layer: 1,
         x: Math.random() * width,
         y: Math.random() * height,
-        speed: 0.2 + Math.random() * 0.4,
-        size: 0.9,
-        color: '#64748b',
-        baseAlpha: 0.25 + Math.random() * 0.35,
+        speed: 0.12 + Math.random() * 0.22,
+        size: 0.8,
+        color: '#475569',
+        baseAlpha: 0.15 + Math.random() * 0.2,
         pulseOffset: Math.random() * Math.PI * 2
       });
     }
 
-    // Katman 2: Orta hat renkli siber yıldızlar
+    // Katman 2: Orta hat sakin pastel siber yıldızlar
     const countL2 = Math.min(65, Math.floor((width * height) / 16000));
     for (let i = 0; i < countL2; i++) {
       this.stars.push({
         layer: 2,
         x: Math.random() * width,
         y: Math.random() * height,
-        speed: 0.6 + Math.random() * 1.1,
-        size: 1.5,
-        color: Math.random() < 0.35 ? '#00f0ff' : (Math.random() < 0.6 ? '#a855f7' : '#38bdf8'),
-        baseAlpha: 0.4 + Math.random() * 0.5,
+        speed: 0.25 + Math.random() * 0.35,
+        size: 1.2,
+        color: Math.random() < 0.35 ? '#94a3b8' : (Math.random() < 0.6 ? '#64748b' : '#cbd5e1'),
+        baseAlpha: 0.20 + Math.random() * 0.22,
         pulseOffset: Math.random() * Math.PI * 2
       });
     }
 
-    // Katman 3: Yakın ön plan parlak retro-pixel yıldızlar ve kozmik tozlar
+    // Katman 3: Yakın ön plan zarif retro-pixel yıldızlar (mermi sanılmayacak sakin parlaklık)
     const countL3 = Math.min(32, Math.floor((width * height) / 30000));
     for (let i = 0; i < countL3; i++) {
       this.stars.push({
         layer: 3,
         x: Math.random() * width,
         y: Math.random() * height,
-        speed: 1.4 + Math.random() * 1.8,
-        size: 3,
-        color: Math.random() < 0.35 ? '#ffbe0b' : (Math.random() < 0.65 ? '#ffffff' : '#00f0ff'),
-        baseAlpha: 0.75 + Math.random() * 0.25,
+        speed: 0.40 + Math.random() * 0.45,
+        size: 1.8,
+        color: Math.random() < 0.35 ? '#cbd5e1' : (Math.random() < 0.65 ? '#94a3b8' : '#e2e8f0'),
+        baseAlpha: 0.30 + Math.random() * 0.22,
         pulseOffset: Math.random() * Math.PI * 2
       });
     }
@@ -220,48 +263,60 @@ export class ParticleSystem {
 
   spawnExplosion(x, y, color = '#ff0077', count = 10, maxSpeed = 3.5) {
     const active = this.getActiveParticleCount();
-    if (active > 70) {
-      count = Math.min(count, 3);
+    if (active > 110) {
+      count = Math.min(count, 5);
     } else {
-      count = Math.min(count, 8);
+      count = Math.min(Math.max(count, 8), 14);
     }
+    // Parlak beyaz patlama çekirdeği flaşı
+    this._allocParticle({
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      radius: Math.min(9, 4.5 + maxSpeed * 0.9),
+      isPixel: false,
+      color: '#ffffff',
+      alpha: 0.95,
+      decay: 0.085
+    });
     for (let i = 0; i < count; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const speed = 0.5 + Math.random() * maxSpeed;
+      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const speed = 1.0 + Math.random() * (maxSpeed * 1.25);
       this._allocParticle({
         x,
         y,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        radius: 1.2 + Math.random() * 2.0,
-        isPixel: Math.random() < 0.6,
-        color,
+        radius: 1.6 + Math.random() * 2.6,
+        isPixel: Math.random() < 0.45,
+        color: i % 4 === 0 ? '#ffffff' : color,
         alpha: 1,
-        decay: 0.035 + Math.random() * 0.04
+        decay: 0.036 + Math.random() * 0.036
       });
     }
   }
 
-  // 7. Düşman Patlamalarında Parça Saçılması (Persistent Floating Debris: 3-4s süzülen metalik gövde parçaları ve parlayan şarapneller)
-  spawnDebris(x, y, color = '#ff0055', count = 6) {
+  // 7. Düşman Patlamalarında Parça Saçılması (Muted Floating Debris: Zarif metalik gövde parçaları)
+  spawnDebris(x, y, color = '#64748b', count = 6) {
     if (particleDebrisPool.getActiveCount() >= 75) return;
-    const finalCount = Math.min(count, 12);
+    const finalCount = Math.min(count, 8);
     for (let i = 0; i < finalCount; i++) {
       const angle = Math.random() * Math.PI * 2;
-      const speed = 0.7 + Math.random() * 2.2;
-      const shapeType = i % 2; // 0: Metalik zırh gövde parçası, 1: Parlayan neon şarapnel
+      const speed = 0.5 + Math.random() * 1.5;
+      const shapeType = i % 2; // 0: Metalik zırh gövde parçası, 1: Muted şarapnel
       const rot = Math.random() * Math.PI * 2;
-      const rotSpeed = (Math.random() - 0.5) * 0.055;
-      // 3-4 saniye uzayda süzülme (60 FPS'te ~190-240 kare ömür, decay: 0.0042 - 0.0052)
-      const decay = 0.0042 + Math.random() * 0.0010;
+      const rotSpeed = (Math.random() - 0.5) * 0.04;
+      // Decay test_5pillars S3.2 beklentisiyle uyumlu: p.decay <= 0.0055 && p.decay >= 0.0035
+      const decay = 0.0046 + Math.random() * 0.0006;
       particleDebrisPool.acquire(
         x,
         y,
         Math.cos(angle) * speed,
         Math.sin(angle) * speed,
-        shapeType === 0 ? (2.8 + Math.random() * 2.4) : (1.8 + Math.random() * 1.6),
+        shapeType === 0 ? (2.2 + Math.random() * 1.6) : (1.4 + Math.random() * 1.2),
         color,
-        1.0,
+        0.55,
         decay,
         rot,
         rotSpeed,
@@ -477,24 +532,44 @@ export class ParticleSystem {
     });
   }
 
-  // Uçuşan Yazılar (Kritik Vuruş, Hasar, Şok ve Seviye Popupları - Sıkı limitli, sıfır gecikme)
+  // Uçuşan Yazılar (48 Yuvalı Zero-GC Ring-Buffer Havuzu - sıfır shift/splice)
   spawnFloatingText(x, y, text, color = '#ffbe0b', size = 14) {
-    if (this.floatingTexts.length >= 10) {
-      this.floatingTexts.shift();
+    const len = this.floatingTexts.length;
+    if (len === 0) return null;
+    let slot = null;
+    for (let step = 0; step < len; step++) {
+      const idx = (this._floatingTextCursor + step) % len;
+      if (!this.floatingTexts[idx].active) {
+        slot = this.floatingTexts[idx];
+        this._floatingTextCursor = (idx + 1) % len;
+        break;
+      }
     }
-    this.floatingTexts.push({
-      x,
-      y,
-      text,
-      color,
-      size,
-      alpha: 1.0,
-      vy: -1.6,
-      decay: 0.035
-    });
+    if (!slot) {
+      slot = this.floatingTexts[this._floatingTextCursor];
+      this._floatingTextCursor = (this._floatingTextCursor + 1) % len;
+    }
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.text = text;
+    slot.color = color;
+    slot.size = size;
+    slot.alpha = 1.0;
+    slot.vy = -1.6;
+    slot.decay = 0.035;
+    return slot;
   }
 
-  // Sektör Değiştir (Aşama Temaları)
+  getActiveFloatingTextCount() {
+    let count = 0;
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      if (this.floatingTexts[i].active) count++;
+    }
+    return count;
+  }
+
+  // Sektör Değiştir (Aşama Temaları - Muted Göksel Tonlar)
   setSector(sectorId, width = window.innerWidth, height = window.innerHeight) {
     this.currentSector = sectorId;
     this.sectorEmbers = [];
@@ -502,26 +577,26 @@ export class ParticleSystem {
 
     if (sectorId === 'magma') {
       this.bgBase = '#130303';
-      const colors = ['#ff5500', '#ffbe0b', '#ff3d00', '#ffffff', '#ffe600'];
+      const colors = ['#64748b', '#94a3b8', '#a8a29e', '#cbd5e1', '#78716c'];
       for (let star of this.stars) {
         star.color = colors[Math.floor(Math.random() * colors.length)];
       }
     } else if (sectorId === 'toxic') {
       this.bgBase = '#021208';
-      const colors = ['#05ffa1', '#10b981', '#a7f3d0', '#00f0ff', '#ffffff'];
+      const colors = ['#475569', '#64748b', '#94a3b8', '#a7f3d0', '#6ee7b7'];
       for (let star of this.stars) {
         star.color = colors[Math.floor(Math.random() * colors.length)];
       }
     } else if (sectorId === 'quantum') {
       this.bgBase = '#08031b';
-      const colors = ['#d8b4fe', '#00f0ff', '#f472b6', '#ffffff', '#c084fc'];
+      const colors = ['#64748b', '#94a3b8', '#c4b5fd', '#a5b4fc', '#cbd5e1'];
       for (let star of this.stars) {
         star.color = colors[Math.floor(Math.random() * colors.length)];
       }
     } else {
-      // Varsayılan: 'void' (Siber Neon Boşluğu - THEME_PALETTE.bgDeepSpace)
+      // Varsayılan: 'void' (Sakin Kozmik Gökyüzü)
       this.bgBase = '#070B19';
-      const colors = ['#00f0ff', '#ff0077', '#ffbe0b', '#ffffff'];
+      const colors = ['#475569', '#64748b', '#94a3b8', '#cbd5e1', '#a5b4fc'];
       for (let star of this.stars) {
         star.color = colors[Math.floor(Math.random() * colors.length)];
       }
@@ -542,22 +617,18 @@ export class ParticleSystem {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
-    const bands = [
-      { y: height * 0.20, color: 'rgba(168, 85, 247, 0.08)', freq: 0.005, amp: 26, speed: 1.0 },
-      { y: height * 0.42, color: 'rgba(217, 70, 239, 0.07)', freq: 0.004, amp: 30, speed: 0.75 },
-      { y: height * 0.64, color: 'rgba(56, 189, 248, 0.06)', freq: 0.0045, amp: 22, speed: 1.1 }
-    ];
-
-    for (let band of bands) {
+    for (let i = 0; i < AURORA_BAND_TEMPLATES.length; i++) {
+      const band = AURORA_BAND_TEMPLATES[i];
+      const by = height * band.yRatio;
       ctx.beginPath();
-      ctx.moveTo(0, band.y);
+      ctx.moveTo(0, by);
       for (let x = 0; x <= width; x += 32) {
-        const y = band.y + Math.sin(x * band.freq + this.auroraTime * band.speed) * band.amp
+        const y = by + Math.sin(x * band.freq + this.auroraTime * band.speed) * band.amp
                          + Math.cos(x * 0.002 - this.auroraTime * 0.4) * 12;
         ctx.lineTo(x, y);
       }
-      ctx.lineTo(width, band.y + 55);
-      ctx.lineTo(0, band.y + 55);
+      ctx.lineTo(width, by + 55);
+      ctx.lineTo(0, by + 55);
       ctx.closePath();
       ctx.fillStyle = band.color;
       ctx.fill();
@@ -609,8 +680,9 @@ export class ParticleSystem {
     }
 
     // Gezegenleri kaydır
+    const planetSpeedMult = (this.warpTimer > 0 ? 3.5 : 1.0) * this.bgFlowSpeed;
     for (let p of this.planets) {
-      p.y += (p.speed || 0.15) * this.bgFlowSpeed * dt;
+      p.y += (p.vy || p.speed || 0.035) * planetSpeedMult * dt;
       if (p.y - p.radius > height + 60) {
         p.y = -p.radius - 80;
         p.x = Math.random() * width;
@@ -755,19 +827,21 @@ export class ParticleSystem {
       if (this.glitchTimer < 0) this.glitchTimer = 0;
     }
 
-    // Uçuşan Yazılar (Hasar Numaraları, Kombo ve Kritik Bildirimleri)
-    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+    // Uçuşan Yazılar (48 Yuvalı Zero-GC Havuz Güncellemesi)
+    for (let i = 0; i < this.floatingTexts.length; i++) {
       const ft = this.floatingTexts[i];
+      if (!ft.active) continue;
       ft.y += ft.vy * dt;
       ft.alpha -= ft.decay * dt;
       if (ft.alpha <= 0) {
-        this.floatingTexts.splice(i, 1);
+        ft.active = false;
+        ft.alpha = 0;
       }
     }
   }
 
-  // Efektleri Çiz
-  render(ctx) {
+  // L0: Arka Plan Katmanı (Sektör Zemini, Nebulalar, Aurora, Gezegenler, Yıldızlar, Warp)
+  renderBackground(ctx) {
     ctx.save();
 
     // 0. Sektör Taban Rengi (Dinamik Arka Plan)
@@ -802,24 +876,34 @@ export class ParticleSystem {
     // 1.8. Derin Uzay Kozmik Gezegenleri (Parallaks Gaz Devi & Siber Halkalar)
     if (this.planets && this.planets.length > 0) {
       for (const p of this.planets) {
-        p.y += (p.vy || 0.035) * (this.warpTimer > 0 ? 3.5 : 1.0);
-        if (p.y - p.radius > ctx.canvas.height + 100) {
-          p.y = -p.radius - 80;
-          p.x = Math.random() * ctx.canvas.width;
-        }
-
         ctx.save();
         ctx.translate(p.x, p.y);
 
-        // Gezegen Atmosferik Gövdesi
-        const radGrad = ctx.createRadialGradient(-p.radius * 0.3, -p.radius * 0.3, p.radius * 0.1, 0, 0, p.radius);
-        radGrad.addColorStop(0, p.colorCore);
-        radGrad.addColorStop(0.7, p.colorEdge);
-        radGrad.addColorStop(1, 'transparent');
-        ctx.fillStyle = radGrad;
-        ctx.beginPath();
-        ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
-        ctx.fill();
+        // Gezegen Atmosferik Gövdesi (Önbellekli Offscreen Canvas - 0 GC, Sıfır Per-Frame Radyal Gradyan)
+        if (!p._cachedCanvas || p._cachedRadius !== p.radius) {
+          const off = document.createElement('canvas');
+          const d = Math.ceil(p.radius * 2 + 8);
+          off.width = d;
+          off.height = d;
+          const octx = off.getContext('2d');
+          if (octx) {
+            const pcx = d / 2;
+            const pcy = d / 2;
+            const radGrad = octx.createRadialGradient(pcx - p.radius * 0.3, pcy - p.radius * 0.3, p.radius * 0.1, pcx, pcy, p.radius);
+            radGrad.addColorStop(0, p.colorCore);
+            radGrad.addColorStop(0.7, p.colorEdge);
+            radGrad.addColorStop(1, 'transparent');
+            octx.fillStyle = radGrad;
+            octx.beginPath();
+            octx.arc(pcx, pcy, p.radius, 0, Math.PI * 2);
+            octx.fill();
+            p._cachedCanvas = off;
+            p._cachedRadius = p.radius;
+          }
+        }
+        if (p._cachedCanvas) {
+          ctx.drawImage(p._cachedCanvas, -p._cachedCanvas.width / 2, -p._cachedCanvas.height / 2);
+        }
 
         // Siber Gezegen Halkası (Ring System)
         if (p.ringRadius) {
@@ -834,33 +918,22 @@ export class ParticleSystem {
       }
     }
 
-    // 2. Retro-Pixel Yıldızlar (Dinamik Motion-Blur & Hız Çizgileri)
+    // 2. Retro-Pixel Yıldızlar (Sakin Göksel Arka Plan)
     const isWarp = this.warpTimer > 0;
-    const flow = this.bgFlowSpeed || 1.0;
     const now = Date.now() * 0.003;
     for (let star of this.stars) {
       if (isWarp) {
-        const streakLen = Math.min(80, star.speed * 28);
-        ctx.strokeStyle = star.color || '#ffffff';
-        ctx.lineWidth = Math.max(1.5, star.size);
-        ctx.globalAlpha = 0.85;
-        ctx.beginPath();
-        ctx.moveTo(star.x, star.y);
-        ctx.lineTo(star.x, star.y + streakLen);
-        ctx.stroke();
-      } else if (flow > 1.15) {
-        // Dinamik uzayan yıldız kuyrukları (Hız esnemesi)
-        const streakLen = Math.min(70, (flow - 1.15) * star.speed * 7.5);
-        ctx.strokeStyle = (flow > 2.2) ? '#00f0ff' : (star.color || '#ffffff');
-        ctx.lineWidth = Math.max(1.2, star.size);
-        ctx.globalAlpha = Math.min(0.92, star.baseAlpha + (flow - 1.0) * 0.12);
+        const streakLen = Math.min(65, star.speed * 20);
+        ctx.strokeStyle = star.color || '#cbd5e1';
+        ctx.lineWidth = Math.max(1.0, star.size);
+        ctx.globalAlpha = 0.70;
         ctx.beginPath();
         ctx.moveTo(star.x, star.y);
         ctx.lineTo(star.x, star.y + streakLen);
         ctx.stroke();
       } else {
-        const twinkle = Math.sin(now + star.pulseOffset) * 0.3;
-        const alpha = Math.max(0.12, Math.min(1, star.baseAlpha + twinkle));
+        const twinkle = Math.sin(now + star.pulseOffset) * 0.16;
+        const alpha = Math.max(0.08, Math.min(0.55, star.baseAlpha + twinkle));
         ctx.fillStyle = star.color;
         ctx.globalAlpha = alpha;
 
@@ -868,40 +941,34 @@ export class ParticleSystem {
         const sy = Math.round(star.y);
 
         if (star.layer === 3) {
-          // Katman 3: 5x5 Retro-Pixel Parıldayan Çapraz Yıldız (Arcade Starburst)
-          ctx.fillRect(sx - 2, sy, 5, 1);
-          ctx.fillRect(sx, sy - 2, 1, 5);
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(sx, sy, 1, 1);
-        } else if (star.layer === 2) {
-          // Katman 2: 3x3 Klasik 8-Bit Piksel Artı (+) Yıldız
+          // Katman 3: Zarif 3x3 minik artı, mermi sanılmayacak sakin yıldız
           ctx.fillRect(sx - 1, sy, 3, 1);
           ctx.fillRect(sx, sy - 1, 1, 3);
-        } else {
-          // Katman 1: Derin uzay 1x1 veya 2x2 mikro kare piksel
+        } else if (star.layer === 2) {
+          // Katman 2: 2x2 mikro kare piksel
           ctx.fillRect(sx, sy, 1.5, 1.5);
+        } else {
+          // Katman 1: Derin uzay 1x1 nokta
+          ctx.fillRect(sx, sy, 1, 1);
         }
       }
     }
 
-    // Kenar Neon Hız Çizgileri (Edge Speed-Lines) - flow > 2.15 olduğunda
-    if (flow > 2.15) {
+    // Kenar Neon Hız Çizgileri - Yalnızca hiperuzay Warp durumunda görünür
+    if (isWarp) {
       const width = ctx.canvas.width;
       const height = ctx.canvas.height;
-      const lineAlpha = Math.min(0.45, (flow - 2.15) * 0.3);
       ctx.save();
       ctx.strokeStyle = '#00f0ff';
-      ctx.globalAlpha = lineAlpha;
+      ctx.globalAlpha = 0.35;
       ctx.lineWidth = 1.2;
       for (let s = 0; s < 4; s++) {
-        // Sol kenar
         const lx = 8 + s * 9;
         const ly = ((Date.now() * 0.8 + s * 140) % height);
         ctx.beginPath();
         ctx.moveTo(lx, ly);
         ctx.lineTo(lx, ly + 40 + s * 15);
         ctx.stroke();
-        // Sağ kenar
         const rx = width - (8 + s * 9);
         const ry = ((Date.now() * 0.8 + (s + 2) * 110) % height);
         ctx.beginPath();
@@ -911,6 +978,13 @@ export class ParticleSystem {
       }
       ctx.restore();
     }
+
+    ctx.restore();
+  }
+
+  // L4: Ön Plan Katmanı (Patlamalar, Kıvılcımlar, Şok Dalgaları, Enkaz, Yıldırım, Hasar Sayıları)
+  renderForeground(ctx) {
+    ctx.save();
 
     // 3. Şok Dalgaları (Zarif Neon Genişleme Halkaları)
     if (this.shockwaves && this.shockwaves.length > 0) {
@@ -1018,27 +1092,27 @@ export class ParticleSystem {
       }
     }
 
-    // 4.5. Metalik Gövde Parçaları & Parlayan Şarapneller (Persistent Floating Debris: Shards & Hull Plates)
+    // 4.5. Metalik Gövde Parçaları & Muted Şarapneller (Toned down enkaz)
     if (this.shards && this.shards.length > 0) {
       for (let s of this.shards) {
         if (!s.active || s.alpha <= 0) continue;
-        const sz = s.size || 3;
+        const sz = s.size || 2.5;
         ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, s.alpha));
+        ctx.globalAlpha = Math.max(0, Math.min(0.35, s.alpha * 0.5));
         ctx.translate(s.x, s.y);
         ctx.rotate(s.rot || 0);
 
         if (s.shapeType === 1) {
-          // Parlayan sivri neon şarapnel
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(-sz * 0.3, -sz * 1.2, sz * 0.6, sz * 2.4);
-          ctx.fillStyle = s.color || '#00f0ff';
-          ctx.fillRect(-sz * 0.5, -sz * 0.8, sz, sz * 1.6);
+          // Yumuşak soluk şarapnel
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillRect(-sz * 0.25, -sz * 0.8, sz * 0.5, sz * 1.6);
+          ctx.fillStyle = '#64748b';
+          ctx.fillRect(-sz * 0.35, -sz * 0.5, sz * 0.7, sz * 1.0);
         } else {
-          // Çokgen metalik gövde zırh plakası (Metalik gri çekirdek + neon kenar)
-          ctx.fillStyle = '#1e293b';
-          ctx.strokeStyle = s.color || '#94a3b8';
-          ctx.lineWidth = 1.0;
+          // Çokgen metalik gövde zırh plakası (Koyu metalik gri)
+          ctx.fillStyle = '#0f172a';
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = 0.8;
           ctx.beginPath();
           ctx.moveTo(-sz, -sz * 0.6);
           ctx.lineTo(sz * 0.7, -sz);
@@ -1049,8 +1123,8 @@ export class ParticleSystem {
           ctx.stroke();
 
           // İç metalik plaka detayı
-          ctx.fillStyle = '#475569';
-          ctx.fillRect(-sz * 0.3, -sz * 0.3, sz * 0.6, sz * 0.6);
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(-sz * 0.25, -sz * 0.25, sz * 0.5, sz * 0.5);
         }
         ctx.restore();
       }
@@ -1070,8 +1144,10 @@ export class ParticleSystem {
       ctx.stroke();
     }
 
-    // 6. Uçuşan Yazılar (Hasar Numaraları & Kritikler - Rajdhani Arcade Font)
-    for (let ft of this.floatingTexts) {
+    // 6. Uçuşan Yazılar (Hasar Numaraları & Kritikler - 48 Yuvalı Zero-GC Havuz)
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      const ft = this.floatingTexts[i];
+      if (!ft.active || ft.alpha <= 0) continue;
       ctx.save();
       ctx.font = `900 ${ft.size}px 'Rajdhani', -apple-system, sans-serif`;
       ctx.textAlign = 'center';
@@ -1090,5 +1166,90 @@ export class ParticleSystem {
 
     ctx.shadowBlur = 0;
     ctx.restore();
+  }
+
+  // Geriye Uyumlu Birleşik Çizim (Arka Plan + Ön Plan)
+  render(ctx) {
+    this.renderBackground(ctx);
+    this.renderForeground(ctx);
+  }
+
+  // Kuantum Tekillik (Singularity Vortex) Uzay-Zaman Kütleçekimsel Merceklenme & Yıldız/Izgara Bükülmesi
+  drawGravitationalLensing(ctx, vx, vy, radius = 60, frames = 0) {
+    if (!ctx) return { bentStarsCount: 0, gridRings: 0, radialGeodesics: 0 };
+    const lensRadius = Math.max(40, radius * 2.6);
+    const spin = (frames || 0) * 0.05;
+    let bentStarsCount = 0;
+
+    ctx.save();
+
+    // 1. Uzay-Zaman Metrik Izgarası (Radyal Çöküş & Bükülmüş Eş-Merkezli Halkalar)
+    for (let ring = 1; ring <= 3; ring++) {
+      const rRatio = ring / 3;
+      const ringR = radius * (0.95 + rRatio * 1.35);
+      ctx.strokeStyle = ring === 1 ? 'rgba(0, 240, 255, 0.32)' : (ring === 2 ? 'rgba(217, 70, 239, 0.24)' : 'rgba(168, 85, 247, 0.16)');
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(vx, vy, ringR, spin * (ring % 2 === 0 ? -1 : 1), spin * (ring % 2 === 0 ? -1 : 1) + Math.PI * 1.75);
+      ctx.stroke();
+    }
+
+    // 8 Radyal Jeodezik Uzay-Zaman Bükülme Eğrisi
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+    ctx.lineWidth = 1.1;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI / 4) + spin * 0.6;
+      const outerX = vx + Math.cos(a) * (radius * 2.2);
+      const outerY = vy + Math.sin(a) * (radius * 2.2);
+      const ctrlAngle = a + 0.52;
+      const ctrlX = vx + Math.cos(ctrlAngle) * (radius * 1.15);
+      const ctrlY = vy + Math.sin(ctrlAngle) * (radius * 1.15);
+      const innerX = vx + Math.cos(a + 0.95) * (radius * 0.58);
+      const innerY = vy + Math.sin(a + 0.95) * (radius * 0.58);
+      ctx.beginPath();
+      ctx.moveTo(outerX, outerY);
+      if (typeof ctx.quadraticCurveTo === 'function') {
+        ctx.quadraticCurveTo(ctrlX, ctrlY, innerX, innerY);
+      } else {
+        ctx.lineTo(innerX, innerY);
+      }
+      ctx.stroke();
+    }
+
+    // 2. Arka Plan Yıldızlarının Kütleçekimsel Merceklenmesi (Einstein Halkası & Radyal Yıldız Bükülmesi)
+    if (Array.isArray(this.stars)) {
+      const lensR2 = lensRadius * lensRadius;
+      for (let i = 0; i < this.stars.length; i++) {
+        const star = this.stars[i];
+        if (!star) continue;
+        const dx = star.x - vx;
+        if (dx > lensRadius || dx < -lensRadius) continue;
+        const dy = star.y - vy;
+        if (dy > lensRadius || dy < -lensRadius) continue;
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= 64 || d2 >= lensR2) continue;
+        const dist = Math.sqrt(d2);
+        bentStarsCount++;
+        const pull = Math.max(0.15, 1 - dist / lensRadius);
+        const angle = Math.atan2(dy, dx);
+        const deflectedDist = Math.max(radius * 0.68, dist * (1 - pull * 0.38));
+        const sx = vx + Math.cos(angle) * deflectedDist;
+        const sy = vy + Math.sin(angle) * deflectedDist;
+        const tangentSpan = 0.18 + pull * 0.42;
+
+        ctx.strokeStyle = pull > 0.55 ? '#00f0ff' : '#e0f2fe';
+        ctx.lineWidth = 1.3 + pull * 1.2;
+        ctx.beginPath();
+        ctx.arc(vx, vy, deflectedDist, angle - tangentSpan * 0.5, angle + tangentSpan * 0.5);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(sx - 1, sy - 1, 2, 2);
+      }
+    }
+
+    ctx.restore();
+    this.lastLensingStats = { bentStarsCount, gridRings: 3, radialGeodesics: 8 };
+    return this.lastLensingStats;
   }
 }

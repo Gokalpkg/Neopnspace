@@ -5,8 +5,8 @@ import { t } from './i18n.js';
 import { sounds } from './audio.js';
 import { vibrate } from './vibration.js';
 
-export const APP_CURRENT_VERSION = '1.8.7';
-export const APP_CURRENT_VERSION_CODE = 65;
+export const APP_CURRENT_VERSION = (typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__) ? String(__APP_VERSION__) : '1.8.36';
+export const APP_CURRENT_VERSION_CODE = (typeof __APP_VERSION_CODE__ !== 'undefined' && Number.isFinite(Number(__APP_VERSION_CODE__))) ? Number(__APP_VERSION_CODE__) : 96;
 export const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.kaunos.neonspace';
 export const PLAY_STORE_MARKET_URI = 'market://details?id=com.kaunos.neonspace';
 
@@ -142,7 +142,7 @@ export function showUpdateModal({
       } catch (e) {}
 
       if (game && game.showToast) {
-        game.showToast(t('update_toast_postponed') || 'Güncelleme ertelendi.', '#00f0ff');
+        game.showToast(t('update_toast_postponed') || 'Update postponed.', '#00f0ff');
       }
     };
   }
@@ -152,6 +152,17 @@ export function showUpdateModal({
  * Ana Oyun Girişinde veya Arka Plandan Dönüşte Sürüm Kontrolü Yapar
  */
 export async function checkAppUpdate(game = null, { ignoreSessionCache = false } = {}) {
+  // İlk uçuşunu yapmamış (flights === 0) oyuncuya ilk açılışta asla güncelleme modalı açılmamalı
+  try {
+    const gamesPlayed = parseInt(localStorage.getItem('neon_games_played') || '0', 10) || 0;
+    const totalFlights = (game && game.pilotStats && typeof game.pilotStats.totalFlights === 'number')
+      ? game.pilotStats.totalFlights
+      : gamesPlayed;
+    if (totalFlights === 0 && gamesPlayed === 0) {
+      return;
+    }
+  } catch (e) {}
+
   // Eğer oyuncu bu oturumda ertele dediyse ve zorla sorma denmediyse sessizce geç
   if (!ignoreSessionCache) {
     try {

@@ -8,7 +8,7 @@ const wsUrl = `ws://127.0.0.1:${port}${browserPath}`;
 console.log('Connecting to browser ws:', wsUrl);
 const ws = new WebSocket(wsUrl);
 
-const AAB_FILE = 'C:\\Users\\USER\\Desktop\\NeonSpace_v1.3.7_release.aab';
+const AAB_FILE = 'C:\\Users\\USER\\Desktop\\YEPİSYENİ\\play_store_assets\\app-release.aab';
 const TRACK_URL = 'https://play.google.com/console/u/0/developers/8199861730425817381/app/4975743417199686988/tracks/4700545205001378002';
 
 const RELEASE_NOTES = `<tr-TR>

@@ -36,6 +36,17 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
+        <!-- Rich Cyberpunk Local Notification Receiver (BigPictureStyle + Custom Icons + Actions + Boot Restore) -->
+        <receiver
+            android:name=".RichNotificationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
         <!-- Google AdMob Uygulama Kimliği (App ID - Neon Space Survivor) -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
@@ -52,6 +63,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
+
+    <!-- Donanim Ozellikleri: Genis cihaz ve Google Play Games uyumlulugu -->
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
 </manifest>

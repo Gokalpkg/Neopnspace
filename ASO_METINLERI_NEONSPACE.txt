@@ -1,10 +1,10 @@
-=== NEON SPACE SURVIVOR: GOOGLE PLAY STORE ASO METİNLERİ ===
+=== NEON SPACE: GALAXY SURVIVOR: GOOGLE PLAY STORE ASO METİNLERİ ===
 
 [TÜRKÇE MAĞAZA METİNLERİ]
 
 (Başlık - Maks 30 Karakter):
-Neon Space: Roguelite Survivor
-(29 Karakter)
+Neon Space: Galaxy Survivor
+(27 Karakter)
 
 (Kısa Açıklama - Maks 80 Karakter):
 Dalgalar halinde gelen düşmanları yok et, gemini güçlendir ve hayatta kal!
@@ -15,7 +15,7 @@ Derin uzayın karanlığında binlerce uzaylı düşmana karşı tek başına ha
 
 Neon Space Survivor, retro neon grafikleri, dinamik rogue-lite mekanikleri ve adrenalin dolu mermi cehennemi (bullet heaven) aksiyonunu bir araya getiren bağımlılık yapıcı bir uzay hayatta kalma oyunudur!
 
-🚀 OYUN ÖZELLİKLERİ:
+OYUN ÖZELLİKLERİ:
 ★ Tek Parmakla Kolay Kontrol: Geminizi otomatik ateş mekaniğiyle yönlendirin, yüzlerce düşman gemisini tek dokunuşla savuşturun.
 ★ Sonsuz Build Çeşitliliği: Lazerler, güdümlü füzeler, plazma kalkanları ve drone destekleriyle kendi ölümcül kombinasyonunuzu yaratın.
 ★ Kalıcı Gelişim (Rogue-lite): Her oyunda topladığınız kristallerle geminizin zırhını, hızını, hasarını ve kritik vuruş gücünü kalıcı olarak yükseltin.
@@ -29,8 +29,8 @@ Uzay shooter, roguelike, retro arcade ve survivor oyunlarını seviyorsanız Neo
 [ENGLISH / GLOBAL STORE METADATA]
 
 (Title - Max 30 Characters):
-Neon Space: Roguelite Survivor
-(29 Characters)
+Neon Space: Galaxy Survivor
+(27 Characters)
 
 (Short Description - Max 80 Characters):
 Survive endless alien swarms, evolve high-tech weapons & upgrade your spaceship!
@@ -41,7 +41,7 @@ Can you survive alone against thousands of relentless alien swarms in the deep c
 
 Neon Space Survivor is an adrenaline-packed sci-fi roguelite survival game blending retro neon visuals, bullet-heaven mechanics, and deep ship customization!
 
-🚀 KEY FEATURES:
+KEY FEATURES:
 ★ Intuitive One-Thumb Controls: Effortlessly maneuver your spaceship with auto-firing laser weaponry and tight dodging.
 ★ Boundless Build Synergy: Combine plasma blades, homing missiles, orbital shields, and combat drones to craft overpowered loadouts.
 ★ Permanent Meta-Progression: Collect cosmic shards to permanently enhance your hull, firepower, speed, and critical multipliers.

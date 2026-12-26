@@ -277,7 +277,8 @@ test('S3.5: Meteor Swarm mutator configures meteorRate: 2.0 and crystalMult: 2.0
 test('S3.6: Daily Mutator completion reward awards +400 crystals upon surviving >= 60s', () => {
   const todayKey = new Date().toISOString().slice(0, 10);
   resetLocalStorage({
-    neon_total_crystals: 1000
+    neon_total_crystals: 1000,
+    neon_welcome_claimed: 'true'
   });
 
   game.currentMode = 'mutator';
@@ -297,6 +298,7 @@ test('S3.7: Daily Mutator completion reward is NOT awarded twice on the same day
   const todayKey = new Date().toISOString().slice(0, 10);
   resetLocalStorage({
     neon_total_crystals: 1450,
+    neon_welcome_claimed: 'true',
     [`neon_mutator_done_${todayKey}`]: 'true'
   });
 
@@ -315,7 +317,8 @@ test('S3.7: Daily Mutator completion reward is NOT awarded twice on the same day
 test('S3.8: Daily Mutator completion reward is NOT awarded if run time < 60s', () => {
   const todayKey = new Date().toISOString().slice(0, 10);
   resetLocalStorage({
-    neon_total_crystals: 1000
+    neon_total_crystals: 1000,
+    neon_welcome_claimed: 'true'
   });
 
   game.currentMode = 'mutator';

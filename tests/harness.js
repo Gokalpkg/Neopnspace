@@ -163,8 +163,22 @@ globalThis.window = globalThis;
 globalThis.innerWidth = 360;
 globalThis.innerHeight = 740;
 globalThis.localStorage = mockLocalStorage;
-globalThis.addEventListener = () => {};
-globalThis.removeEventListener = () => {};
+const windowListeners = new Map();
+globalThis.addEventListener = (type, fn) => {
+  if (!windowListeners.has(type)) windowListeners.set(type, []);
+  windowListeners.get(type).push(fn);
+};
+globalThis.removeEventListener = (type, fn) => {
+  if (windowListeners.has(type)) {
+    windowListeners.set(type, windowListeners.get(type).filter(f => f !== fn));
+  }
+};
+globalThis.dispatchEvent = (ev) => {
+  const type = (typeof ev === 'object' && ev.type) ? ev.type : String(ev);
+  const cbs = windowListeners.get(type);
+  if (cbs) cbs.forEach(fn => fn(ev));
+  return true;
+};
 globalThis.requestAnimationFrame = () => 1;
 globalThis.cancelAnimationFrame = () => {};
 

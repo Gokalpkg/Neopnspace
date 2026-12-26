@@ -2,6 +2,82 @@
 // Harici hiçbir ses dosyası indirmeden doğrudan tarayıcı/telefon çipi üzerinden 
 // 0 gecikmeli ses efektleri ve dinamik Synthwave arka plan müziği üretir.
 
+export const MAX_VOICES = 14;
+export const AUDIO_PRIORITY = {
+  BOSS_EVO: 0,        // P0: Boss / Evrim (en yuksek oncelik)
+  PLAYER_HIT_CRIT: 1, // P1: Oyuncu Hasari / Kritik
+  EXPLOSION_GEM: 2,   // P2: Patlama / XP Kristali
+  SHOT: 3             // P3: Standart Atis (en dusuk oncelik, ilk calinan)
+};
+
+export class VoicePool {
+  constructor(audioCtx, sfxGain, musicGain, maxVoices = MAX_VOICES) {
+    this.ctx = audioCtx;
+    this.sfxGain = sfxGain;
+    this.musicGain = musicGain;
+    this.maxVoices = Math.max(1, maxVoices | 0);
+    this.active = [];
+    this.stolenCount = 0;
+  }
+
+  acquire(priority, durationSec, createVoiceFn) {
+    if (!this.ctx) return false;
+    const now = this.ctx.currentTime || 0;
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      if (this.active[i].endsAt <= now) {
+        this.active.splice(i, 1);
+      }
+    }
+    if (this.active.length >= this.maxVoices) {
+      let victim = -1;
+      for (let i = 0; i < this.active.length; i++) {
+        const v = this.active[i];
+        // Daha dusuk oncelikli (daha buyuk sayi) veya ayni oncelikte daha eski sesi cal
+        if (v.priority > priority || (v.priority === priority && (victim === -1 || v.startedAt < this.active[victim].startedAt))) {
+          if (victim === -1 || v.priority > this.active[victim].priority || (v.priority === this.active[victim].priority && v.startedAt < this.active[victim].startedAt)) {
+            victim = i;
+          }
+        }
+      }
+      if (victim === -1) return false;
+      try {
+        if (typeof this.active[victim].steal === 'function') {
+          this.active[victim].steal(now);
+        }
+      } catch (e) {}
+      this.active.splice(victim, 1);
+      this.stolenCount++;
+    }
+    const handle = (typeof createVoiceFn === 'function') ? createVoiceFn(now, this.sfxGain) : null;
+    this.active.push({
+      priority,
+      startedAt: now,
+      endsAt: now + Math.max(0.02, Number(durationSec) || 0.1),
+      steal: (handle && typeof handle.steal === 'function') ? handle.steal : (() => {})
+    });
+    return true;
+  }
+
+  duckMusic(dbDrop = -4, holdSec = 0.18) {
+    if (!this.ctx || !this.musicGain || !this.musicGain.gain) return false;
+    const now = this.ctx.currentTime || 0;
+    const current = this.musicGain.gain.value;
+    const base = (typeof current === 'number' && current > 0.001) ? current : 0.48;
+    const ducked = Math.max(0.001, base * Math.pow(10, dbDrop / 20));
+    try {
+      if (typeof this.musicGain.gain.cancelScheduledValues === 'function') {
+        this.musicGain.gain.cancelScheduledValues(now);
+      }
+      this.musicGain.gain.setValueAtTime(base, now);
+      this.musicGain.gain.linearRampToValueAtTime(ducked, now + 0.015);
+      this.musicGain.gain.exponentialRampToValueAtTime(Math.max(0.001, base), now + Math.max(0.05, holdSec));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+}
+
 class SoundEngine {
   constructor() {
     this.ctx = null;
@@ -14,6 +90,8 @@ class SoundEngine {
     }
     this.isMuted = savedMuted || this.audioLevel === 0;
     this.bgmPlaying = false;
+    this.isBgmActive = localStorage.getItem('neon_bgm_enabled') !== 'false';
+    this._wasBgmPlayingBeforePause = false;
     this.bgmTimer = null;
     this.bgmStep = 0;
     this.isBossMode = false;
@@ -21,8 +99,30 @@ class SoundEngine {
     this.masterGain = null;
     this.sfxGain = null;
     this.musicGain = null;
+    this.musicLevel = parseInt(localStorage.getItem('neon_music_level') || '8', 10);
+    this.sfxLevel = parseInt(localStorage.getItem('neon_sfx_level') || '8', 10);
     this.combatIntensity = 0;
     this.pauseFilter = null;
+    this.voicePool = null;
+  }
+
+  duckMusic(dbDrop = -4, holdSec = 0.18) {
+    if (this.voicePool) {
+      return this.voicePool.duckMusic(dbDrop, holdSec);
+    }
+    if (!this.ctx || !this.musicGain || !this.musicGain.gain) return false;
+    const tempPool = new VoicePool(this.ctx, this.sfxGain, this.musicGain, MAX_VOICES);
+    return tempPool.duckMusic(dbDrop, holdSec);
+  }
+
+  _acquireVoice(priority, durationSec, stealFn = null) {
+    if (!this.ctx) return false;
+    if (!this.voicePool) {
+      this.voicePool = new VoicePool(this.ctx, this.sfxGain, this.musicGain, MAX_VOICES);
+    }
+    return this.voicePool.acquire(priority, durationSec, () => ({
+      steal: typeof stealFn === 'function' ? stealFn : (() => {})
+    }));
   }
 
   setCombatIntensity(level) {
@@ -46,13 +146,16 @@ class SoundEngine {
         if (this.pauseFilter) {
           this.musicGain.disconnect();
           this.pauseFilter.disconnect();
-          this.musicGain.connect(this.masterGain);
+          this.musicGain.connect(this.mainMusicFilter || this.masterGain);
         }
       }
     } catch (e) {}
   }
 
   pauseAudio() {
+    if (this.bgmPlaying) {
+      this._wasBgmPlayingBeforePause = true;
+    }
     this.stopBGM();
     if (this.ctx && this.ctx.state === 'running') {
       try {
@@ -62,10 +165,23 @@ class SoundEngine {
   }
 
   resumeAudio() {
+    const shouldRestartBgm = !!(this._wasBgmPlayingBeforePause && this.isBgmActive);
+    this._wasBgmPlayingBeforePause = false;
     if (this.ctx && this.ctx.state === 'suspended') {
       try {
-        this.ctx.resume().catch(() => {});
+        const p = this.ctx.resume();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            if (shouldRestartBgm && !this.bgmPlaying) {
+              this.startBGM();
+            }
+          }).catch(() => {});
+        } else if (shouldRestartBgm && !this.bgmPlaying) {
+          this.startBGM();
+        }
       } catch (e) {}
+    } else if (shouldRestartBgm && !this.bgmPlaying) {
+      this.startBGM();
     }
   }
 
@@ -89,7 +205,7 @@ class SoundEngine {
         this.sfxCompressor.release.setValueAtTime(0.08, this.ctx.currentTime);
 
         this.sfxGain = this.ctx.createGain();
-        this.sfxGain.gain.setValueAtTime(0.72, this.ctx.currentTime);
+        this.sfxGain.gain.setValueAtTime((this.sfxLevel / 8) * 0.72, this.ctx.currentTime);
         this.sfxGain.connect(this.sfxCompressor);
         this.sfxCompressor.connect(this.masterGain);
 
@@ -102,8 +218,10 @@ class SoundEngine {
 
         this.musicGain = this.ctx.createGain();
         this.isBgmActive = localStorage.getItem('neon_bgm_enabled') !== 'false';
-        this.musicGain.gain.setValueAtTime(this.isBgmActive ? 0.48 : 0, this.ctx.currentTime);
+        this.musicGain.gain.setValueAtTime(this.isBgmActive ? (this.musicLevel / 8) * 0.48 : 0, this.ctx.currentTime);
         this.musicGain.connect(this.mainMusicFilter);
+
+        this.voicePool = new VoicePool(this.ctx, this.sfxGain, this.musicGain, MAX_VOICES);
 
         // Performans: Paylaşımlı tek gürültü tamponu ve distorsiyonlu vuruş tamponu
         if (!this.sharedNoiseBuffer) {
@@ -171,9 +289,28 @@ class SoundEngine {
     this.isBgmActive = !this.isBgmActive;
     localStorage.setItem('neon_bgm_enabled', this.isBgmActive.toString());
     if (this.musicGain && this.ctx) {
-      this.musicGain.gain.setValueAtTime(this.isBgmActive ? 0.48 : 0, this.ctx.currentTime);
+      this.musicGain.gain.setValueAtTime(this.isBgmActive ? (this.musicLevel / 8) * 0.48 : 0, this.ctx.currentTime);
     }
     return this.isBgmActive;
+  }
+
+  setMusicLevel(level) {
+    this.musicLevel = Math.max(0, Math.min(8, level | 0));
+    localStorage.setItem('neon_music_level', String(this.musicLevel));
+    if (this.musicGain && this.ctx) {
+      const vol = this.isBgmActive ? (this.musicLevel / 8) * 0.48 : 0;
+      this.musicGain.gain.setValueAtTime(vol, this.ctx.currentTime);
+    }
+    return this.musicLevel;
+  }
+
+  setSfxLevel(level) {
+    this.sfxLevel = Math.max(0, Math.min(8, level | 0));
+    localStorage.setItem('neon_sfx_level', String(this.sfxLevel));
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setValueAtTime((this.sfxLevel / 8) * 0.72, this.ctx.currentTime);
+    }
+    return this.sfxLevel;
   }
 
   setComboFilter(combo, isFever = false) {
@@ -344,14 +481,12 @@ class SoundEngine {
     const isBoss = this.isBossMode;
     const intensity = isBoss ? 1.0 : (this.combatIntensity || 0);
 
-    // Kick: Düşük yoğunlukta sakin yarım-tempo (0 ve 16), yüksek yoğunlukta veya Boss'ta her 4 adımda bir
+    // Kick: 0. saniyeden itibaren enerjik 4'lük arcade ritmi; Boss öfkesinde çift vuruş
     let isKick = false;
     if (isBoss) {
       isKick = (step % 4 === 0) || (this.isBossEnraged && (step % 4 === 2));
-    } else if (intensity >= 0.25) {
-      isKick = (step % 4 === 0);
     } else {
-      isKick = (step === 0 || step === 16); // 0-60s sakin nabız
+      isKick = (step % 4 === 0);
     }
 
     if (isKick) {
@@ -359,14 +494,14 @@ class SoundEngine {
       this.applySidechainPump(now);
     }
 
-    // 80s Analog Snare: 60 saniye / 0.25 yoğunluk sonrasında devreye girer (4, 12, 20, 28)
-    if ((isBoss || intensity >= 0.25) && (step % 8 === 4)) {
+    // 80s Analog Snare: 0. saniyeden itibaren enerjik arka vuruş (4, 12, 20, 28)
+    if (step % 8 === 4) {
       this.playSynthSnare(now);
     }
 
-    // 16'lık Hi-Hat çıtırtısı (yoğunlukla beraber açılır)
+    // 16'lık Hi-Hat çıtırtısı (0. saniyeden canlı, yoğunlukla beraber güçlenir)
     if (step % 2 === 0) {
-      const vol = intensity < 0.25 ? 0.015 : (step % 4 === 2 ? 0.045 : 0.025);
+      const vol = intensity < 0.4 ? (step % 4 === 2 ? 0.032 : 0.018) : (step % 4 === 2 ? 0.050 : 0.028);
       this.playSynthHiHat(now, vol);
     }
 
@@ -556,6 +691,7 @@ class SoundEngine {
     try {
       const now = this.ctx.currentTime;
       if (this.lastLaserTime && now - this.lastLaserTime < 0.045) return;
+      if (!this._acquireVoice(AUDIO_PRIORITY.SHOT, 0.085)) return;
       this.lastLaserTime = now;
 
       // Dinamik pitch varyasyonu (%±6 rastgele sapma - monotonlaşmayı kırar)
@@ -563,21 +699,21 @@ class SoundEngine {
       const startFreq = 580 * pitchVariance;
       const endFreq = 160 * pitchVariance;
 
-      // Yumuşak lowpass/bandpass filtreleme: Tiz 8-bit metalik cırtlaklığı yok eder
+      // Keskin bilimkurgu plazma atağı (boğukluk yerine net üst frekans "snap" + dolgun gövde)
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(1100, now);
-      filter.frequency.exponentialRampToValueAtTime(280, now + 0.085);
-      filter.Q.value = 0.85;
+      filter.frequency.setValueAtTime(2800, now);
+      filter.frequency.exponentialRampToValueAtTime(560, now + 0.075);
+      filter.Q.value = 1.25;
 
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(startFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.085);
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(startFreq * 1.45, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq * 1.15, now + 0.075);
 
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
 
       // Mobil hoparlör kalibrasyonu: 280Hz–600Hz aralığında dolgun harmonik gövde (punchy saturation)
       const punchOsc = this.ctx.createOscillator();
@@ -745,9 +881,9 @@ class SoundEngine {
     try {
       const now = this.ctx.currentTime;
       if (this.lastExplosionTime && now - this.lastExplosionTime < 0.04 && !isLarge) return;
-      this.lastExplosionTime = now;
-
       const duration = isLarge ? 0.52 : 0.28;
+      if (!this._acquireVoice(isLarge ? AUDIO_PRIORITY.PLAYER_HIT_CRIT : AUDIO_PRIORITY.EXPLOSION_GEM, duration)) return;
+      this.lastExplosionTime = now;
       const noise = this.ctx.createBufferSource();
       noise.buffer = this.sharedDistortedNoiseBuffer || this.sharedNoiseBuffer;
 
@@ -929,6 +1065,7 @@ class SoundEngine {
       if (this.lastGemPlayTime && now - this.lastGemPlayTime < 0.045) {
         return;
       }
+      if (!this._acquireVoice(AUDIO_PRIORITY.EXPLOSION_GEM, 0.16)) return;
       this.lastGemPlayTime = now;
 
       if (this.lastGemTime && now - this.lastGemTime < 0.75) {
@@ -987,6 +1124,10 @@ class SoundEngine {
       osc2.start(now);
       osc2.stop(now + dur * 0.6);
     } catch (e) {}
+  }
+
+  playWarp() {
+    this.playWarpDrive();
   }
 
   // Hiperuzay Warp Motoru Sesi (Sub-Bass İvmelenme & Sonik Boşalma)
@@ -1202,10 +1343,56 @@ class SoundEngine {
     } catch (e) {}
   }
 
+  // Hızlı UI Tıklama Sesi
+  playClick() {
+    this.playCardSelect();
+  }
+
+  // Eklenti / Ekipman Takma Sesi
+  playEquip() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const now = this.ctx.currentTime;
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(1040, now + 0.08);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      this._autoDisconnect(osc, gain);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    } catch (e) {}
+  }
+
+  // Yetersiz Bakiye / Reddetme Sesi
+  playDenied() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      const now = this.ctx.currentTime;
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.linearRampToValueAtTime(140, now + 0.12);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      this._autoDisconnect(osc, gain);
+      osc.start(now);
+      osc.stop(now + 0.14);
+    } catch (e) {}
+  }
+
   // Oyuncunun Darbe Alma Sesi
   playPlayerHit() {
     if (this.isMuted || !this.ctx) return;
     try {
+      if (!this._acquireVoice(AUDIO_PRIORITY.PLAYER_HIT_CRIT, 0.16)) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'square';
@@ -1230,6 +1417,7 @@ class SoundEngine {
   playBossAlarm() {
     if (this.isMuted || !this.ctx) return;
     try {
+      if (!this._acquireVoice(AUDIO_PRIORITY.BOSS_EVO, 0.52)) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sawtooth';
@@ -1335,6 +1523,130 @@ class SoundEngine {
     } catch (e) {}
   }
 
+  // Acil Yörünge İkmal Kapsülü İniş Sesi (Atmosferik Giriş Uğultusu & Sonik Bomba)
+  playOrbitalDrop() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      const filter = this.ctx.createBiquadFilter();
+      osc.type = 'sawtooth';
+      filter.type = 'lowpass';
+      osc.frequency.setValueAtTime(650, now);
+      osc.frequency.exponentialRampToValueAtTime(45, now + 0.7);
+      filter.frequency.setValueAtTime(1400, now);
+      filter.frequency.linearRampToValueAtTime(250, now + 0.7);
+
+      gain.gain.setValueAtTime(0.28, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+
+      this._autoDisconnect(osc, gain, filter);
+      osc.start(now);
+      osc.stop(now + 0.7);
+    } catch (e) {}
+  }
+
+  // 4X Hiper Hasar / Quad-Damage Toplama Fanfarı
+  playQuadDamage() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const chords = [523.25, 659.25, 783.99, 1046.50, 1318.51];
+      chords.forEach((freq, idx) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.035);
+
+        gain.gain.setValueAtTime(0.2, now + idx * 0.035);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.035 + 0.18);
+
+        osc.connect(gain);
+        gain.connect(this.sfxGain);
+
+        this._autoDisconnect(osc, gain);
+        osc.start(now + idx * 0.035);
+        osc.stop(now + idx * 0.035 + 0.18);
+      });
+    } catch (e) {}
+  }
+
+  // Nano-Onarım Kiti Toplama Sesi (Kristal Şifa Tınısı)
+  playNanoRepair() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const freqs = [698.46, 880.00, 1046.50, 1396.91];
+      freqs.forEach((freq, idx) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.05);
+
+        gain.gain.setValueAtTime(0.18, now + idx * 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.05 + 0.22);
+
+        osc.connect(gain);
+        gain.connect(this.sfxGain);
+
+        this._autoDisconnect(osc, gain);
+        osc.start(now + idx * 0.05);
+        osc.stop(now + idx * 0.05 + 0.22);
+      });
+    } catch (e) {}
+  }
+
+  // Zaman Kilidi / Chrono Stasis Ses Efekti (Zaman Dondurma Çınlaması)
+  playChronoStasis() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1600, now);
+      osc.frequency.exponentialRampToValueAtTime(140, now + 0.55);
+
+      gain.gain.setValueAtTime(0.3, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+
+      this._autoDisconnect(osc, gain);
+      osc.start(now);
+      osc.stop(now + 0.55);
+    } catch (e) {}
+  }
+
+  // Sahra İkmal Podu Kırılma Sesi (Metalik Sandık Patlaması)
+  playSupplyPodCrack() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(60, now + 0.25);
+
+      gain.gain.setValueAtTime(0.32, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+
+      this._autoDisconnect(osc, gain);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    } catch (e) {}
+  }
+
   // Kritik Vuruş Çıtırtısı (Harmonik Kristal Çınlama - Tiz Çığlık Yerine Müzikal Ödül)
   playCrit() {
     if (this.isMuted || !this.ctx) return;
@@ -1370,6 +1682,8 @@ class SoundEngine {
   playEvolution() {
     if (this.isMuted || !this.ctx) return;
     try {
+      this._acquireVoice(AUDIO_PRIORITY.BOSS_EVO, 0.72);
+      this.duckMusic(-4, 0.18);
       const now = this.ctx.currentTime;
       // 1. Derin Sub-Bass Yükselişi (Dopamin hissi ve zemin titreşimi)
       const subOsc = this.ctx.createOscillator();
@@ -1413,6 +1727,7 @@ class SoundEngine {
 
   // Taktiksel Atılma / Dash Sesi (Futuristic Cyber Whoosh)
   playDash() {
+    this.lastPlayedSound = 'dash';
     if (this.isMuted || !this.ctx) return;
     try {
       const now = this.ctx.currentTime;
@@ -1432,6 +1747,47 @@ class SoundEngine {
       this._autoDisconnect(osc, gain);
       osc.start(now);
       osc.stop(now + 0.22);
+    } catch (e) {}
+  }
+
+  // Kuantum Atılması / Chrono Dash Warp Sesi (Dual-layer hyper-warp sweep + ion EMP chime)
+  playChronoDash() {
+    this.lastPlayedSound = 'chrono_dash';
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      // Katman 1: Yüksek hızlı warp sweep (Sine: 240Hz -> 1250Hz -> 90Hz)
+      const oscWarp = this.ctx.createOscillator();
+      const gainWarp = this.ctx.createGain();
+      oscWarp.type = 'sine';
+      oscWarp.frequency.setValueAtTime(240, now);
+      oscWarp.frequency.exponentialRampToValueAtTime(1250, now + 0.08);
+      oscWarp.frequency.exponentialRampToValueAtTime(90, now + 0.28);
+
+      gainWarp.gain.setValueAtTime(0.26, now);
+      gainWarp.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+      oscWarp.connect(gainWarp);
+      gainWarp.connect(this.sfxGain);
+      this._autoDisconnect(oscWarp, gainWarp);
+      oscWarp.start(now);
+      oscWarp.stop(now + 0.28);
+
+      // Katman 2: İyon / EMP Deşarj Çınlaması (Triangle: 1480Hz -> 360Hz)
+      const oscIon = this.ctx.createOscillator();
+      const gainIon = this.ctx.createGain();
+      oscIon.type = 'triangle';
+      oscIon.frequency.setValueAtTime(1480, now + 0.03);
+      oscIon.frequency.exponentialRampToValueAtTime(360, now + 0.22);
+
+      gainIon.gain.setValueAtTime(0.16, now + 0.03);
+      gainIon.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+      oscIon.connect(gainIon);
+      gainIon.connect(this.sfxGain);
+      this._autoDisconnect(oscIon, gainIon);
+      oscIon.start(now + 0.03);
+      oscIon.stop(now + 0.23);
     } catch (e) {}
   }
 
@@ -1596,6 +1952,7 @@ class SoundEngine {
   playCritHit() {
     if (this.isMuted || !this.ctx) return;
     try {
+      if (!this._acquireVoice(AUDIO_PRIORITY.PLAYER_HIT_CRIT, 0.13)) return;
       const now = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -1617,6 +1974,7 @@ class SoundEngine {
 
   // Ultimate Hazır Bildirimi (Armonik Çan)
   playUltimateReady() {
+    this.lastPlayedSound = 'ultimate_ready';
     if (this.isMuted || !this.ctx) return;
     try {
       const now = this.ctx.currentTime;
@@ -1991,6 +2349,7 @@ class SoundEngine {
 
   // 8. Gövde Hasarı / Kalp Atışı & Statik Glitch Sesi
   playHeartbeatGlitch() {
+    this.lastPlayedSound = 'heartbeat_glitch';
     if (this.isMuted || !this.ctx) return;
     try {
       const now = this.ctx.currentTime;
@@ -2011,11 +2370,49 @@ class SoundEngine {
     } catch (e) {}
   }
 
+  // Kritik Hasar Gerilim Nabzı & Çift Kalp Atışı (Low-HP Clutch Adrenaline Heartbeat & Warning Pulse)
+  playWarningPulse() {
+    this.lastPlayedSound = 'warning_pulse';
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      // İlk bas darbesi (Lub)
+      const osc1 = this.ctx.createOscillator();
+      const gain1 = this.ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(85, now);
+      osc1.frequency.exponentialRampToValueAtTime(38, now + 0.12);
+      gain1.gain.setValueAtTime(0.36, now);
+      gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc1.connect(gain1);
+      gain1.connect(this.sfxGain);
+      this._autoDisconnect(osc1, gain1);
+      osc1.start(now);
+      osc1.stop(now + 0.13);
+
+      // İkinci bas darbesi (Dub - daha tok ve rezonant)
+      const osc2 = this.ctx.createOscillator();
+      const gain2 = this.ctx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(105, now + 0.13);
+      osc2.frequency.exponentialRampToValueAtTime(32, now + 0.28);
+      gain2.gain.setValueAtTime(0.32, now + 0.13);
+      gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc2.connect(gain2);
+      gain2.connect(this.sfxGain);
+      this._autoDisconnect(osc2, gain2);
+      osc2.start(now + 0.13);
+      osc2.stop(now + 0.29);
+    } catch (e) {}
+  }
+
   // 9. Mitik Evrim Kartı Açılışı (Rising Arcane Charge -> Thunderous Bass Drop -> Celestial Choir Chime)
   playMythicEvolutionReveal() {
     this.lastPlayedSound = 'mythic_evolution_reveal';
     if (this.isMuted || !this.ctx) return;
     try {
+      this._acquireVoice(AUDIO_PRIORITY.BOSS_EVO, 0.9);
+      this.duckMusic(-4, 0.18);
       const now = this.ctx.currentTime;
 
       // Faz 1 (0 - 340ms): Yükselen Arcane Şarj (Enerji Küreleri İçe Çekilirken)
@@ -2197,6 +2594,8 @@ class SoundEngine {
     this.lastPlayedSound = 'legendary_fanfare';
     if (this.isMuted || !this.ctx) return;
     try {
+      this._acquireVoice(AUDIO_PRIORITY.BOSS_EVO, 0.85);
+      this.duckMusic(-4, 0.18);
       const now = this.ctx.currentTime;
       const notes = [523.25, 659.25, 783.99, 1046.50, 1318.51, 1567.98];
       for (let i = 0; i < notes.length; i++) {
@@ -2215,6 +2614,233 @@ class SoundEngine {
         osc.stop(start + dur + 0.01);
       }
     } catch (e) {}
+  }
+
+  // 14. Sci-Fi Robotic Vocoder Radio Announcer & Combat Callouts
+  getRadioAnnouncerProfile(eventKey) {
+    const profiles = {
+      hull_breach: {
+        carrierHz: 110,
+        modHz: 28,
+        formants: [
+          { f1: 720, f2: 1240, pitch: 118, dur: 0.085 },
+          { f1: 540, f2: 1680, pitch: 110, dur: 0.075 },
+          { f1: 810, f2: 1180, pitch: 132, dur: 0.095 },
+          { f1: 420, f2: 1920, pitch: 146, dur: 0.115 },
+          { f1: 680, f2: 1420, pitch: 124, dur: 0.125 }
+        ],
+        defaultText: 'WARNING: HULL BREACH — ADRENALINE OVERDRIVE!'
+      },
+      boss_detected: {
+        carrierHz: 96,
+        modHz: 24,
+        formants: [
+          { f1: 640, f2: 1150, pitch: 98, dur: 0.095 },
+          { f1: 480, f2: 1520, pitch: 92, dur: 0.085 },
+          { f1: 760, f2: 1320, pitch: 108, dur: 0.105 },
+          { f1: 580, f2: 1740, pitch: 96, dur: 0.115 },
+          { f1: 420, f2: 1080, pitch: 86, dur: 0.140 }
+        ],
+        defaultText: 'WARNING: SECTOR FLAGSHIP DETECTED!'
+      },
+      boss_enraged: {
+        carrierHz: 124,
+        modHz: 34,
+        formants: [
+          { f1: 820, f2: 1480, pitch: 130, dur: 0.080 },
+          { f1: 620, f2: 1860, pitch: 145, dur: 0.085 },
+          { f1: 890, f2: 1620, pitch: 164, dur: 0.095 },
+          { f1: 740, f2: 2050, pitch: 152, dur: 0.110 },
+          { f1: 520, f2: 1380, pitch: 138, dur: 0.130 }
+        ],
+        defaultText: 'ALERT: BOSS PHASE TWO — RAGE PROTOCOL!'
+      },
+      overdrive_ready: {
+        carrierHz: 146,
+        modHz: 32,
+        formants: [
+          { f1: 520, f2: 1450, pitch: 146.8, dur: 0.075 },
+          { f1: 680, f2: 1820, pitch: 174.6, dur: 0.080 },
+          { f1: 790, f2: 2150, pitch: 220.0, dur: 0.115 },
+          { f1: 640, f2: 2380, pitch: 293.6, dur: 0.145 }
+        ],
+        defaultText: 'OVERDRIVE CHARGED!'
+      },
+      singularity_active: {
+        carrierHz: 104,
+        modHz: 26,
+        formants: [
+          { f1: 440, f2: 1680, pitch: 116, dur: 0.085 },
+          { f1: 590, f2: 1320, pitch: 104, dur: 0.090 },
+          { f1: 720, f2: 1940, pitch: 138, dur: 0.095 },
+          { f1: 380, f2: 980, pitch: 92, dur: 0.135 },
+          { f1: 510, f2: 1560, pitch: 124, dur: 0.125 }
+        ],
+        defaultText: 'SINGULARITY VORTEX DEPLOYED!'
+      }
+    };
+    return profiles[eventKey] || {
+      carrierHz: 115,
+      modHz: 28,
+      formants: [
+        { f1: 600, f2: 1400, pitch: 120, dur: 0.085 },
+        { f1: 720, f2: 1750, pitch: 135, dur: 0.095 },
+        { f1: 540, f2: 1280, pitch: 112, dur: 0.115 }
+      ],
+      defaultText: String(eventKey || 'TRANSMISSION ACTIVE').toUpperCase()
+    };
+  }
+
+  playRadioAnnouncer(eventKey = 'overdrive_ready', customText = '') {
+    const key = String(eventKey || 'overdrive_ready');
+    const profile = this.getRadioAnnouncerProfile(key);
+    this.lastRadioAnnouncement = key;
+    this.lastRadioText = customText || profile.defaultText;
+    this.lastPlayedSound = 'radio_' + key;
+    if (!this.radioAnnouncementHistory) this.radioAnnouncementHistory = [];
+    this.radioAnnouncementHistory.push({
+      key,
+      text: this.lastRadioText,
+      timestamp: Date.now()
+    });
+    if (this.radioAnnouncementHistory.length > 25) {
+      this.radioAnnouncementHistory.shift();
+    }
+
+    if (this.isMuted || this.muted) {
+      return { eventKey: key, played: false, carrierHz: profile.carrierHz, syllables: profile.formants.length };
+    }
+
+    // 1. Optional Web Speech Synthesis Robotic Layer (100% safe headless/offline fallback)
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        window.speechSynthesis &&
+        typeof window.SpeechSynthesisUtterance === 'function' &&
+        localStorage.getItem('neon_vocoder_speech') === 'true'
+      ) {
+        window.speechSynthesis.cancel();
+        const utter = new window.SpeechSynthesisUtterance(this.lastRadioText);
+        utter.pitch = 0.45;
+        utter.rate = 1.15;
+        utter.volume = Math.min(1, ((this.sfxLevel || 8) / 8) * 0.55);
+        window.speechSynthesis.speak(utter);
+      }
+    } catch (e) {}
+
+    // 2. Procedural Web Audio Formant/Carrier Vocoder Synthesis
+    if (!this.ctx) {
+      try { this.init(); } catch (e) {}
+    }
+    if (!this.ctx || !this.sfxGain) {
+      return { eventKey: key, played: true, carrierHz: profile.carrierHz, syllables: profile.formants.length };
+    }
+
+    try {
+      const now = this.ctx.currentTime;
+
+      // Cut off any overlapping previous radio announcement so vocoder voices never garble
+      if (this._activeRadioMasterGain) {
+        try {
+          if (this._activeRadioMasterGain.gain) {
+            if (typeof this._activeRadioMasterGain.gain.cancelScheduledValues === 'function') {
+              this._activeRadioMasterGain.gain.cancelScheduledValues(now);
+            }
+            this._activeRadioMasterGain.gain.setValueAtTime(0.0001, now);
+          }
+          if (typeof this._activeRadioMasterGain.disconnect === 'function') {
+            this._activeRadioMasterGain.disconnect();
+          }
+        } catch (e) {}
+        this._activeRadioMasterGain = null;
+        this.preemptedRadioCount = (this.preemptedRadioCount || 0) + 1;
+      }
+
+      const radioMasterGain = this.ctx.createGain();
+      radioMasterGain.gain.setValueAtTime(1.0, now);
+      radioMasterGain.connect(this.sfxGain);
+      this._activeRadioMasterGain = radioMasterGain;
+
+      // Radio squelch click (walkie-talkie / cockpit comm open)
+      if (this.sharedNoiseBuffer) {
+        const sqNoise = this.ctx.createBufferSource();
+        sqNoise.buffer = this.sharedNoiseBuffer;
+        const sqFilter = this.ctx.createBiquadFilter();
+        sqFilter.type = 'bandpass';
+        sqFilter.frequency.setValueAtTime(2100, now);
+        sqFilter.Q.setValueAtTime(3.2, now);
+        const sqGain = this.ctx.createGain();
+        sqGain.gain.setValueAtTime(0.18, now);
+        sqGain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+        sqNoise.connect(sqFilter);
+        sqFilter.connect(sqGain);
+        sqGain.connect(radioMasterGain);
+        this._autoDisconnect(sqNoise, sqFilter, sqGain);
+        sqNoise.start(now);
+        sqNoise.stop(now + 0.038);
+      }
+
+      // Vocoder Formant Syllables (Sawtooth + Sub-Square Carrier -> Dual Formant Bandpass F1 & F2)
+      let cursor = now + 0.04;
+      for (let i = 0; i < profile.formants.length; i++) {
+        const syl = profile.formants[i];
+        const dur = syl.dur || 0.09;
+        const start = cursor;
+        const end = start + dur;
+        cursor = end + 0.018;
+
+        const carrier1 = this.ctx.createOscillator();
+        const carrier2 = this.ctx.createOscillator();
+        carrier1.type = 'sawtooth';
+        carrier2.type = 'square';
+        carrier1.frequency.setValueAtTime(syl.pitch || profile.carrierHz, start);
+        carrier2.frequency.setValueAtTime((syl.pitch || profile.carrierHz) * 0.5, start);
+
+        const formant1 = this.ctx.createBiquadFilter();
+        const formant2 = this.ctx.createBiquadFilter();
+        formant1.type = 'bandpass';
+        formant2.type = 'bandpass';
+        formant1.frequency.setValueAtTime(syl.f1 || 600, start);
+        formant2.frequency.setValueAtTime(syl.f2 || 1500, start);
+        formant1.Q.setValueAtTime(5.5, start);
+        formant2.Q.setValueAtTime(6.5, start);
+
+        const sylGain = this.ctx.createGain();
+        sylGain.gain.setValueAtTime(0.001, start);
+        sylGain.gain.linearRampToValueAtTime(0.24, start + 0.012);
+        sylGain.gain.exponentialRampToValueAtTime(0.001, end);
+
+        carrier1.connect(formant1);
+        carrier1.connect(formant2);
+        carrier2.connect(formant1);
+        formant1.connect(sylGain);
+        formant2.connect(sylGain);
+        sylGain.connect(radioMasterGain);
+
+        this._autoDisconnect(carrier1, formant1, formant2, sylGain);
+        this._autoDisconnect(carrier2, formant1, sylGain);
+        carrier1.start(start);
+        carrier2.start(start);
+        carrier1.stop(end + 0.005);
+        carrier2.stop(end + 0.005);
+      }
+
+      // Comm close beep + squelch tail
+      const closeBeep = this.ctx.createOscillator();
+      const closeGain = this.ctx.createGain();
+      closeBeep.type = 'sine';
+      closeBeep.frequency.setValueAtTime(1950, cursor);
+      closeBeep.frequency.setValueAtTime(1420, cursor + 0.025);
+      closeGain.gain.setValueAtTime(0.12, cursor);
+      closeGain.gain.exponentialRampToValueAtTime(0.001, cursor + 0.055);
+      closeBeep.connect(closeGain);
+      closeGain.connect(radioMasterGain);
+      this._autoDisconnect(closeBeep, closeGain);
+      closeBeep.start(cursor);
+      closeBeep.stop(cursor + 0.06);
+    } catch (e) {}
+
+    return { eventKey: key, played: true, carrierHz: profile.carrierHz, syllables: profile.formants.length };
   }
 }
 

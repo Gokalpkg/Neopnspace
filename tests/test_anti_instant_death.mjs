@@ -38,7 +38,7 @@ const game = getGame();
 // ------------------------------------------------------------------------------
 // 1. POST-HIT INVULNERABILITY (I-FRAMES) & MULTI-HIT BURST PROTECTION
 // ------------------------------------------------------------------------------
-test('1.1: Normal hull hit grants 28 invulnerability frames and blocks same-frame multi-hits', () => {
+test('1.1: Normal hull hit grants 60 invulnerability frames and blocks same-frame multi-hits', () => {
   game.startNewGame();
   game.currentSkinId = 'cyberpunk';
   game.player.hp = 100;
@@ -48,7 +48,7 @@ test('1.1: Normal hull hit grants 28 invulnerability frames and blocks same-fram
 
   game.takeDamage(15, 180, 500, 'projectile');
   assert.equal(game.player.hp, 85, 'First hit must reduce HP from 100 to 85');
-  assert.equal(game.player.invulnerableTimer, 28, 'Normal hit must grant 28 I-frames');
+  assert.equal(game.player.invulnerableTimer, 60, 'Normal hit must grant 60 I-frames');
 
   // Simulate 5 more hits in the exact same frame (0ms apart)
   for (let i = 0; i < 5; i++) {
@@ -78,7 +78,7 @@ test('1.2: Overlapping enemy projectile burst in updateEnemies only hits player 
   game.updateEnemies(1.0);
 
   assert.ok(game.player.hp >= 80, `Player HP must only take a single bullet hit (~18 dmg), got ${game.player.hp}`);
-  assert.equal(game.player.invulnerableTimer, 28, 'Player must have 28 I-frames active after bullet burst');
+  assert.equal(game.player.invulnerableTimer, 60, 'Player must have 60 I-frames active after bullet burst');
 });
 
 test('1.3: Overlapping enemy cluster in updateEnemies only damages player once', () => {
@@ -118,7 +118,8 @@ test('2.1: Hardened Shield Break penetrates excess damage to HP, grants 18 I-fra
   game.player.shield = 10;
   game.player.maxShield = 50;
   game.player.invulnerableTimer = 0;
-  game.particles.floatingTexts = [];
+  game.particles.floatingTexts.forEach(ft => { ft.active = false; });
+  game.particles._floatingTextCursor = 0;
 
   // Place 1 enemy projectile within 55px (40px away) and 1 outside 55px (110px away)
   const nearBullet = new EnemyProjectile(180, 510, 0, 2); // 40px away (<= 55px)
@@ -130,7 +131,7 @@ test('2.1: Hardened Shield Break penetrates excess damage to HP, grants 18 I-fra
 
   assert.equal(game.player.shield, 0, 'Shield must be depleted to 0');
   assert.equal(game.player.hp, 65, 'Excess damage must penetrate to HP (100 - 35 = 65)');
-  assert.equal(game.player.invulnerableTimer, 18, 'Shield break must grant 18 frames of invulnerability');
+  assert.equal(game.player.invulnerableTimer, 45, 'Shield break must grant 45 frames of invulnerability');
   assert.equal(game.enemyProjectiles.length, 1, 'Bullets within 55px must be cleared, leaving bullets outside 55px');
   assert.equal(game.enemyProjectiles[0], farBullet, 'Remaining bullet must be the one outside 55px');
 
@@ -153,7 +154,8 @@ test('3.1: Lethal damage triggers Last-Stand (Son Nefes) clamping HP to 1, grant
   game.player.invulnerableTimer = 0;
   game.player.lastStandUsed = false;
   game.temporalSlowTimer = 0;
-  game.particles.floatingTexts = [];
+  game.particles.floatingTexts.forEach(ft => { ft.active = false; });
+  game.particles._floatingTextCursor = 0;
 
   const bulletInside165 = new EnemyProjectile(180, 400, 0, 2); // 150px away (<= 165px)
   const bulletOutside165 = new EnemyProjectile(180, 350, 0, 2); // 200px away (> 165px)
@@ -225,7 +227,8 @@ test('4.1: Damage source telemetry records source, X, Y and lethal hit after Las
 
   // Expire I-frames while still at 1 HP and take second lethal hit
   game.player.invulnerableTimer = 0;
-  game.particles.floatingTexts = [];
+  game.particles.floatingTexts.forEach(ft => { ft.active = false; });
+  game.particles._floatingTextCursor = 0;
   game.takeDamage(20, 210, 510, 'boss_laser');
 
   assert.equal(game.player.hp, 0, 'Second lethal hit without healing must drop HP to 0');
@@ -271,14 +274,14 @@ test('1.4: Continuous Boss collision does NOT infinitely refresh invulnerableTim
   const boss = new Enemy(180, 140, 'boss_dreadnought', 1.0, 1.0);
   game.enemies = [boss];
 
-  // Frame 1: Boss collides with player, dealing damage and granting 30 I-frames
+  // Frame 1: Boss collides with player, dealing damage and granting 60 I-frames
   game.updateEnemies(1.0);
   const hpAfterFirstHit = game.player.hp;
   assert.ok(hpAfterFirstHit < 100, 'First Boss collision must damage player');
-  assert.equal(game.player.invulnerableTimer, 30, 'First Boss collision must grant 30 I-frames');
+  assert.equal(game.player.invulnerableTimer, 60, 'First Boss collision must grant 60 I-frames');
 
-  // Next 29 frames while still overlapping Boss: invulnerableTimer must count down to 1, NOT stay stuck at 30
-  for (let f = 0; f < 29; f++) {
+  // Next 59 frames while still overlapping Boss: invulnerableTimer must count down to 1, NOT stay stuck at 60
+  for (let f = 0; f < 59; f++) {
     boss.x = game.player.x;
     boss.y = game.player.y;
     game.player.invulnerableTimer = Math.max(0, game.player.invulnerableTimer - 1);
@@ -388,7 +391,7 @@ test('5.1: Multi-layer survivability chain: Phantom Phase -> Penetrating Shield 
   assert.equal(game.player.phoenixUsed, true, 'Phoenix must trigger when Last-Stand is already used');
   assert.equal(game.player.hp, 60, 'Phoenix Lv2 must revive player to 60 HP (60%)');
   assert.equal(game.player.shield, 50, 'Phoenix must restore full shield');
-  assert.equal(game.revivesUsed, 1, 'Revives used must be incremented to 1');
+  assert.equal(game.revivesUsed, 0, 'Phoenix passive revive must NOT increment revivesUsed');
   assert.equal(game.player.lastStandUsed, true, 'Last-Stand must NOT reset after Phoenix (strictly once per run)');
 
   // Verify suspend/resume preserves lastStandUsed and phoenixUsed while alive

@@ -1,4 +1,4 @@
-# NEON SPACE: GALAXY SURVIVOR (v1.8.5 - versionCode: 63)
+# NEON SPACE: GALAXY SURVIVOR (v1.8.7 - versionCode: 65)
 # GOOGLE PLAY CONSOLE YUKLEME VE YAYINLAMA REHBERI
 
 Bu klasor, oyununuzun en guncel dijital imzali AAB paketini, yuksek cozunurluklu pazarlama gorsellerini, A/B testi ikonlarini ve 10 dilde hazir magaza metinlerini eksiksiz icerir.
@@ -9,7 +9,7 @@ Bu klasor, oyununuzun en guncel dijital imzali AAB paketini, yuksek cozunurluklu
 
 | Dosya | Boyut / Cozunurluk | Nereye Yuklenecek? (Google Play Console) |
 |---|---|---|
-| `app-release.aab` | 20.3 MB (Dijital Imzali) | **Surumler (Production) -> Yeni Surum Olustur** |
+| `app-release.aab` | 21.3 MB (Dijital Imzali) | **Surumler (Production) -> Yeni Surum Olustur** |
 | `01_app_icon_512x512.png` | 512 x 512 px PNG | **Ana Magaza Girisi -> Uygulama Simgesi (Varyant A)** |
 | `icon_ab_test_variant_b_512.png` | 512 x 512 px PNG | **Magaza Girisi Denemeleri (A/B Testi Varyant B)** |
 | `02_feature_graphic_1024x500.png` | 1024 x 500 px PNG | **Ana Magaza Girisi -> One Cikan Gorsel** |
@@ -32,7 +32,7 @@ Bu klasor, oyununuzun en guncel dijital imzali AAB paketini, yuksek cozunurluklu
 1. Bilgisayarinizdan su dosyayi surukleyip birakin:
    `C:\Users\USER\Desktop\YEPISYENI\play_store_assets\app-release.aab`
    *(Veya `android\app\build\outputs\bundle\release\app-release.aab`)*
-2. Dosyanin basariyla yuklendigini ve surumun **1.8.5 (63)** olarak dogrulandigini gorun.
+2. Dosyanin basariyla yuklendigini ve surumun **1.8.7 (65)** olarak dogrulandigini gorun.
 
 ### Adim 3: Surum Notlarini Yapistirma (Release Notes)
 

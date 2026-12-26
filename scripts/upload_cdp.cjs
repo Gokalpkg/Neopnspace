@@ -31,7 +31,7 @@ http.get('http://127.0.0.1:9222/json', (res) => {
           id: 3,
           method: 'DOM.setFileInputFiles',
           params: {
-            files: ['C:\\Users\\USER\\Desktop\\NeonSpace_v1.2.9_release.aab'],
+            files: ['C:\\Users\\USER\\Desktop\\YEPİSYENİ\\play_store_assets\\app-release.aab'],
             nodeId: msg.result.nodeId
           }
         }));
