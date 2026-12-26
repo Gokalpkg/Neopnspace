@@ -48,15 +48,15 @@ export async function runTier1Tests() {
   // --------------------------------------------------------------------------
   // Feature 2: Quadratic XP Progression Pacing (Level 1=20, Level 2=45, Level 3=75 XP)
   // --------------------------------------------------------------------------
-  test('T1.2: XP Pacing Calibration matches requirements (20 / 45 / 75 XP)', () => {
+  test('T1.2: XP Pacing Calibration matches v1.8.41 piecewise linear curve (15 / 25 / 35 XP)', () => {
     assert.equal(typeof game.getNextLevelXp, 'function', 'game.getNextLevelXp must be a function');
     const xpLvl1 = game.getNextLevelXp(1);
     const xpLvl2 = game.getNextLevelXp(2);
     const xpLvl3 = game.getNextLevelXp(3);
 
-    assert.equal(xpLvl1, 20, `Level 1 XP threshold must be 20 XP (got ${xpLvl1})`);
-    assert.equal(xpLvl2, 45, `Level 2 XP threshold must be 45 XP (got ${xpLvl2})`);
-    assert.equal(xpLvl3, 75, `Level 3 XP threshold must be 75 XP (got ${xpLvl3})`);
+    assert.equal(xpLvl1, 15, `Level 1 XP threshold must be 15 XP (got ${xpLvl1})`);
+    assert.equal(xpLvl2, 25, `Level 2 XP threshold must be 25 XP (got ${xpLvl2})`);
+    assert.equal(xpLvl3, 35, `Level 3 XP threshold must be 35 XP (got ${xpLvl3})`);
   });
 
   // --------------------------------------------------------------------------

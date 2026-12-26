@@ -493,16 +493,17 @@ export class Enemy {
 
       case 'volatile_asteroid':
         this.radius = 22;
-        this.hp = Math.round(14 * waveMultiplier);
+        this.hp = Math.round(12 * waveMultiplier);
         this.maxHp = this.hp;
-        this.speedY = (0.7 + Math.random() * 0.25) * speedMultiplier;
-        this.speedX = (Math.random() - 0.5) * 0.4 * speedMultiplier;
-        this.score = 140;
-        this.color = '#c084fc';
+        this.speedY = (0.72 + Math.random() * 0.25) * speedMultiplier;
+        this.speedX = (Math.random() - 0.5) * 0.35 * speedMultiplier;
+        this.score = 120;
+        this.color = '#ff4d00';
         this.shape = this.generatePolygon(6, 22);
         this.rotSpeed = (Math.random() - 0.5) * 0.04;
         this.rot = 0;
         this.isVolatile = true;
+        this.isChainPlasmaBomb = true;
         break;
 
       case 'cargo_freighter':
@@ -587,11 +588,12 @@ export class Enemy {
         this.maxHp = this.hp;
         this.speedY = (0.75 + Math.random() * 0.35) * speedMultiplier;
         this.speedX = (Math.random() - 0.5) * 0.4 * speedMultiplier;
-        this.score = 50;
+        this.score = 80;
         this.color = '#ff4d00';
         this.shape = this.generatePolygon(6, 20);
         this.rotSpeed = (Math.random() - 0.5) * 0.04;
         this.rot = 0;
+        this.isChainPlasmaBomb = true;
         break;
 
       case 'asteroid_purple':
@@ -693,15 +695,94 @@ export class Enemy {
         break;
 
       case 'escort_fighter':
-        this.radius = 13;
+        this.radius = 14;
         this.hp = Math.round(ENEMY_BASE_HP.escort_fighter * waveMultiplier);
         this.maxHp = this.hp;
-        this.speed = 2.1 * speedMultiplier;
+        this.speed = 2.0 * speedMultiplier;
+        this.speedY = 0.9 * speedMultiplier;
         this.color = '#00f0ff';
         this.angle = Math.PI / 2;
-        this.shootTimer = 65 + Math.random() * 40;
-        this.score = 60;
-        this.maxDamagePerHitRatio = 0.5;
+        this.shootTimer = 90 + Math.random() * 40;
+        this.score = 95;
+        this.maxDamagePerHitRatio = 0.45;
+        this.isGuardianEscort = true;
+        this.escortOrbitAngle = Math.random() * Math.PI * 2;
+        this.escortOrbitRadius = 72;
+        this.shieldLinkTarget = null;
+        this.shieldLinkActive = false;
+        this.shieldLinkDamageMult = 0.72; // Linked boss/heavy takes 28% less damage until escort is destroyed
+        break;
+
+      case 'siphon_carrier':
+        this.radius = 24;
+        this.hp = Math.round((ENEMY_BASE_HP.siphon_carrier || 115) * waveMultiplier);
+        this.maxHp = this.hp;
+        this.speedY = 0.65 * speedMultiplier;
+        this.speedX = (Math.random() < 0.5 ? -1 : 1) * 0.48 * speedMultiplier;
+        this.hoverY = 82 + Math.random() * 54;
+        this.spawnCooldown = 240; // 4.0s at 60fps
+        this.spawnTimer = 90;
+        this.pendingSwarmerBurst = 0;
+        this.siphonLinkTarget = null;
+        this.siphonLinkActive = false;
+        this.shieldLinkDamageMult = 0.70;
+        this.score = 220;
+        this.color = '#a855f7';
+        this.isPriorityTarget = true;
+        this.maxDamagePerHitRatio = 0.30;
+        break;
+
+      case 'prism_splitter':
+        this.radius = 16;
+        this.hp = Math.round((ENEMY_BASE_HP.prism_splitter || 52) * waveMultiplier);
+        this.maxHp = this.hp;
+        this.speedY = 0.95 * speedMultiplier;
+        this.speedX = (Math.random() - 0.5) * 0.75 * speedMultiplier;
+        this.prismPattern = Math.random() < 0.5 ? 'plus' : 'cross';
+        this.prismPhase = Math.random() * Math.PI * 2;
+        this.score = 135;
+        this.color = '#22d3ee';
+        this.isPrismSplitter = true;
+        this.maxDamagePerHitRatio = 0.45;
+        break;
+
+      case 'railgun_sniper':
+        this.radius = 15;
+        this.hp = Math.round((ENEMY_BASE_HP.railgun_sniper || 64) * waveMultiplier);
+        this.maxHp = this.hp;
+        this.speedY = 1.2 * speedMultiplier;
+        this.speedX = 0;
+        this.hoverY = 66 + Math.random() * 44;
+        this.preferredSide = x < 200 ? 'left' : 'right';
+        this.sniperState = 'enter'; // enter -> aim (84f = 1.4s) -> cooldown
+        this.sniperTelegraphFrames = 84;
+        this.sniperTelegraphTimer = 0;
+        this.sniperCooldown = 140;
+        this.sniperAimAngle = Math.PI / 2;
+        this.justFiredRailgun = false;
+        this.score = 175;
+        this.color = '#ff1744';
+        this.isRailgunSniper = true;
+        this.maxDamagePerHitRatio = 0.40;
+        break;
+
+      case 'gravity_pulsar':
+        this.radius = 19;
+        this.hp = Math.round((ENEMY_BASE_HP.gravity_pulsar || 76) * waveMultiplier);
+        this.maxHp = this.hp;
+        this.speedY = 0.70 * speedMultiplier;
+        this.speedX = (Math.random() - 0.5) * 0.4 * speedMultiplier;
+        this.pulsarInterval = 180; // 3.0s at 60fps
+        this.pulsarTimer = 110;
+        this.pulsarTelegraphFrames = 42;
+        this.pulsarMode = Math.random() < 0.5 ? 'pull' : 'push';
+        this.pulsarRadius = 175;
+        this.justPulsed = false;
+        this.pulsarVisualTimer = 0;
+        this.score = 165;
+        this.color = '#818cf8';
+        this.isGravityPulsar = true;
+        this.maxDamagePerHitRatio = 0.35;
         break;
 
       case 'elite_scout':
@@ -745,7 +826,7 @@ export class Enemy {
       this.applyAffix(affix);
     } else if (!isStage1Classic && !this.isBoss && !this.shape && !this.isSwarmer && this.type !== 'asteroid_s' && this.type !== 'asteroid_m' && this.type !== 'asteroid_l' && waveMultiplier >= 1.15) {
       if (Math.random() < 0.16) {
-        const affixes = ['armored', 'blink', 'cluster_swarm'];
+        const affixes = ['armored', 'blink', 'cluster_swarm', 'shielded', 'splitter', 'vortex_pull'];
         this.applyAffix(affixes[Math.floor(Math.random() * affixes.length)]);
       }
     }
@@ -792,6 +873,18 @@ export class Enemy {
       if (this.speedX) this.speedX *= 1.35;
     } else if (norm === 'shielded') {
       this.hasFrontShield = true;
+      this.affixShieldMax = Math.max(20, Math.round(this.maxHp * 0.45));
+      this.affixShield = this.affixShieldMax;
+      this.affixShieldRegenDelay = 0;
+      this.affixShieldRegenRate = Math.max(0.08, this.affixShieldMax / 360);
+    } else if (norm === 'splitter') {
+      this.spawnsMiniElitesOnDeath = true;
+      this.miniEliteCount = 2;
+    } else if (norm === 'vortex_pull') {
+      this.vortexPullTimer = 90;
+      this.vortexPullInterval = 180;
+      this.vortexPullRadius = 165;
+      this.justVortexPulled = false;
     }
     return this;
   }
@@ -1472,19 +1565,121 @@ export class Enemy {
       }
     } else if (this.type === 'escort_fighter') {
       this.lifeTimer = (this.lifeTimer || 0) + dt;
-      // Güdümlü Muhafız / Kamikaze Avcısı: Oyuncunun yönüne doğru süzülür, doğrudan dalar
-      const targetAngle = Math.atan2(playerY - this.y, playerX - this.x);
-      let diff = targetAngle - this.angle;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      this.angle += diff * Math.min(1, 0.055 * dt);
-
-      this.x += Math.cos(this.angle) * this.speed * dt;
-      this.y += Math.sin(this.angle) * this.speed * dt;
-
-      // Ekran alt sınırı kaldırıldı: oyuncunun üzerine tam dalış yapar
-      if (this.y > screenHeight + 40 || this.x < -60 || this.x > screenWidth + 60 || this.lifeTimer > 450) {
+      // Gercek Muhafiz Eskort: Boss veya agir gemi varsa etrafinda yorungede doner ve kalkan bagi kurar
+      const anchor = this.shieldLinkTarget;
+      if (anchor && !anchor.toRemove && anchor.hp > 0) {
+        this.shieldLinkActive = true;
+        this.escortOrbitAngle = (this.escortOrbitAngle || 0) + 0.032 * dt;
+        const orbR = Math.max((anchor.radius || 28) + 34, this.escortOrbitRadius || 72);
+        const tx = anchor.x + Math.cos(this.escortOrbitAngle) * orbR;
+        const ty = anchor.y + Math.sin(this.escortOrbitAngle) * (orbR * 0.65);
+        this.x += (tx - this.x) * Math.min(1, 0.10 * dt);
+        this.y += (ty - this.y) * Math.min(1, 0.10 * dt);
+        this.angle = Math.atan2(playerY - this.y, playerX - this.x);
+      } else {
+        this.shieldLinkTarget = null;
+        this.shieldLinkActive = false;
+        this.time = (this.time || 0) + dt;
+        this.y += Math.max(0.55, this.speedY || 0.85) * dt;
+        this.x += Math.sin(this.time * 0.04) * 1.4 * dt;
+        this.angle = Math.atan2(playerY - this.y, playerX - this.x);
+      }
+      if (this.y > 24 && enemyProjectiles) {
+        this.shootTimer = (this.shootTimer || 110) - dt;
+        if (this.shootTimer <= 0) {
+          this.shootTimer = 115 + Math.random() * 35;
+          if (enemyProjectiles.length < 140) {
+            const spd = 3.1 * Math.min(1.45, this.speedMultiplier || 1.0);
+            enemyProjectiles.push(EnemyProjectile.spawn(this.x, this.y + 8, this.angle, spd, this.type));
+          }
+        }
+      }
+      if (!this.shieldLinkActive && (this.y > screenHeight + 40 || this.lifeTimer > 900)) {
         this.toRemove = true;
+      }
+    } else if (this.type === 'siphon_carrier') {
+      this.lifeTimer = (this.lifeTimer || 0) + dt;
+      this.time = (this.time || 0) + dt;
+      const targetHover = this.hoverY || 100;
+      if (this.y < targetHover) {
+        this.y += Math.max(0.7, this.speedY || 0.65) * 1.8 * dt;
+      } else {
+        this.y += Math.sin(this.time * 0.03) * 0.35 * dt;
+        this.x += (this.speedX || 0.45) * dt;
+      }
+      this.spawnTimer = (this.spawnTimer || 120) - dt;
+      if (this.spawnTimer <= 0) {
+        this.spawnTimer = this.spawnCooldown || 240;
+        this.pendingSwarmerBurst = 4 + Math.floor(Math.random() * 3); // 4-6 cosmic_swarmer
+      }
+      if (this.lifeTimer > 1600) {
+        this.speedY = 1.6;
+        this.y += this.speedY * dt;
+      }
+    } else if (this.type === 'prism_splitter') {
+      this.time = (this.time || 0) + dt;
+      this.prismPhase = (this.prismPhase || 0) + 0.04 * dt;
+      this.x += (this.speedX || 0) * dt + Math.sin(this.time * 0.045) * 0.7 * dt;
+      this.y += (this.speedY || 0.95) * dt;
+    } else if (this.type === 'railgun_sniper') {
+      this.lifeTimer = (this.lifeTimer || 0) + dt;
+      this.time = (this.time || 0) + dt;
+      const targetY = this.hoverY || 82;
+      const cornerX = this.preferredSide === 'left'
+        ? Math.max(34, (screenWidth || 400) * 0.14)
+        : Math.min((screenWidth || 400) - 34, (screenWidth || 400) * 0.86);
+      if (this.sniperState === 'enter') {
+        this.y += (targetY - this.y) * Math.min(1, 0.06 * dt);
+        this.x += (cornerX - this.x) * Math.min(1, 0.06 * dt);
+        if (Math.abs(this.y - targetY) < 10 && Math.abs(this.x - cornerX) < 18) {
+          this.sniperState = 'aim';
+          this.sniperTelegraphTimer = this.sniperTelegraphFrames || 84; // 1.4s lock
+          this.sniperAimAngle = Math.atan2(playerY - this.y, playerX - this.x);
+        }
+      } else if (this.sniperState === 'aim') {
+        this.sniperTelegraphTimer -= dt;
+        // Track gently during first 65% of telegraph, then lock angle for fair dodge
+        if (this.sniperTelegraphTimer > (this.sniperTelegraphFrames || 84) * 0.35) {
+          this.sniperAimAngle = Math.atan2(playerY - this.y, playerX - this.x);
+        }
+        if (this.sniperTelegraphTimer <= 0) {
+          if (enemyProjectiles && enemyProjectiles.length < 180) {
+            const boltSpeed = 11.5 * Math.min(1.45, this.speedMultiplier || 1.0);
+            const bolt = EnemyProjectile.spawn(this.x, this.y + 10, this.sniperAimAngle, boltSpeed, 'railgun_sniper');
+            bolt.radius = 5;
+            bolt.color = '#ff1744';
+            bolt.isRailgunBolt = true;
+            bolt.damage = 18;
+            enemyProjectiles.push(bolt);
+          }
+          this.justFiredRailgun = true;
+          this.sniperState = 'cooldown';
+          this.sniperCooldown = 140;
+        }
+      } else {
+        this.sniperCooldown -= dt;
+        this.x += Math.sin(this.time * 0.03) * 0.4 * dt;
+        if (this.sniperCooldown <= 0) {
+          this.sniperState = 'aim';
+          this.sniperTelegraphTimer = this.sniperTelegraphFrames || 84;
+          this.sniperAimAngle = Math.atan2(playerY - this.y, playerX - this.x);
+        }
+      }
+      if (this.lifeTimer > 1500) {
+        this.y += 2.0 * dt;
+      }
+    } else if (this.type === 'gravity_pulsar') {
+      this.lifeTimer = (this.lifeTimer || 0) + dt;
+      this.time = (this.time || 0) + dt;
+      this.x += (this.speedX || 0) * dt + Math.sin(this.time * 0.03) * 0.4 * dt;
+      this.y += Math.min(1.1, this.speedY || 0.70) * dt;
+      if (this.pulsarVisualTimer > 0) this.pulsarVisualTimer = Math.max(0, this.pulsarVisualTimer - dt);
+      this.pulsarTimer = (this.pulsarTimer || 120) - dt;
+      this.isTelegraphing = this.pulsarTimer > 0 && this.pulsarTimer <= (this.pulsarTelegraphFrames || 42);
+      if (this.pulsarTimer <= 0 && this.y > 24) {
+        this.pulsarTimer = this.pulsarInterval || 180;
+        this.justPulsed = true;
+        this.pulsarVisualTimer = 24;
       }
     } else if (this.type === 'elite_scout') {
       // Altın Elit Avcı: Sinüsoidal süzülme ve telgraflı ikili mermi
@@ -1533,6 +1728,21 @@ export class Enemy {
         this.y += this.speedY * dt;
       }
       this.x += this.speedX * dt;
+    }
+
+    if (this.affix === 'shielded' && this.affixShieldMax > 0) {
+      if ((this.affixShieldRegenDelay || 0) > 0) {
+        this.affixShieldRegenDelay = Math.max(0, this.affixShieldRegenDelay - dt);
+      } else if ((this.affixShield || 0) < this.affixShieldMax) {
+        this.affixShield = Math.min(this.affixShieldMax, (this.affixShield || 0) + (this.affixShieldRegenRate || 0.1) * dt);
+      }
+    }
+    if (this.affix === 'vortex_pull') {
+      this.vortexPullTimer = (this.vortexPullTimer || 120) - dt;
+      if (this.vortexPullTimer <= 0 && this.y > 24) {
+        this.vortexPullTimer = this.vortexPullInterval || 180;
+        this.justVortexPulled = true;
+      }
     }
 
     if (this.affix === 'blink' || this.affix === 'teleporter') {
@@ -1701,13 +1911,21 @@ export class Enemy {
         ? '#ffbe0b'
         : ((this.affix === 'shielded' || this.affix === 'blink' || this.affix === 'teleporter')
           ? '#00f0ff'
-          : (this.affix === 'cluster_swarm' || this.affix === 'split' ? '#05ffa1' : '#bf5af2'));
+          : ((this.affix === 'cluster_swarm' || this.affix === 'split' || this.affix === 'splitter') ? '#05ffa1' : '#bf5af2'));
       ctx.strokeStyle = auraColor;
       ctx.lineWidth = this.affix === 'armored' ? 3.2 : 2.2;
-      if (this.affix !== 'armored' && ctx.setLineDash) ctx.setLineDash([5, 4]);
+      if (this.affix !== 'armored' && this.affix !== 'shielded' && ctx.setLineDash) ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.arc(0, 0, this.radius * 1.35, 0, Math.PI * 2);
       ctx.stroke();
+      if (this.affix === 'shielded' && this.affixShieldMax > 0 && (this.affixShield || 0) > 0) {
+        const sRatio = Math.max(0, Math.min(1, this.affixShield / this.affixShieldMax));
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius * 1.48, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * sRatio);
+        ctx.stroke();
+      }
       if (ctx.setLineDash) ctx.setLineDash([]);
       if (this.affix && ctx.fillText) {
         const affixKey = this.affix === 'teleporter' ? 'affix_blink' : (this.affix === 'split' ? 'affix_cluster_swarm' : `affix_${this.affix}`);
@@ -2111,9 +2329,126 @@ export class Enemy {
       ctx.rotate(angle);
       this.drawPixelShip(ctx, 'dive_bomber');
     } else if (this.type === 'escort_fighter') {
-      // 8-bit Retro Piksel Boss Muhafızı
+      // Kalkan Bagi Muhafizi
       ctx.rotate(this.angle - Math.PI / 2);
       this.drawPixelShip(ctx, 'escort_fighter');
+      if (this.shieldLinkActive) {
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius * 1.28, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (this.type === 'siphon_carrier') {
+      // Suru Tasiyici & Kalkan Baglayici (Mor Hexagonal Tasiyici)
+      const r = this.radius || 24;
+      const pulse = 0.6 + Math.sin((this.aliveTime || 0) * 0.14) * 0.4;
+      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#1e1033';
+      ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : '#a855f7';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let h = 0; h < 6; h++) {
+        const ang = (h * Math.PI) / 3;
+        const px = Math.cos(ang) * r;
+        const py = Math.sin(ang) * (r * 0.85);
+        if (h === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Hangar core
+      ctx.fillStyle = `rgba(232, 121, 249, ${pulse})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#00f0ff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.18, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (this.type === 'prism_splitter') {
+      // Graze Besleyen Prizma Avcisi (Donen Camgobegi Elmas)
+      const r = this.radius || 16;
+      ctx.rotate(this.prismPhase || 0);
+      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#082f49';
+      ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : '#22d3ee';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.12);
+      ctx.lineTo(r * 1.0, 0);
+      ctx.lineTo(0, r * 1.12);
+      ctx.lineTo(-r * 1.0, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffbe0b';
+      ctx.beginPath();
+      ctx.arc(0, 0, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (this.type === 'railgun_sniper') {
+      // Telgrafli Keskin Nisanci
+      const r = this.radius || 15;
+      if (this.sniperState === 'aim' && this.sniperTelegraphTimer > 0) {
+        const prog = 1 - Math.max(0, this.sniperTelegraphTimer / (this.sniperTelegraphFrames || 84));
+        const aim = this.sniperAimAngle !== undefined ? this.sniperAimAngle : Math.PI / 2;
+        ctx.save();
+        ctx.strokeStyle = prog > 0.65 ? '#ff1744' : `rgba(255, 23, 68, ${0.35 + prog * 0.55})`;
+        ctx.lineWidth = prog > 0.7 ? 2.4 : 1.2;
+        if (prog < 0.7 && ctx.setLineDash) ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(aim) * 900, Math.sin(aim) * 900);
+        ctx.stroke();
+        if (ctx.setLineDash) ctx.setLineDash([]);
+        ctx.restore();
+      }
+      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#260811';
+      ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : '#ff1744';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(0, r * 1.25);
+      ctx.lineTo(r * 0.72, -r * 0.45);
+      ctx.lineTo(0, -r * 0.95);
+      ctx.lineTo(-r * 0.72, -r * 0.45);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, r * 0.25, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (this.type === 'gravity_pulsar') {
+      // Cekim / Itim Nabiz Dronu
+      const r = this.radius || 19;
+      const isPull = this.pulsarMode === 'pull';
+      const pCol = isPull ? '#818cf8' : '#f472b6';
+      if (this.isTelegraphing) {
+        const prog = 1 - Math.max(0, (this.pulsarTimer || 0) / (this.pulsarTelegraphFrames || 42));
+        const ringR = isPull ? (this.pulsarRadius || 175) * (1 - prog * 0.75) : r + prog * (this.pulsarRadius || 175) * 0.85;
+        ctx.save();
+        ctx.strokeStyle = pCol;
+        ctx.globalAlpha = 0.25 + prog * 0.45;
+        ctx.lineWidth = 2.2;
+        if (ctx.setLineDash) ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(r, ringR), 0, Math.PI * 2);
+        ctx.stroke();
+        if (ctx.setLineDash) ctx.setLineDash([]);
+        ctx.restore();
+      }
+      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#17153b';
+      ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : pCol;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
+      ctx.stroke();
     } else if (this.type === 'elite_scout') {
       // 8-bit Retro Piksel Altın Elit Avcı
       const pulse = 0.5 + Math.sin(this.time * 0.1) * 0.5;
@@ -2126,7 +2461,7 @@ export class Enemy {
     }
 
     // Zırhlı Filo Gemileri, Avcılar ve Darbe Alan Karşı Gemiler İçin Net Can Barı
-    const isShip = this.type === 'scout' || this.type === 'cruiser' || this.type === 'elite_scout' || this.type === 'shield_vanguard' || this.type === 'dive_bomber' || this.type === 'escort_fighter' || this.isFleetMember || this.isChampion;
+    const isShip = this.type === 'scout' || this.type === 'cruiser' || this.type === 'elite_scout' || this.type === 'shield_vanguard' || this.type === 'dive_bomber' || this.type === 'escort_fighter' || this.type === 'siphon_carrier' || this.type === 'prism_splitter' || this.type === 'railgun_sniper' || this.type === 'gravity_pulsar' || this.isFleetMember || this.isChampion;
     const isDamaged = this.hp < this.maxHp;
     if (!this.isBoss && !this.isIndestructible && ((isShip && (isDamaged || this.maxHp >= 20)) || (isDamaged && this.maxHp >= 30))) {
       const barW = Math.max(22, this.radius * 1.6);

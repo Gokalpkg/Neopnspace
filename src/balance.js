@@ -69,18 +69,33 @@ export const ECONOMY_FORMULAS = {
 
 // === ROGUELITE MATEMATİKSEL İLERLEME VE DENGE MERKEZİ ===
 export const XP_CURVE = {
-  base: 20,
-  linear: 25,
+  base: balanceConfig.xpCurve.tier1Base,
+  linear: balanceConfig.xpCurve.tier1Step,
   gemVariance: [0.7, 1.3],
-  // Kazanilan guclenme egrisi (20, 45, 75, 115, 165 XP...): 1. Bolum hizli erken ivme ve doyurucu level-up ritmi.
+  // Parcali lineer XP egrisi (balance_config.json): Lv.1-14 hizli FTUE, Lv.15 (+180) ve Lv.30 (+420) barajlari
   calcLevelXp(level) {
-    if (level <= 1) return 20;
-    if (level === 2) return 45;
-    if (level === 3) return 75;
-    if (level === 4) return 115;
-    if (level === 5) return 165;
-    const step = level - 5;
-    return Math.round(165 + step * 60 + Math.pow(step, 1.75) * 10);
+    const cfg = balanceConfig.xpCurve || {};
+    const lv = Math.max(1, Math.floor(Number(level) || 1));
+    const t1Max = cfg.tier1MaxLevel || 14;
+    const t1Base = cfg.tier1Base || 15;
+    const t1Step = cfg.tier1Step || 10;
+    const t2Max = cfg.tier2MaxLevel || 29;
+    const t2Base = cfg.tier2Base || 155;
+    const t2Step = cfg.tier2Step || 18;
+    const t2SpikeLv = cfg.tier2SpikeLevel || 15;
+    const t2SpikeBonus = cfg.tier2SpikeBonus || 180;
+    const t3Base = cfg.tier3Base || 425;
+    const t3Step = cfg.tier3Step || 28;
+    const t3SpikeLv = cfg.tier3SpikeLevel || 30;
+    const t3SpikeBonus = cfg.tier3SpikeBonus || 420;
+
+    if (lv <= t1Max) {
+      return Math.round(t1Base + (lv - 1) * t1Step);
+    }
+    if (lv <= t2Max) {
+      return Math.round(t2Base + (lv - t2SpikeLv) * t2Step + (lv === t2SpikeLv ? t2SpikeBonus : 0));
+    }
+    return Math.round(t3Base + (lv - t3SpikeLv) * t3Step + (lv === t3SpikeLv ? t3SpikeBonus : 0));
   }
 };
 
@@ -133,23 +148,62 @@ export function clampAreaMultiplier(val) {
   return Math.max(0.5, Math.min(cap, safe));
 }
 
-// Luck Olcekli Kart Nadirligi + 4-Seviye Rare+ Pity Timer
+// Luck Olcekli Kart Nadirligi (74/20/5/1 + mythic destegi) + 4-Seviye Rare+ Pity Timer
 export function rollCardRarity(luck = 1.0, rarePityCounter = 0, rng = Math.random) {
   const luckMin = (HARD_CAPS && Number.isFinite(HARD_CAPS.luckMin)) ? HARD_CAPS.luckMin : 0.5;
   const luckMax = (HARD_CAPS && Number.isFinite(HARD_CAPS.luckMax)) ? HARD_CAPS.luckMax : 3.0;
   const clampedLuck = Math.max(luckMin, Math.min(luckMax, Number(luck) || 1.0));
   const luckScale = (RNG_CONFIG && Number.isFinite(RNG_CONFIG.luckRarityScale)) ? RNG_CONFIG.luckRarityScale : 0.45;
   const pityThreshold = (RNG_CONFIG && Number.isFinite(RNG_CONFIG.rarePityLevels)) ? RNG_CONFIG.rarePityLevels : 4;
-  const luckBoost = 1 + luckScale * Math.max(0, clampedLuck - 1.0);
+  const weights = (RNG_CONFIG && RNG_CONFIG.rarityBaseWeights) || { common: 74, rare: 20, epic: 5, mythic: 1 };
+  const totalW = Math.max(1, (weights.common || 0) + (weights.rare || 0) + (weights.epic || 0) + (weights.mythic || 0));
+  const baseMythic = (weights.mythic || 0) / totalW;
+  const baseEpic = (weights.epic || 0) / totalW;
+  const baseRare = (weights.rare || 0) / totalW;
 
-  const epicChance = Math.min(0.25, CARD_RARITY.epic * luckBoost);
-  const rareChance = Math.min(0.55, CARD_RARITY.rare * luckBoost);
+  const luckBoost = 1 + luckScale * Math.max(0, clampedLuck - 1.0);
+  const mythicChance = Math.min(0.08, baseMythic * luckBoost);
+  const epicChance = Math.min(0.25, baseEpic * luckBoost);
+  const rareChance = Math.min(0.55, baseRare * luckBoost);
   const roll = Math.max(0, Math.min(0.999999999, Number(rng())));
 
-  if (roll < epicChance) return 'epic';
-  if (roll < epicChance + rareChance) return 'rare';
+  if (roll < mythicChance) return 'mythic';
+  if (roll < mythicChance + epicChance) return 'epic';
+  if (roll < mythicChance + epicChance + rareChance) return 'rare';
   if ((Number(rarePityCounter) || 0) >= pityThreshold) return 'rare';
   return 'normal';
+}
+
+export function calcFourthCardChance(luck = 1.0) {
+  const threshold = (RNG_CONFIG && Number.isFinite(RNG_CONFIG.fourthCardLuckThreshold)) ? RNG_CONFIG.fourthCardLuckThreshold : 1.5;
+  const maxChance = (RNG_CONFIG && Number.isFinite(RNG_CONFIG.fourthCardMaxChance)) ? RNG_CONFIG.fourthCardMaxChance : 0.45;
+  const clampedLuck = Math.max(0.5, Math.min(3.0, Number(luck) || 1.0));
+  if (clampedLuck < threshold) return 0;
+  const ratio = (clampedLuck - threshold) / Math.max(0.1, 3.0 - threshold);
+  return Math.min(maxChance, 0.22 + ratio * (maxChance - 0.22));
+}
+
+export function getStormMinutePool(elapsedSeconds = 0) {
+  const minutes = Math.max(0, (Number(elapsedSeconds) || 0) / 60);
+  const pools = (WAVE_DIRECTOR_CONFIG && Array.isArray(WAVE_DIRECTOR_CONFIG.stormMinutePools))
+    ? WAVE_DIRECTOR_CONFIG.stormMinutePools
+    : [];
+  let active = pools[0] || { minute: 0, minEnemies: 12, maxEnemies: 28, asteroidRatio: 0.25, pool: ['cosmic_swarmer', 'scout'], event: null };
+  for (let i = 0; i < pools.length; i++) {
+    if (minutes >= (pools[i].minute || 0)) active = pools[i];
+  }
+  return active;
+}
+
+export function calcHyperbolicFireInterval(baseInterval, effectiveSpeedMult = 1.0, zone = 'rear', isFever = false) {
+  const base = Math.max(4, Number(baseInterval) || 28);
+  const cdrMax = (HARD_CAPS && Number.isFinite(HARD_CAPS.cdrMax)) ? HARD_CAPS.cdrMax : 0.85;
+  const minRear = (HARD_CAPS && Number.isFinite(HARD_CAPS.minFireFramesRear)) ? HARD_CAPS.minFireFramesRear : 4;
+  const minFront = (HARD_CAPS && Number.isFinite(HARD_CAPS.minFireFramesFront)) ? HARD_CAPS.minFireFramesFront : 7;
+  const floor = isFever ? minRear : (zone === 'front' ? minFront : minRear);
+  const spd = Math.max(0.5, Number(effectiveSpeedMult) || 1.0);
+  const rawCdr = Math.max(0, Math.min(cdrMax, 1 - (1 / spd)));
+  return Math.max(floor, Math.round(base * (1 - rawCdr)));
 }
 
 // Segment-Cember CCD (Hizli dusman mermilerinin oyuncu hitbox'indan tunellemesini onler)
@@ -185,12 +239,17 @@ export function calcArmorTaken(rawDmg, armor = 0) {
   return Math.max(minTaken, Math.round(raw * mult));
 }
 
-// Vampire Survivors Tarzi Sans Olcekli 1 / 3 / 5 Odullu Sandik Dagitimi
+// Vampire Survivors Tarzi Sans Olcekli 1 / 3 / 5 Odullu Sandik Dagitimi (balance_config.json)
 export function rollChestItemCount(luck = 1.0, rng = Math.random) {
-  const clampedLuck = Math.max(0.5, Math.min(3.0, Number(luck) || 1.0));
+  const luckMin = (HARD_CAPS && Number.isFinite(HARD_CAPS.luckMin)) ? HARD_CAPS.luckMin : 0.5;
+  const luckMax = (HARD_CAPS && Number.isFinite(HARD_CAPS.luckMax)) ? HARD_CAPS.luckMax : 3.0;
+  const clampedLuck = Math.max(luckMin, Math.min(luckMax, Number(luck) || 1.0));
+  const cfg = (RNG_CONFIG && RNG_CONFIG.chestMultiRoll) || { fiveBase: 0.02, fiveCap: 0.18, threeBase: 0.18, threeCap: 0.45 };
+  const fiveChance = Math.min(cfg.fiveCap, cfg.fiveBase * clampedLuck);
+  const threeChance = Math.min(cfg.threeCap, cfg.threeBase * clampedLuck);
   const r = rng();
-  if (r <= 0.02 * clampedLuck) return 5;
-  if (r <= 0.12 * clampedLuck) return 3;
+  if (r <= fiveChance) return 5;
+  if (r <= fiveChance + threeChance) return 3;
   return 1;
 }
 
@@ -285,6 +344,10 @@ export const ENEMY_BASE_HP = {
   cruiser: 130,          // was 75 -> 130
   shield_vanguard: 110,   // was 58 -> 110
   elite_scout: 140,       // was 85 -> 140
+  siphon_carrier: 115,
+  prism_splitter: 52,
+  railgun_sniper: 64,
+  gravity_pulsar: 76,
   cargo_freighter: 50,
   cosmic_swarmer: 1,
   swarmer: 1
@@ -327,11 +390,14 @@ export const BOSS_COMBAT_TUNING = {
 };
 
 export const CARD_RARITY = {
-  normal: 0.80,
-  rare: 0.17,
-  epic: 0.03,
+  normal: 0.74,
+  rare: 0.20,
+  epic: 0.05,
+  mythic: 0.01,
   rareMult: 1.35,
-  epicLevels: 2
+  epicLevels: 2,
+  mythicLevels: 3,
+  mythicMult: 1.75
 };
 
 // 6 Geminin Rol, Fiyat Kademesi ve Güç Dengesi (Chrono Apex Zirvede 9.5/10)
@@ -591,25 +657,31 @@ export const TECH_WORKSHOP_CONFIG = {
 // Kesintisiz, Saldırgan ve Yoğun Düşman Doğum (Spawn) Akış Eğrisi
 export const SPAWN_PACING = {
   getClassicPacing(gameTime, playerLevel) {
+    const speedCap = (HARD_CAPS && Number.isFinite(HARD_CAPS.enemySpeedMultMax)) ? HARD_CAPS.enemySpeedMultMax : 1.45;
     if (gameTime < 15) return { interval: 38, speedMult: 1.00, maxEnemies: 5  };
-    if (gameTime < 30) return { interval: 30, speedMult: 1.12, maxEnemies: 7  };
-    if (gameTime < 55) return { interval: 22, speedMult: 1.25, maxEnemies: 10 };
-    if (gameTime < 80) return { interval: 18, speedMult: 1.38, maxEnemies: 12 };
+    if (gameTime < 30) return { interval: 30, speedMult: Math.min(speedCap, 1.10), maxEnemies: 7  };
+    if (gameTime < 55) return { interval: 22, speedMult: Math.min(speedCap, 1.20), maxEnemies: 10 };
+    if (gameTime < 80) return { interval: 18, speedMult: Math.min(speedCap, 1.30), maxEnemies: 12 };
     return {
       interval: Math.max(10, 15 - Math.floor((gameTime - 80) * 0.05)),
-      speedMult: Math.min(2.40, 1.55 + (gameTime - 80) * 0.008),
-      maxEnemies: 15
+      speedMult: Math.min(speedCap, 1.32 + (gameTime - 80) * 0.002),
+      maxEnemies: 18
     };
   },
   getStormPacing(gameTime) {
-    if (gameTime < 15) return { interval: 34, speedMult: 0.95, maxEnemies: 7  };
-    if (gameTime < 30) return { interval: 22, speedMult: 1.18, maxEnemies: 9  };
-    if (gameTime < 55) return { interval: 16, speedMult: 1.35, maxEnemies: 12 };
-    if (gameTime < 80) return { interval: 13, speedMult: 1.55, maxEnemies: 14 };
+    const speedCap = (HARD_CAPS && Number.isFinite(HARD_CAPS.enemySpeedMultMax)) ? HARD_CAPS.enemySpeedMultMax : 1.45;
+    const pool = getStormMinutePool(gameTime);
+    const maxCap = (HARD_CAPS && Number.isFinite(HARD_CAPS.maxActiveEnemies)) ? HARD_CAPS.maxActiveEnemies : 160;
+    const poolMax = Math.min(maxCap, Math.max(24, pool.maxEnemies || 28));
+    if (gameTime < 15) return { interval: 30, speedMult: 0.95, maxEnemies: Math.min(poolMax, 24), pool };
+    if (gameTime < 30) return { interval: 22, speedMult: Math.min(speedCap, 1.12), maxEnemies: poolMax, pool };
+    if (gameTime < 60) return { interval: 16, speedMult: Math.min(speedCap, 1.24), maxEnemies: poolMax, pool };
+    if (gameTime < 180) return { interval: 12, speedMult: Math.min(speedCap, 1.34), maxEnemies: poolMax, pool };
     return {
-      interval: Math.max(8, 12 - Math.floor((gameTime - 80) * 0.05)),
-      speedMult: Math.min(2.40, 1.70 + (gameTime - 80) * 0.008),
-      maxEnemies: 16
+      interval: Math.max(6, 11 - Math.floor((gameTime - 180) * 0.015)),
+      speedMult: Math.min(speedCap, 1.36 + (gameTime - 180) * 0.0005),
+      maxEnemies: poolMax,
+      pool
     };
   }
 };

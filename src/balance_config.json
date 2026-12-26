@@ -40,7 +40,12 @@
     "overdriveMightAdd": 0.35,
     "overdriveCdrAdd": 0.30,
     "overdriveCritAdd": 0.20,
-    "microAimAssistDeg": 7.0
+    "microAimAssistDeg": 7.0,
+    "frontZoneKillXpBonus": 0.25,
+    "frontZoneOverdriveBonus": 0.25,
+    "earlyDdaWindowSec": 60,
+    "earlyDdaHpRatio": 0.30,
+    "earlyDdaDropChanceBonus": 0.12
   },
   "xpCurve": {
     "tier1MaxLevel": 14,
@@ -70,11 +75,11 @@
     "endlessLoopSpawnAdd": 0.35,
     "endlessLoopDmgAdd": 0.25,
     "stormMinutePools": [
-      { "minute": 0, "minEnemies": 12, "maxEnemies": 28, "pool": ["cosmic_swarmer", "scout"], "event": null },
-      { "minute": 1, "minEnemies": 24, "maxEnemies": 45, "pool": ["cosmic_swarmer", "scout", "kamikaze"], "event": "v_swarm" },
-      { "minute": 3, "minEnemies": 48, "maxEnemies": 75, "pool": ["scout", "kamikaze", "cruiser", "volatile_core"], "event": "pincer_wave" },
-      { "minute": 6, "minEnemies": 85, "maxEnemies": 120, "pool": ["cruiser", "shield_vanguard", "dive_bomber", "elite_scout"], "event": "ring_surround" },
-      { "minute": 10, "minEnemies": 120, "maxEnemies": 160, "pool": ["shield_vanguard", "dive_bomber", "escort_fighter", "tether_drone"], "event": "final_swarm" }
+      { "minute": 0, "minEnemies": 12, "maxEnemies": 28, "asteroidRatio": 0.25, "pool": ["cosmic_swarmer", "scout", "prism_splitter"], "event": null },
+      { "minute": 1, "minEnemies": 24, "maxEnemies": 48, "asteroidRatio": 0.22, "pool": ["cosmic_swarmer", "scout", "kamikaze", "prism_splitter", "railgun_sniper"], "event": "v_swarm" },
+      { "minute": 3, "minEnemies": 48, "maxEnemies": 80, "asteroidRatio": 0.20, "pool": ["scout", "kamikaze", "cruiser", "prism_splitter", "railgun_sniper", "gravity_pulsar", "siphon_carrier", "volatile_core"], "event": "pincer_wave" },
+      { "minute": 6, "minEnemies": 85, "maxEnemies": 120, "asteroidRatio": 0.20, "pool": ["cruiser", "shield_vanguard", "dive_bomber", "elite_scout", "siphon_carrier", "gravity_pulsar", "railgun_sniper", "prism_splitter"], "event": "ring_surround" },
+      { "minute": 10, "minEnemies": 120, "maxEnemies": 160, "asteroidRatio": 0.20, "pool": ["shield_vanguard", "dive_bomber", "escort_fighter", "tether_drone", "siphon_carrier", "gravity_pulsar", "railgun_sniper", "prism_splitter"], "event": "final_swarm" }
     ]
   },
   "rngAndSlots": {

@@ -2,8 +2,8 @@
 import { FirebaseAnalytics } from '@capacitor-firebase/analytics';
 import { FirebaseCrashlytics } from '@capacitor-firebase/crashlytics';
 
-const APP_VERSION = (typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__) ? String(__APP_VERSION__) : '1.8.40';
-const APP_VERSION_CODE = (typeof __APP_VERSION_CODE__ !== 'undefined' && Number.isFinite(Number(__APP_VERSION_CODE__))) ? Number(__APP_VERSION_CODE__) : 100;
+const APP_VERSION = (typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__) ? String(__APP_VERSION__) : '1.8.41';
+const APP_VERSION_CODE = (typeof __APP_VERSION_CODE__ !== 'undefined' && Number.isFinite(Number(__APP_VERSION_CODE__))) ? Number(__APP_VERSION_CODE__) : 101;
 
 class AnalyticsManager {
   constructor() {

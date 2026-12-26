@@ -246,7 +246,7 @@ describe('v1.8.37 Policy, D1 Retention, Notifications, Analytics & Playable Ad S
     assert.ok(zipStat.size > 1000 && zipStat.size < 5 * 1024 * 1024, `Playable zip size out of bounds: ${zipStat.size}`);
   });
 
-  it('V1: All version references are synced to 1.8.40 (versionCode 100)', () => {
+  it('V1: All version references are synced to 1.8.41 (versionCode 101)', () => {
     const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
     const gradle = fs.readFileSync('android/app/build.gradle', 'utf8');
     const analytics = fs.readFileSync('src/analytics.js', 'utf8');
@@ -254,11 +254,11 @@ describe('v1.8.37 Policy, D1 Retention, Notifications, Analytics & Playable Ad S
     const html = fs.readFileSync('index.html', 'utf8');
     const viteCfg = fs.readFileSync('vite.config.js', 'utf8');
 
-    assert.strictEqual(pkg.version, '1.8.40');
-    assert.ok(gradle.includes('versionCode 100') && gradle.includes('versionName "1.8.40"'));
-    assert.ok(analytics.includes("'1.8.40'") && analytics.includes(': 100'));
-    assert.ok(updater.includes("'1.8.40'") && updater.includes(': 100'));
-    assert.ok(html.includes('v1.8.40'));
-    assert.ok(viteCfg.includes("'1.8.40'") && viteCfg.includes('versionCode = 100'));
+    assert.strictEqual(pkg.version, '1.8.41');
+    assert.ok(gradle.includes('versionCode 101') && gradle.includes('versionName "1.8.41"'));
+    assert.ok(analytics.includes("'1.8.41'") && analytics.includes(': 101'));
+    assert.ok(updater.includes("'1.8.41'") && updater.includes(': 101'));
+    assert.ok(html.includes('v1.8.41'));
+    assert.ok(viteCfg.includes("'1.8.41'") && viteCfg.includes('versionCode = 101'));
   });
 });

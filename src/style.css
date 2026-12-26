@@ -12612,6 +12612,22 @@ body.ftue-active #btn-start {
   border-color: #f5b700 !important;
 }
 
+#level-modal .upgrade-item-card.card-rarity-mythic {
+  background: linear-gradient(180deg, #320f29 0%, #1b0b1a 100%) !important;
+  border-color: #ff0077 !important;
+  box-shadow: 0 3px 0 #4a0428, inset 0 0 0 1px rgba(255, 0, 119, 0.45) !important;
+}
+
+#level-modal .has-four-cards .upgrade-item-card {
+  padding: 6px 8px 6px 10px !important;
+  gap: 8px !important;
+}
+
+#level-modal .has-four-cards .card-art-box {
+  width: 40px !important;
+  height: 40px !important;
+}
+
 #level-modal .upgrade-item-card.evolution-card {
   background: linear-gradient(180deg, #28163a 0%, #1a1029 100%) !important;
   border-color: #f5b700 !important;

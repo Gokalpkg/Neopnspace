@@ -13,7 +13,7 @@ function tSafe(key, vars) {
   return (val && val !== key) ? val : null;
 }
 import { analytics } from './analytics.js';
-import { THEME_PALETTE, SHIP_BALANCE, PILOT_BALANCE, TECH_WORKSHOP_CONFIG, SPAWN_PACING, ECONOMY_FORMULAS, ART_BIBLE_PROMPT_TEMPLATE, PLAYER_BASE_CONFIG, DROP_RATES, HYPER_MODE_CONFIG, XP_CURVE, DIFFICULTY_CURVE, CARD_RARITY, ENEMY_BASE_HP, BOSS_ROSTER_HP, BOSS_COMBAT_TUNING, SHIP_AUGMENTS, WEAPON_ARCHETYPES, BRANCHING_EVOLUTIONS, UPGRADE_BALANCE_TUNING, HORDE_WAVE_CONFIG, KNOCKBACK_CONFIG, HARD_CAPS, RNG_CONFIG, WAVE_DIRECTOR_CONFIG, calcArmorTaken, calcEnemyDamageScale, clampDamageMultiplier, clampAreaMultiplier, rollCardRarity, segmentCircleIntersects, rollChestItemCount, sampleWeightedWithoutReplacement, fisherYatesShuffle, LIMIT_BREAK_CARDS } from './balance.js';
+import { THEME_PALETTE, SHIP_BALANCE, PILOT_BALANCE, TECH_WORKSHOP_CONFIG, SPAWN_PACING, ECONOMY_FORMULAS, ART_BIBLE_PROMPT_TEMPLATE, PLAYER_BASE_CONFIG, DROP_RATES, HYPER_MODE_CONFIG, XP_CURVE, DIFFICULTY_CURVE, CARD_RARITY, ENEMY_BASE_HP, BOSS_ROSTER_HP, BOSS_COMBAT_TUNING, SHIP_AUGMENTS, WEAPON_ARCHETYPES, BRANCHING_EVOLUTIONS, UPGRADE_BALANCE_TUNING, HORDE_WAVE_CONFIG, KNOCKBACK_CONFIG, HARD_CAPS, COMBAT_CONFIG, RNG_CONFIG, WAVE_DIRECTOR_CONFIG, calcArmorTaken, calcEnemyDamageScale, clampDamageMultiplier, clampAreaMultiplier, rollCardRarity, calcFourthCardChance, getStormMinutePool, calcHyperbolicFireInterval, segmentCircleIntersects, rollChestItemCount, sampleWeightedWithoutReplacement, fisherYatesShuffle, LIMIT_BREAK_CARDS } from './balance.js';
 import { EventBus } from './events.js';
 import { ChestVfxController, LegendaryChestOverlay, CHEST_TIERS } from './chest-vfx-controller.js';
 import { notifications } from './notifications.js';
@@ -15594,7 +15594,10 @@ class Game {
   // Düşman Türü ve İlerleme Derinliğine Göre Kalibre Edilmiş XP / Kristal Ganimeti
   dropEnemyLoot(enemy) {
     if (enemy._droppedHazardGem) return;
-    const mult = this.getProgressionXpMultiplier();
+    const frontXpBonus = (this.player && this.player.combatZone === 'front')
+      ? (1 + ((COMBAT_CONFIG && Number.isFinite(COMBAT_CONFIG.frontZoneKillXpBonus)) ? COMBAT_CONFIG.frontZoneKillXpBonus : 0.25))
+      : 1.0;
+    const mult = this.getProgressionXpMultiplier() * frontXpBonus;
 
     // 1. Açılış Meteor Kümesi (Opening Cluster):
     if (enemy.isOpeningCluster) {
@@ -15677,7 +15680,15 @@ class Game {
       const val = Math.max(2, Math.round(1.5 * mult));
       this.gems.push(Gem.spawn(enemy.x, enemy.y, val));
     } else if (enemy.type === 'escort_fighter') {
-      this.gems.push(Gem.spawn(enemy.x, enemy.y, 1));
+      this.gems.push(Gem.spawn(enemy.x, enemy.y, Math.max(1, Math.round(1.5 * mult))));
+    } else if (enemy.type === 'siphon_carrier') {
+      const sVal = Math.max(2, Math.round(2.5 * mult));
+      for (let k = 0; k < 3; k++) {
+        this.gems.push(Gem.spawn(enemy.x + (Math.random() * 20 - 10), enemy.y + (Math.random() * 20 - 10), sVal));
+      }
+    } else if (enemy.type === 'prism_splitter' || enemy.type === 'railgun_sniper' || enemy.type === 'gravity_pulsar') {
+      const nVal = Math.max(2, Math.round(2 * mult));
+      this.gems.push(Gem.spawn(enemy.x, enemy.y, nVal));
     } else if (enemy.isSwarmer || enemy.type === 'cosmic_swarmer' || enemy.type === 'swarmer') {
       this.gems.push(Gem.spawn(enemy.x, enemy.y, 1));
     } else {
@@ -16020,11 +16031,20 @@ class Game {
     if ((upg.cryoShards || 0) >= 1) { synergyWeights.shield = (synergyWeights.shield || 1) + 0.6; synergyWeights.missiles = (synergyWeights.missiles || 1) + 0.6; }
 
 
-    const needed = Math.max(0, 3 - choices.length);
+    const playerLuck = Math.max(0.5, Math.min(3.0, (this.player && this.player.luck) || 1.0));
+    const ownedLuckBonus = (RNG_CONFIG && Number.isFinite(RNG_CONFIG.ownedLuckWeightBonus)) ? RNG_CONFIG.ownedLuckWeightBonus : 0.25;
+    const fourthCardChance = calcFourthCardChance(playerLuck);
+    const targetCardCount = (fourthCardChance > 0 && Math.random() < fourthCardChance) ? 4 : 3;
+
+    const needed = Math.max(0, targetCardCount - choices.length);
     const sampled = sampleWeightedWithoutReplacement(
       availableUpgrades,
       needed,
-      (u) => (synergyWeights[u.id] || 1.0)
+      (u) => {
+        const synW = synergyWeights[u.id] || 1.0;
+        const ownedLvl = (upg && upg[u.id]) || 0;
+        return synW + (ownedLvl > 0 ? ownedLuckBonus * playerLuck * Math.min(ownedLvl, 3) : 0);
+      }
     );
     for (let i = 0; i < sampled.length; i++) {
       choices.push(sampled[i]);
@@ -16109,12 +16129,13 @@ class Game {
         isBonus: true
       }));
 
-    const lbSample = sampleWeightedWithoutReplacement(limitBreakCards, Math.max(0, 3 - choices.length), () => 1.0);
-    while (choices.length < 3 && lbSample.length > 0) {
+    const lbSample = sampleWeightedWithoutReplacement(limitBreakCards, Math.max(0, targetCardCount - choices.length), () => 1.0);
+    while (choices.length < targetCardCount && lbSample.length > 0) {
       choices.push(lbSample.shift());
     }
 
     cardsContainer.innerHTML = '';
+    cardsContainer.classList.toggle('has-four-cards', choices.length >= 4);
     let rolledRareOrBetterThisLevel = false;
     let hadRarityEligibleCard = false;
     choices.forEach((upgrade, idx) => {
@@ -16122,20 +16143,22 @@ class Game {
         hadRarityEligibleCard = true;
         const pityForThisCard = rolledRareOrBetterThisLevel ? 0 : (this.player.rarePityCounter || 0);
         upgrade.rarity = rollCardRarity(this.player.luck || 1.0, pityForThisCard);
-        if (upgrade.rarity === 'rare' || upgrade.rarity === 'epic') {
+        if (upgrade.rarity === 'rare' || upgrade.rarity === 'epic' || upgrade.rarity === 'mythic') {
           rolledRareOrBetterThisLevel = true;
         }
       }
+      const isMythic = upgrade.rarity === 'mythic';
       const isEpic = upgrade.rarity === 'epic';
       const isRare = upgrade.rarity === 'rare';
       const isBanishable = !upgrade.isEvolution && !upgrade.isLimitBreak;
       const cardBorderColor = upgrade.isEvolution ? '#f5b700'
         : upgrade.isCorrupted ? '#e11d48'
         : upgrade.isLimitBreak ? '#f97316'
+        : isMythic ? '#ff0077'
         : (isEpic || upgrade.isRelic) ? '#f5b700'
         : isRare ? '#00d4ff'
         : (upgrade.color || '#38bdf8');
-      const cardGlow = isEpic ? 'rgba(245, 183, 0, 0.45)' : (isRare ? 'rgba(0, 212, 255, 0.35)' : `${cardBorderColor}40`);
+      const cardGlow = isMythic ? 'rgba(255, 0, 119, 0.50)' : (isEpic ? 'rgba(245, 183, 0, 0.45)' : (isRare ? 'rgba(0, 212, 255, 0.35)' : `${cardBorderColor}40`));
 
       const card = document.createElement('div');
       card.className = [
@@ -16144,6 +16167,7 @@ class Game {
         upgrade.isCorrupted ? 'corrupted-card' : '',
         upgrade.isRelic ? 'relic-item-card' : '',
         upgrade.isLimitBreak ? 'limit-break-card' : '',
+        isMythic ? 'card-rarity-mythic' : '',
         isEpic ? 'card-rarity-epic' : '',
         isRare ? 'card-rarity-rare' : '',
         isBanishable ? 'banishable' : 'non-banishable'
@@ -16178,6 +16202,8 @@ class Game {
         levelTag = `<span class="card-level-badge corrupted-badge">${tSafe('card_corrupted_tag') || 'RISK / REWARD'}</span>`;
       } else if (upgrade.isBonus) {
         levelTag = `<span class="card-level-badge overdrive-tag">${txt('card_overdrive_tag')}</span>`;
+      } else if (isMythic) {
+        levelTag = `<span class="card-level-badge mythic-tag">${tSafe('card_rarity_mythic') || 'MYTHIC'}</span>`;
       } else if (isEpic) {
         levelTag = `<span class="card-level-badge epic-tag">${t('card_rarity_epic')}</span>`;
       } else if (isRare) {
@@ -17438,16 +17464,21 @@ class Game {
       pool.push(sampledUpgrades[i]);
     }
     // 4+4 yuvalar tamamen doluysa In-Run Limit Break kartlariyla tamamla (havuz asla bos kalmaz)
+    // Atis hizi tavani (2.60x) dolduysa lb_firerate boss sandigindan da cikarilir
     if (pool.length < candidateCount) {
-      const lbCards = LIMIT_BREAK_CARDS.map(lb => ({
-        id: lb.id,
-        name: tSafe(lb.nameKey) || lb.stat,
-        desc: tSafe(lb.descKey) || lb.stat,
-        stat: lb.stat,
-        color: lb.color,
-        isLimitBreak: true,
-        isBonus: true
-      }));
+      const speedCap = (HARD_CAPS && Number.isFinite(HARD_CAPS.otherSpeedMultCap)) ? HARD_CAPS.otherSpeedMultCap : 2.60;
+      const isFireRateCapped = this.getEffectiveOtherSpeedMult ? (this.getEffectiveOtherSpeedMult() >= speedCap - 1e-6) : false;
+      const lbCards = LIMIT_BREAK_CARDS
+        .filter(lb => !(isFireRateCapped && lb.id === 'lb_firerate'))
+        .map(lb => ({
+          id: lb.id,
+          name: tSafe(lb.nameKey) || lb.stat,
+          desc: tSafe(lb.descKey) || lb.stat,
+          stat: lb.stat,
+          color: lb.color,
+          isLimitBreak: true,
+          isBonus: true
+        }));
       const lbPicks = sampleWeightedWithoutReplacement(lbCards, candidateCount - pool.length, () => 1.0);
       for (let i = 0; i < lbPicks.length; i++) pool.push(lbPicks[i]);
     }
@@ -19751,14 +19782,15 @@ class Game {
     const wingmanSynergy = wmLevel > 0 ? Math.min(0.08, 0.03 + (wmLevel - 1) * 0.015) : 0;
     const otherSpeedMult = this.getEffectiveOtherSpeedMult();
 
+    const zone = this.player.combatZone || 'rear';
     const baseInterval = this.player.isFever ? 14 : 28;
-    const fireFloor = this.player.isFever ? 4 : (this.hasEquippedAugment('overcharge_barrel') ? 5 : 6);
-    const fireInterval = Math.max(fireFloor, Math.round(baseInterval * Math.pow(0.76, frLvl - 1) / otherSpeedMult));
+    const levelSpeedMult = Math.pow(1 / 0.76, frLvl - 1);
+    const augmentSpeedMult = this.hasEquippedAugment('overcharge_barrel') ? 1.25 : 1.0;
+    const fireInterval = calcHyperbolicFireInterval(baseInterval, levelSpeedMult * otherSpeedMult * augmentSpeedMult, zone, !!this.player.isFever);
     const heavyReloadSpeedMult = Math.min(2.40, Math.pow(1.18, frLvl - 1) * otherSpeedMult);
     const powerCoreMult = 1 + ((this.player.upgrades.power_core || 0) * 0.12);
 
     // 1. Ana Silah Sistemi — On Hat (Balyoz Modu)
-    const zone = this.player.combatZone || 'rear';
     if (zone === 'front') {
       // === ON HAT (AGIR BALYOZ): DENGELENMIS KADANS (~1.55-1.67x Lv.1 DPS) VE SEVIYE BAZLI DELME ===
       const HEAVY_CADENCE = {
@@ -21464,6 +21496,38 @@ class Game {
     b._justSpawned = true;
     const isFromPlayer = !!(props && props.fromPlayer === true);
     b.fromPlayer = isFromPlayer;
+    // Micro Aim-Assist (+/-7 deg) for primary player upward shots
+    if (isFromPlayer && b.vy < -2 && !b.isMissile && !b.isDroneShot && !b.isCryoSplinter && this.enemies && this.enemies.length > 0) {
+      const assistDeg = (COMBAT_CONFIG && Number.isFinite(COMBAT_CONFIG.microAimAssistDeg)) ? COMBAT_CONFIG.microAimAssistDeg : 7.0;
+      const maxRad = (assistDeg * Math.PI) / 180;
+      const speed = Math.hypot(b.vx || 0, b.vy || -10);
+      const baseAngle = Math.atan2(b.vy, b.vx || 0);
+      let bestAngle = null;
+      let bestDiff = maxRad;
+      let bestDist = Infinity;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        if (!e || e.toRemove || e.hp <= 0 || e.isIndestructible || e.y >= b.y - 12 || e.y < -20) continue;
+        const dx = e.x - b.x;
+        const dy = e.y - b.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 520) continue;
+        const eAng = Math.atan2(dy, dx);
+        let diff = eAng - baseAngle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const absDiff = Math.abs(diff);
+        if (absDiff <= maxRad && (absDiff < bestDiff - 0.015 || (Math.abs(absDiff - bestDiff) <= 0.015 && dist < bestDist))) {
+          bestDiff = absDiff;
+          bestDist = dist;
+          bestAngle = eAng;
+        }
+      }
+      if (bestAngle !== null && speed > 0) {
+        b.vx = Math.cos(bestAngle) * speed;
+        b.vy = Math.sin(bestAngle) * speed;
+      }
+    }
     b.prevX = (props && props.prevX !== undefined) ? props.prevX : b.x;
     b.prevY = (props && props.prevY !== undefined)
       ? props.prevY
@@ -21758,34 +21822,43 @@ class Game {
         const x = 30 + Math.random() * (this.width - 60);
         const roll = Math.random();
         const waveMult = diffScale * (1 + (this.wave - 1) * 0.12);
+        const minutePool = stormPacing.pool || getStormMinutePool(this.gameTime);
+        const asteroidRatio = Number.isFinite(minutePool.asteroidRatio) ? minutePool.asteroidRatio : 0.22;
+        const poolTypes = Array.isArray(minutePool.pool) && minutePool.pool.length > 0
+          ? minutePool.pool
+          : ['cosmic_swarmer', 'scout', 'prism_splitter'];
 
-        if (this.gameTime < 15) {
-          // Ilk 15 saniye gercek HP ile dengeli baslangic
-          if (roll < 0.65) {
-            this.enemies.push(new Enemy(x, -20, 'asteroid_s', waveMult * 0.90, speedMult));
-          } else if (roll < 0.90) {
-            this.enemies.push(new Enemy(x, -30, 'asteroid_m', waveMult * 0.90, speedMult * 0.95));
+        if (roll < asteroidRatio) {
+          // 20-25% cevresel asteroit katmani (Zincirleme Plazma Bombasi dahil)
+          const aRoll = Math.random();
+          if (aRoll < 0.28) {
+            this.enemies.push(new Enemy(x, -30, this.getRandomBombType(), waveMult, speedMult));
+          } else if (aRoll < 0.62) {
+            this.enemies.push(new Enemy(x, -30, 'asteroid_m', waveMult * 0.9, speedMult));
+          } else if (aRoll < 0.85 && this.gameTime >= 20) {
+            this.enemies.push(new Enemy(x, -38, 'asteroid_l', waveMult, speedMult * 0.90));
           } else {
-            this.enemies.push(new Enemy(x, -30, 'asteroid_bomb', waveMult * 0.90, speedMult * 0.95));
+            this.enemies.push(new Enemy(x, -20, 'asteroid_s', waveMult * 0.85, speedMult));
           }
-        } else if (roll < 0.15) {
-          const bType = this.getRandomBombType();
-          this.enemies.push(new Enemy(x, -30, bType, waveMult, speedMult * 1.05));
-        } else if (roll < 0.28 && this.gameTime >= 30) {
-          this.enemies.push(new Enemy(x, -30, 'volatile_asteroid', waveMult, speedMult));
-        } else if (roll < 0.54) {
-          const m = new Enemy(x, -30, 'asteroid_m', waveMult * 0.9, speedMult * 1.05);
-          m.score = Math.round(m.score * 1.8);
-          this.enemies.push(m);
-        } else if (roll < 0.76 && this.gameTime >= 25) {
-          this.enemies.push(new Enemy(x, -40, 'asteroid_l', waveMult, speedMult * 0.88));
         } else {
-          this.enemies.push(new Enemy(x, -20, 'asteroid_s', waveMult * 0.8, speedMult * 1.15));
-          if (this.enemies.length + 1 < maxStormEnemies && Math.random() < 0.45) {
-            const x2 = 30 + Math.random() * (this.width - 60);
-            this.enemies.push(new Enemy(x2, -38, 'asteroid_s', waveMult * 0.8, speedMult * 1.15));
+          // Ana omurga: dakikalara gore evrilen gemi + suru havuzu (stormMinutePools)
+          const pick = poolTypes[Math.floor(Math.random() * poolTypes.length)];
+          if (pick === 'cosmic_swarmer') {
+            const swarmCount = this.gameTime >= 180 ? 5 : 3;
+            for (let sc = 0; sc < swarmCount; sc++) {
+              const sx = Math.max(24, Math.min(this.width - 24, x + (sc - (swarmCount - 1) / 2) * 20));
+              this.enemies.push(new Enemy(sx, -20 - sc * 10, 'cosmic_swarmer', waveMult, speedMult));
+            }
+          } else {
+            this.enemies.push(new Enemy(x, -32, pick, waveMult, speedMult));
           }
         }
+      }
+
+      // 6. Dakika ring_surround olayi (Cember Kusatma Dalgasi)
+      if (!this._stormRingSurroundTriggered && this.gameTime >= 360 && !this.stormBossWarningTriggered && !this.currentBoss) {
+        this._stormRingSurroundTriggered = true;
+        this.triggerRingSurroundEvent(diffScale, speedMult);
       }
 
       // Fırtına modunda akıllı tehlikeler (Ritmik olarak 20. sn'den itibaren her 20-26 sn'de bir)
@@ -21815,7 +21888,7 @@ class Game {
 
       // === FIRTINA MODU & GÜNLÜK MUTATÖR MODU: KOZMİK UZAY BOSSLARI ===
       // Boss zamanı geldiğinde yeni düşman doğurmayı durdur, mevcut düşmanları geri çekme — hepsi yok edilince boss giriş yapsın!
-      const stormBossRoster = ['boss_vanguard', 'boss_dreadnought', 'boss_nebula', 'boss_titan', 'boss_apex'];
+      const stormBossRoster = ['boss_vanguard', 'boss_dreadnought', 'boss_nebula', 'boss_titan', 'boss_chrono', 'boss_apex'];
       if (!this.currentBoss && this.gameTime >= (this.nextStormBossTime - 3.5) && !this.stormBossWarningTriggered) {
         this.stormBossWarningTriggered = true;
         this._lastBossClearBannerCount = -1;
@@ -22423,7 +22496,35 @@ class Game {
     return miniBoss;
   }
 
-    spawnEnemyVanguardFleet(fleetScale = 1.2, speedBonus = 1.0) {
+  triggerRingSurroundEvent(diffScale = 1.0, speedMult = 1.0) {
+    const cx = this.width / 2;
+    const cy = Math.max(120, Math.min(this.height * 0.42, (this.player ? this.player.y : this.height * 0.5) - 60));
+    const swarmerCount = 12;
+    const vanguardCount = 4;
+    const ringR = Math.min(this.width * 0.42, 165);
+    const maxActive = (HARD_CAPS && Number.isFinite(HARD_CAPS.maxActiveEnemies)) ? HARD_CAPS.maxActiveEnemies : 160;
+    const clampedSpeed = Math.min((HARD_CAPS && HARD_CAPS.enemySpeedMultMax) || 1.45, speedMult);
+
+    for (let i = 0; i < swarmerCount && this.enemies.length < maxActive; i++) {
+      const ang = (i / swarmerCount) * Math.PI * 2;
+      const sx = Math.max(24, Math.min(this.width - 24, cx + Math.cos(ang) * ringR));
+      const sy = Math.max(-40, Math.min(this.height * 0.55, cy + Math.sin(ang) * (ringR * 0.65)));
+      this.enemies.push(new Enemy(sx, sy, 'cosmic_swarmer', diffScale, clampedSpeed));
+    }
+    for (let v = 0; v < vanguardCount && this.enemies.length < maxActive; v++) {
+      const ang = (v / vanguardCount) * Math.PI * 2 + Math.PI / 4;
+      const vx = Math.max(36, Math.min(this.width - 36, cx + Math.cos(ang) * (ringR * 0.72)));
+      const vy = Math.max(-45, Math.min(this.height * 0.42, cy + Math.sin(ang) * (ringR * 0.45)));
+      this.enemies.push(new Enemy(vx, vy, 'shield_vanguard', diffScale, clampedSpeed * 0.92));
+    }
+    if (this.particles) {
+      this.particles.spawnShockwave(cx, cy, '#ff0055', ringR * 1.15);
+      this.particles.spawnFloatingText(cx, Math.max(80, cy - 30), tSafe('banner_ring_surround') || 'RING SURROUND!', '#ff0055', 16);
+    }
+    if (sounds && sounds.playBossAlarm) sounds.playBossAlarm();
+  }
+
+  spawnEnemyVanguardFleet(fleetScale = 1.2, speedBonus = 1.0) {
     sounds.playBossAlarm();
     vibrate.medium();
     this.screenShake = 6;
@@ -22651,6 +22752,19 @@ class Game {
     if (enemy.armorReduction) {
       dmg *= (1 - enemy.armorReduction);
     }
+    if (enemy._shieldLinkActive && enemy._shieldLinkMult) {
+      dmg *= enemy._shieldLinkMult;
+    }
+    if (enemy.affix === 'shielded' && enemy.affixShield > 0) {
+      const absorbed = Math.min(enemy.affixShield, dmg);
+      enemy.affixShield -= absorbed;
+      dmg -= absorbed;
+      enemy.affixShieldRegenDelay = 180; // 3s regen delay after taking hit
+      if (dmg <= 0) {
+        enemy.hitFlash = Math.max(enemy.hitFlash || 0, 2);
+        return 0;
+      }
+    }
     if (this.player && this.player.evolutions && this.player.evolutions.absoluteZero && (enemy.cryoSlowTimer > 0 || enemy.frozen > 0 || enemy.freezeTimer > 0 || enemy.isChilled)) {
       dmg *= 1.25;
     }
@@ -22693,6 +22807,20 @@ class Game {
   }
 
   updateEnemies(dt = 1.0) {
+    // Reset shield-link state each tick and re-apply from living escort_fighter / siphon_carrier guardians
+    let primaryAnchor = null;
+    for (let ai = 0; ai < this.enemies.length; ai++) {
+      const e = this.enemies[ai];
+      if (!e || e.toRemove || e.hp <= 0) continue;
+      e._shieldLinkActive = false;
+      e._shieldLinkMult = 1.0;
+      if (e.isBoss || (e.type && e.type.startsWith('boss'))) {
+        primaryAnchor = e;
+      } else if (!primaryAnchor && (e.type === 'cruiser' || e.type === 'shield_vanguard' || e.type === 'elite_scout')) {
+        primaryAnchor = e;
+      }
+    }
+
     // Düşmanları Güncelle
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
@@ -22707,11 +22835,82 @@ class Game {
         }
         continue;
       }
+      if (enemy.type === 'escort_fighter' || enemy.type === 'siphon_carrier') {
+        let linkTarget = primaryAnchor && primaryAnchor !== enemy && !primaryAnchor.toRemove && primaryAnchor.hp > 0 ? primaryAnchor : null;
+        if (!linkTarget) {
+          for (let ti = 0; ti < this.enemies.length; ti++) {
+            const cand = this.enemies[ti];
+            if (cand && cand !== enemy && !cand.toRemove && cand.hp > 0 && (cand.isBoss || cand.type === 'cruiser' || cand.type === 'shield_vanguard')) {
+              linkTarget = cand;
+              break;
+            }
+          }
+        }
+        if (enemy.type === 'escort_fighter') {
+          enemy.shieldLinkTarget = linkTarget;
+          enemy.shieldLinkActive = !!linkTarget;
+        } else {
+          enemy.siphonLinkTarget = linkTarget;
+          enemy.siphonLinkActive = !!linkTarget;
+        }
+        if (linkTarget) {
+          linkTarget._shieldLinkActive = true;
+          linkTarget._shieldLinkMult = Math.min(linkTarget._shieldLinkMult || 1.0, enemy.shieldLinkDamageMult || 0.72);
+        }
+      }
       const targetX = this.spectralDecoy ? this.spectralDecoy.x : this.player.x;
       const targetY = this.spectralDecoy ? this.spectralDecoy.y : this.player.y;
       enemy.update(targetX, targetY, this.enemyProjectiles, this.width, this.height, dt);
       if (enemy.contactCooldown > 0) {
         enemy.contactCooldown -= dt;
+      }
+      if (enemy.pendingSwarmerBurst > 0) {
+        const burstN = Math.min(6, enemy.pendingSwarmerBurst);
+        enemy.pendingSwarmerBurst = 0;
+        const maxActive = (HARD_CAPS && Number.isFinite(HARD_CAPS.maxActiveEnemies)) ? HARD_CAPS.maxActiveEnemies : 160;
+        for (let sb = 0; sb < burstN && this.enemies.length < maxActive; sb++) {
+          const sx = enemy.x + (sb - (burstN - 1) / 2) * 16;
+          const sy = enemy.y + 18;
+          this.enemies.push(new Enemy(sx, sy, 'cosmic_swarmer', this.waveMultiplier || 1.0, Math.min(1.45, this.waveSpeedBonus || 1.0)));
+        }
+      }
+      if (enemy.justFiredRailgun) {
+        enemy.justFiredRailgun = false;
+        if (typeof sounds.playRailgun === 'function') sounds.playRailgun();
+        this.screenShake = Math.max(this.screenShake || 0, 5);
+      }
+      if (enemy.justPulsed || enemy.justVortexPulled) {
+        const isPull = enemy.justVortexPulled ? true : enemy.pulsarMode === 'pull';
+        const pRad = enemy.justVortexPulled ? (enemy.vortexPullRadius || 165) : (enemy.pulsarRadius || 175);
+        enemy.justPulsed = false;
+        enemy.justVortexPulled = false;
+        if (this.particles) {
+          this.particles.spawnShockwave(enemy.x, enemy.y, isPull ? '#818cf8' : '#f472b6', pRad * 0.7);
+        }
+        if (this.player) {
+          const pdx = enemy.x - this.player.x;
+          const pdy = enemy.y - this.player.y;
+          const pDist = Math.hypot(pdx, pdy);
+          if (pDist > 1 && pDist < pRad) {
+            const strength = (1 - pDist / pRad) * 28 * (isPull ? 1 : -1);
+            this.player.x = Math.max(18, Math.min(this.width - 18, this.player.x + (pdx / pDist) * strength));
+            this.player.y = Math.max(40, Math.min(this.height - 24, this.player.y + (pdy / pDist) * strength));
+          }
+        }
+        if (this.gems) {
+          for (let gi = 0; gi < this.gems.length; gi++) {
+            const gm = this.gems[gi];
+            if (!gm || gm.toRemove) continue;
+            const gdx = enemy.x - gm.x;
+            const gdy = enemy.y - gm.y;
+            const gDist = Math.hypot(gdx, gdy);
+            if (gDist > 1 && gDist < pRad) {
+              const gForce = (1 - gDist / pRad) * 24 * (isPull ? 1 : -1);
+              gm.x += (gdx / gDist) * gForce;
+              gm.y += (gdy / gDist) * gForce;
+            }
+          }
+        }
       }
 
       // Boss Faz 2 Öfke & Acil Durum Sireni
@@ -23824,36 +24023,32 @@ class Game {
 
     // Normal düşman öldürmede takılma/kasma olmaması için hit-stop ve slowMo kaldırıldı
 
-    // Bomba Asteroit Alan Patlaması & Kademeli Zincirleme Reaksiyon
-    if (enemy.type === 'asteroid_bomb') {
+    // Birlesik Zincirleme Plazma Bombasi (asteroid_bomb + volatile_asteroid)
+    if (enemy.type === 'asteroid_bomb' || enemy.type === 'volatile_asteroid' || enemy.isChainPlasmaBomb || enemy.isVolatile) {
       const isOpener = enemy.isOpeningCluster || enemy.isCoreBomb;
+      const isVol = enemy.type === 'volatile_asteroid' || enemy.isVolatile;
       sounds.playExplosion(true);
       if (isOpener) {
         this.hitStopTimer = 4;
         this.screenShake = 16;
         if (sounds.playJackpot) sounds.playJackpot();
         if (this.player) {
-          // Açılış kancası: Tüm parçalanan meteorların kristallerini ve XP'sini oyuncuya doğru vakumla çeker!
           this.player.vacuumTimer = Math.max(this.player.vacuumTimer || 0, 240);
         }
       } else {
-        this.screenShake = 8;
+        this.screenShake = isVol ? 10 : 8;
       }
-      // Açılış kümesinde tüm hilal kuşağını kapsayan tatmin edici domino patlaması
-      const blastRadius = isOpener ? 175 : 85;
-      const blastDamage = isOpener ? 65 : 25;
-      this.particles.spawnShockwave(enemy.x, enemy.y, '#ff0055', isOpener ? 160 : 90);
-      this.particles.spawnExplosion(enemy.x, enemy.y, '#ff3d00', isOpener ? 40 : 24, isOpener ? 4.8 : 3.5);
+      const blastRadius = isOpener ? 175 : (isVol ? 130 : 95);
+      const blastDamage = isOpener ? 65 : (isVol ? 40 : 28);
+      this.particles.spawnShockwave(enemy.x, enemy.y, '#ff4d00', isOpener ? 160 : (isVol ? 140 : 100));
+      this.particles.spawnExplosion(enemy.x, enemy.y, '#ff3d00', isOpener ? 40 : 26, isOpener ? 4.8 : 3.8);
 
-      // Yalnızca yakın çevresindeki düşman ve taşlara kademeli patlama
       const bombX = enemy.x;
       const bombY = enemy.y;
-
       for (let other of this.enemies) {
         if (other !== enemy && !other.toRemove && other.hp > 0) {
           const d = Math.hypot(other.x - bombX, other.y - bombY);
           if (d < blastRadius) {
-            // Şok dalgası varış süresine göre kademeli gecikme (2 ila 8 kare)
             const delayFrames = Math.max(2, Math.min(8, Math.floor(d * 0.05)));
             other.delayedBombBlast = {
               timer: delayFrames,
@@ -23864,6 +24059,11 @@ class Game {
             other.hitFlash = Math.max(other.hitFlash || 0, 8);
           }
         }
+      }
+      if (isVol) {
+        enemy._droppedHazardGem = true;
+        const val = Math.max(3, Math.round(3 * this.getProgressionXpMultiplier()));
+        this.gems.push(Gem.spawn(enemy.x, enemy.y, val));
       }
       this.updateMissionProgress('detonate_bomb', 1);
       if (this.pilotStats) {
@@ -23884,28 +24084,6 @@ class Game {
       if (this.pilotStats) {
         this.pilotStats.bombAsteroidsDestroyed = (this.pilotStats.bombAsteroidsDestroyed || 0) + 1;
       }
-    } else if (enemy.type === 'volatile_asteroid' || enemy.isVolatile) {
-      sounds.playExplosion(true);
-      this.screenShake = 10;
-      this.particles.spawnShockwave(enemy.x, enemy.y, '#c084fc', 150);
-      this.particles.spawnExplosion(enemy.x, enemy.y, '#c084fc', 28, 4);
-
-      // Yakındaki tüm düşmanlara 40 EMP hasarı!
-      for (let other of this.enemies) {
-        if (other !== enemy && !other.toRemove && other.hp > 0) {
-          const d = Math.hypot(other.x - enemy.x, other.y - enemy.y);
-          if (d < 130) {
-            this.applyCappedEnemyDamage(other, 40);
-            this.particles.spawnExplosion(other.x, other.y, '#c084fc', 8, 2);
-            if (other.hp <= 0) {
-              this.handleEnemyDeath(other);
-            }
-          }
-        }
-      }
-      enemy._droppedHazardGem = true;
-      const val = Math.max(3, Math.round(3 * this.getProgressionXpMultiplier()));
-      this.gems.push(Gem.spawn(enemy.x, enemy.y, val));
     } else if (enemy.type === 'asteroid_vortex' || enemy.isVortexHazard) {
       sounds.playBomb();
       this.screenShake = 11;
@@ -24252,16 +24430,18 @@ class Game {
       const pTypes = ['overcharge', 'shield', 'magnet'];
       const pType = pTypes[Math.floor(Math.random() * pTypes.length)];
       this.powerups.push(new PowerUp(enemy.x, enemy.y, pType));
-      if (enemy.affix === 'split' || enemy.affix === 'cluster_swarm' || enemy.spawnsClusterOnDeath) {
-        const clusterCount = enemy.clusterCount || (enemy.affix === 'cluster_swarm' ? 3 : 2);
+      if (enemy.affix === 'split' || enemy.affix === 'cluster_swarm' || enemy.spawnsClusterOnDeath || enemy.affix === 'splitter' || enemy.spawnsMiniElitesOnDeath) {
+        const isMiniEliteSplit = enemy.affix === 'splitter' || enemy.spawnsMiniElitesOnDeath;
+        const clusterCount = isMiniEliteSplit ? (enemy.miniEliteCount || 2) : (enemy.clusterCount || (enemy.affix === 'cluster_swarm' ? 3 : 2));
         for (let c = 0; c < clusterCount; c++) {
-          const spreadX = (c - (clusterCount - 1) / 2) * 18;
-          const minion = new Enemy(enemy.x + spreadX, enemy.y, 'scout', this.waveMultiplier || 1.0, 1.15, null, false);
-          minion.hp = Math.max(1, Math.round((enemy.maxHp || 16) * 0.28));
+          const spreadX = (c - (clusterCount - 1) / 2) * 20;
+          const minion = new Enemy(enemy.x + spreadX, enemy.y, 'scout', this.waveMultiplier || 1.0, 1.12, null, false);
+          minion.hp = Math.max(1, Math.round((enemy.maxHp || 16) * (isMiniEliteSplit ? 0.36 : 0.28)));
           minion.maxHp = minion.hp;
-          minion.radius = 10;
+          minion.radius = isMiniEliteSplit ? 12 : 10;
           minion.speedX = (c - (clusterCount - 1) / 2) * 1.4;
-          minion.isChampion = false;
+          minion.isChampion = isMiniEliteSplit;
+          minion.isElite = isMiniEliteSplit;
           minion.affix = null;
           minion.isClusterMinion = true;
           minion._balloonDone = true;
@@ -24308,6 +24488,37 @@ class Game {
 
     } else if (enemy.type === 'escort_fighter' || enemy.type === 'dive_bomber') {
       this.player.feverCharge = Math.min(100, this.player.feverCharge + 0.5);
+    } else if (enemy.type === 'prism_splitter') {
+      // Bullet Graze -> Overdrive besleyici: 4 yavas, yuksek kontrastli prizma mermisi (+ veya x)
+      const baseOff = enemy.prismPattern === 'cross' ? Math.PI / 4 : 0;
+      const spd = 2.35;
+      for (let pa = 0; pa < 4; pa++) {
+        const ang = baseOff + (pa * Math.PI) / 2;
+        const pShot = EnemyProjectile.spawn(enemy.x, enemy.y, ang, spd, 'prism_splitter');
+        pShot.radius = 5.5;
+        pShot.color = '#22d3ee';
+        if (this.enemyProjectiles && this.enemyProjectiles.length < 200) {
+          this.enemyProjectiles.push(pShot);
+        }
+      }
+      this.particles.spawnShockwave(enemy.x, enemy.y, '#22d3ee', 65);
+    }
+
+    // On Hat (Balyoz Modu) +%25 Overdrive sarji
+    if (this.player && this.player.combatZone === 'front' && !this.player.isFever) {
+      const odBonus = (COMBAT_CONFIG && Number.isFinite(COMBAT_CONFIG.frontZoneOverdriveBonus)) ? COMBAT_CONFIG.frontZoneOverdriveBonus : 0.25;
+      this.player.feverCharge = Math.min(100, (this.player.feverCharge || 0) + 0.6 * (1 + odBonus));
+    }
+
+    // Ilk 60 sn HP < %30 hafif DDA (+%12 sifa/kalkan drop)
+    if (this.player && this.player.maxHp > 0 && (this.gameTime || 0) <= ((COMBAT_CONFIG && COMBAT_CONFIG.earlyDdaWindowSec) || 60)) {
+      const hpRatio = this.player.hp / this.player.maxHp;
+      const ddaRatio = (COMBAT_CONFIG && Number.isFinite(COMBAT_CONFIG.earlyDdaHpRatio)) ? COMBAT_CONFIG.earlyDdaHpRatio : 0.30;
+      const ddaBonus = (COMBAT_CONFIG && Number.isFinite(COMBAT_CONFIG.earlyDdaDropChanceBonus)) ? COMBAT_CONFIG.earlyDdaDropChanceBonus : 0.12;
+      if (hpRatio < ddaRatio && this.powerups && this.powerups.length < 4 && Math.random() < ddaBonus) {
+        const dType = Math.random() < 0.6 ? 'nano_repair' : 'shield';
+        this.powerups.push(new PowerUp(enemy.x, enemy.y, dType));
+      }
     }
 
     // Kalibre Edilmiş Düşman XP Kristallerini Düşür
@@ -24526,15 +24737,19 @@ class Game {
       shield_vanguard: 'KALKANLI MUHAFIZ',
       shielded: 'KALKANLI MUHAFIZ',
       guided_missile: 'GÜDÜMLÜ FÜZE',
-      escort_fighter: 'ESKORT AVCISI',
+      escort_fighter: 'MUHAFIZ ESKORT',
+      siphon_carrier: 'SÜRÜ TAŞIYICI',
+      prism_splitter: 'PRİZMA AVCISI',
+      railgun_sniper: 'KESKİN NİŞANCI',
+      gravity_pulsar: 'ÇEKİM NABIZ DRONU',
       cargo_freighter: 'KARGO GEMİSİ',
-      volatile_asteroid: 'KARARSIZ METEOR',
+      volatile_asteroid: 'ZİNCİRLEME PLAZMA BOMBASI',
       volatile_core: 'PATLAYICI ÇEKİRDEK',
       asteroid: 'ASTEROİT ÇARPMASI',
       asteroid_s: 'KÜÇÜK METEOR',
       asteroid_m: 'ORTA METEOR',
       asteroid_l: 'DEV METEOR',
-      asteroid_bomb: 'PATLAYICI METEOR',
+      asteroid_bomb: 'ZİNCİRLEME PLAZMA BOMBASI',
       asteroid_gold: 'KRİSTAL METEOR',
       asteroid_cryo: 'BUZUL METEORU',
       asteroid_ice: 'BUZUL METEORU',
@@ -25334,25 +25549,30 @@ class Game {
 
   updateGems(dt = 1.0) {
     const magnetDistance = (this.player.isFever || this.player.vacuumTimer > 0) ? 9999 : this.player.magnetRange;
+    const mergeThreshold = (HARD_CAPS && Number.isFinite(HARD_CAPS.gemMergeThreshold)) ? HARD_CAPS.gemMergeThreshold : 80;
+    const mergeBatch = (HARD_CAPS && Number.isFinite(HARD_CAPS.gemMergeBatchSize)) ? HARD_CAPS.gemMergeBatchSize : 20;
 
-    // Kristal Havuzunu Birlestir (80+ miknatislanmamis kristal -> en eski 20'yi tek Hiper-Kristal'de topla, %0 XP kaybi)
-    if (this.gems.length > 80) {
+    // Kristal Havuzunu Birlestir (HARD_CAPS threshold+ miknatislanmamis kristal -> tek Hiper-Kristal'de topla, O(1) swap-pop, %0 XP kaybi)
+    if (this.gems.length > mergeThreshold) {
       const candidates = [];
-      for (let idx = 0; idx < this.gems.length && candidates.length < 20; idx++) {
+      for (let idx = 0; idx < this.gems.length && candidates.length < mergeBatch; idx++) {
         const g = this.gems[idx];
         if (!g.isMagnetized && !g.toRemove) candidates.push(idx);
       }
-      if (candidates.length >= 20) {
+      if (candidates.length >= mergeBatch) {
         let totalMergedVal = 0;
         let avgX = 0;
         let avgY = 0;
         for (let k = candidates.length - 1; k >= 0; k--) {
-          const g = this.gems[candidates[k]];
+          const ci = candidates[k];
+          const g = this.gems[ci];
           totalMergedVal += (g.value || 1);
           avgX += g.x;
           avgY += g.y;
           gemPool.release(g);
-          this.gems.splice(candidates[k], 1);
+          const last = this.gems.length - 1;
+          if (ci !== last) this.gems[ci] = this.gems[last];
+          this.gems.pop();
         }
         if (totalMergedVal > 0) {
           avgX /= candidates.length;
@@ -25371,7 +25591,9 @@ class Game {
       const gem = this.gems[i];
       if (gem.toRemove) {
         gemPool.release(gem);
-        this.gems.splice(i, 1);
+        const last = this.gems.length - 1;
+        if (i !== last) this.gems[i] = this.gems[last];
+        this.gems.pop();
         continue;
       }
 
@@ -25386,7 +25608,9 @@ class Game {
       if (Math.abs(gdx) <= collR && Math.abs(gdy) <= collR && (gdx * gdx + gdy * gdy < collR * collR)) {
         this.collectGem(gem, this.player.x, this.player.y);
         gemPool.release(gem);
-        this.gems.splice(i, 1);
+        const last = this.gems.length - 1;
+        if (i !== last) this.gems[i] = this.gems[last];
+        this.gems.pop();
 
         // Seviye Atlama Kontrolü (Dengeli ve Akıcı Roguelite Seviye İlerlemesi)
         if (this.player.xp >= this.player.nextXp) {
@@ -25395,7 +25619,9 @@ class Game {
         }
       } else if (gem.y > this.height + 40) {
         gemPool.release(gem);
-        this.gems.splice(i, 1);
+        const last = this.gems.length - 1;
+        if (i !== last) this.gems[i] = this.gems[last];
+        this.gems.pop();
       }
     }
   }
