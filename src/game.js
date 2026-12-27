@@ -19832,24 +19832,23 @@ class Game {
           this.player.heavyShotIndex++;
           this.player.heavyBurstQueue--;
 
-          // Ses & Hissiyat: Gemiye ve atış indeksine özel ses profili (kasma hissi vermeyen dengeli sarsıntı)
-          const pitch = 0.95 + (shotIdx * 0.12);
+          // Ses & Hissiyat: Her gemiye ve atış indeksine özel kaliteli akustik profil
+          if (typeof sounds.playShipShot === 'function') {
+            sounds.playShipShot(skinId, true, shotIdx);
+          } else {
+            sounds.playLaser();
+          }
           if (skinId === 'solar') {
-            sounds.playNuke();
             this.screenShake = Math.max(this.screenShake, 2.2);
             vibrate.light();
           } else if (skinId === 'vortex') {
-            sounds.playWarp();
+            this.screenShake = Math.max(this.screenShake, 1.8);
+            vibrate.light();
+          } else if (cadence.burstCount === 1) {
             this.screenShake = Math.max(this.screenShake, 1.8);
             vibrate.light();
           } else {
-            if (typeof sounds.playRailgun === 'function') sounds.playRailgun(pitch);
-            if (cadence.burstCount === 1) {
-              this.screenShake = Math.max(this.screenShake, 1.8);
-              vibrate.light();
-            } else {
-              this.screenShake = Math.max(this.screenShake, 1.2);
-            }
+            this.screenShake = Math.max(this.screenShake, 1.2);
           }
 
           const muzzleY = this.player.y - 8;
@@ -20027,7 +20026,11 @@ class Game {
       this.player.shootCooldown += dt;
       if (this.player.shootCooldown >= effectiveInterval) {
         this.player.shootCooldown = 0;
-        sounds.playLaser();
+        if (typeof sounds.playShipShot === 'function') {
+          sounds.playShipShot(this.currentSkinId || 'cyberpunk', false, 0);
+        } else {
+          sounds.playLaser();
+        }
 
         const isOvercharge = this.player.overchargeTimer > 0;
         const isVortex = this.player.evolutions.vortexLaser;

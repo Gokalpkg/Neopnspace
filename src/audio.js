@@ -685,83 +685,152 @@ class SoundEngine {
   // SES EFEKTLERİ (SFX)
   // ==========================================
 
-  // Standart Lazer Atışı (Mobil Akustik Kalibrasyonlu - 280Hz-600Hz Harmonik Punch & Yumuşak Filtreleme)
-  playLaser() {
+  // Gemilere Ozel Kaliteli, Kulak Dostu Atis Sesleri (7 Ayri Akustik Profil: Hafif & Agir Mod)
+  playShipShot(skinId = 'cyberpunk', isHeavy = false, shotIdx = 0) {
     if (this.isMuted || !this.ctx) return;
     try {
       const now = this.ctx.currentTime;
-      if (this.lastLaserTime && now - this.lastLaserTime < 0.045) return;
-      if (!this._acquireVoice(AUDIO_PRIORITY.SHOT, 0.085)) return;
+      const minGap = isHeavy ? 0.055 : 0.048;
+      if (this.lastLaserTime && now - this.lastLaserTime < minGap) return;
+      const dur = isHeavy ? 0.14 : 0.095;
+      if (!this._acquireVoice(AUDIO_PRIORITY.SHOT, dur)) return;
       this.lastLaserTime = now;
 
-      // Dinamik pitch varyasyonu (%±6 rastgele sapma - monotonlaşmayı kırar)
-      const pitchVariance = 1 + (Math.random() - 0.5) * 0.12;
-      const startFreq = 580 * pitchVariance;
-      const endFreq = 160 * pitchVariance;
+      const ship = String(skinId || 'cyberpunk').toLowerCase();
+      const pv = 1 + (Math.random() - 0.5) * 0.09; // Yumusak dogal varyasyon
+      const stepPitch = isHeavy ? (1 + Math.min(4, Math.max(0, shotIdx || 0)) * 0.06) : 1.0;
 
-      // Keskin bilimkurgu plazma atağı (boğukluk yerine net üst frekans "snap" + dolgun gövde)
+      // 7 ayri yumusak ve muzikal ses profili (asiri cizirtili sawtooth yerine dengeli harmonikler)
+      const PROFILES = {
+        cyberpunk: {
+          wave: 'triangle', f0: 760, f1: 210, hWave: 'sine', hRatio: 1.5,
+          filterType: 'lowpass', fc0: 2900, fc1: 680, q: 1.1,
+          subF0: 115, subF1: 48, gain: 0.115, subGain: 0.095, noise: 0.025, nFc: 2600, dur: 0.085
+        },
+        solar: {
+          wave: 'triangle', f0: 360, f1: 88, hWave: 'sine', hRatio: 0.5,
+          filterType: 'lowpass', fc0: 1450, fc1: 240, q: 1.4,
+          subF0: 96, subF1: 36, gain: 0.14, subGain: 0.15, noise: 0.045, nFc: 950, dur: 0.125
+        },
+        toxic: {
+          wave: 'sine', f0: 420, fMid: 780, f1: 240, hWave: 'triangle', hRatio: 1.32,
+          filterType: 'bandpass', fc0: 680, fc1: 1650, q: 2.8,
+          subF0: 130, subF1: 72, gain: 0.125, subGain: 0.075, noise: 0.03, nFc: 1400, dur: 0.095
+        },
+        vortex: {
+          wave: 'sine', f0: 290, f1: 110, hWave: 'sine', hRatio: 1.035,
+          filterType: 'lowpass', fc0: 1100, fc1: 340, q: 2.2,
+          subF0: 82, subF1: 32, gain: 0.135, subGain: 0.14, noise: 0.022, nFc: 720, dur: 0.13
+        },
+        phantom: {
+          wave: 'sine', f0: 1180, f1: 410, hWave: 'triangle', hRatio: 2.0,
+          filterType: 'bandpass', fc0: 3200, fc1: 1200, q: 1.5,
+          subF0: 160, subF1: 85, gain: 0.085, subGain: 0.05, noise: 0.035, nFc: 4200, dur: 0.07
+        },
+        chrono: {
+          wave: 'sine', f0: 660, f1: 330, hWave: 'sine', hRatio: 1.498,
+          filterType: 'lowpass', fc0: 3600, fc1: 1100, q: 1.2,
+          subF0: 140, subF1: 68, gain: 0.105, subGain: 0.08, noise: 0.015, nFc: 3400, dur: 0.105
+        },
+        nexus: {
+          wave: 'triangle', f0: 540, fMid: 840, f1: 300, hWave: 'sine', hRatio: 1.26,
+          filterType: 'lowpass', fc0: 3100, fc1: 820, q: 1.35,
+          subF0: 125, subF1: 52, gain: 0.115, subGain: 0.105, noise: 0.03, nFc: 2200, dur: 0.10
+        }
+      };
+
+      const p = PROFILES[ship] || PROFILES.cyberpunk;
+      const tailDur = p.dur * (isHeavy ? 1.38 : 1.0);
+      const pitchMult = pv * stepPitch * (isHeavy ? 0.86 : 1.0);
+
+      // 1. Ana Govde Osilatoru + Yumusak Filtre
       const filter = this.ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(2800, now);
-      filter.frequency.exponentialRampToValueAtTime(560, now + 0.075);
-      filter.Q.value = 1.25;
+      filter.type = p.filterType || 'lowpass';
+      filter.frequency.setValueAtTime(Math.max(120, p.fc0 * (isHeavy ? 0.92 : 1.0)), now);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(100, p.fc1), now + tailDur);
+      filter.Q.value = p.q || 1.1;
 
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(startFreq * 1.45, now);
-      osc.frequency.exponentialRampToValueAtTime(endFreq * 1.15, now + 0.075);
+      osc.type = p.wave;
+      osc.frequency.setValueAtTime(p.f0 * pitchMult, now);
+      if (p.fMid) {
+        osc.frequency.exponentialRampToValueAtTime(p.fMid * pitchMult, now + tailDur * 0.28);
+      }
+      osc.frequency.exponentialRampToValueAtTime(Math.max(28, p.f1 * pitchMult), now + tailDur);
 
-      gain.gain.setValueAtTime(0.11, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
-
-      // Mobil hoparlör kalibrasyonu: 280Hz–600Hz aralığında dolgun harmonik gövde (punchy saturation)
-      const punchOsc = this.ctx.createOscillator();
-      const punchGain = this.ctx.createGain();
-      const punchFilter = this.ctx.createBiquadFilter();
-      punchFilter.type = 'bandpass';
-      punchFilter.frequency.setValueAtTime(420 * pitchVariance, now);
-      punchFilter.Q.value = 1.1;
-
-      punchOsc.type = 'sine';
-      punchOsc.frequency.setValueAtTime(520 * pitchVariance, now);
-      punchOsc.frequency.exponentialRampToValueAtTime(280 * pitchVariance, now + 0.08);
-
-      punchGain.gain.setValueAtTime(0.16, now);
-      punchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-
-      // Göğüste hissedilen 50Hz sub-bass darbesi
-      const subOsc = this.ctx.createOscillator();
-      const subGain = this.ctx.createGain();
-      subOsc.type = 'sine';
-      subOsc.frequency.setValueAtTime(52 * pitchVariance, now);
-      subOsc.frequency.exponentialRampToValueAtTime(24, now + 0.075);
-
-      subGain.gain.setValueAtTime(0.14, now);
-      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      const mainAmp = p.gain * (isHeavy ? 1.22 : 1.0);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(mainAmp, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + tailDur);
 
       osc.connect(filter);
       filter.connect(gain);
       gain.connect(this.sfxGain);
 
-      punchOsc.connect(punchFilter);
-      punchFilter.connect(punchGain);
-      punchGain.connect(this.sfxGain);
+      // 2. Harmonik Parilti Katmani (Kulaga hos, dolgun ve muzikal doku)
+      const hOsc = this.ctx.createOscillator();
+      const hGain = this.ctx.createGain();
+      hOsc.type = p.hWave || 'sine';
+      hOsc.frequency.setValueAtTime(p.f0 * (p.hRatio || 1.5) * pitchMult, now);
+      hOsc.frequency.exponentialRampToValueAtTime(Math.max(32, p.f1 * (p.hRatio || 1.5) * pitchMult), now + tailDur * 0.85);
+      hGain.gain.setValueAtTime(0.001, now);
+      hGain.gain.linearRampToValueAtTime(mainAmp * 0.42, now + 0.005);
+      hGain.gain.exponentialRampToValueAtTime(0.001, now + tailDur * 0.85);
+      hOsc.connect(hGain);
+      hGain.connect(this.sfxGain);
 
+      // 3. Sicak Alt Frekans (Punch) Govdesi
+      const subOsc = this.ctx.createOscillator();
+      const subGain = this.ctx.createGain();
+      subOsc.type = 'sine';
+      subOsc.frequency.setValueAtTime(p.subF0 * (isHeavy ? 0.82 : 1.0) * pv, now);
+      subOsc.frequency.exponentialRampToValueAtTime(Math.max(24, p.subF1 * pv), now + tailDur);
+      const subAmp = p.subGain * (isHeavy ? 1.35 : 1.0);
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(subAmp, now + 0.003);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + tailDur);
       subOsc.connect(subGain);
       subGain.connect(this.sfxGain);
 
-      this._autoDisconnect(osc, gain, filter);
-      this._autoDisconnect(punchOsc, punchFilter, punchGain);
+      this._autoDisconnect(osc, filter, gain);
+      this._autoDisconnect(hOsc, hGain);
       this._autoDisconnect(subOsc, subGain);
 
       osc.start(now);
-      osc.stop(now + 0.085);
-      punchOsc.start(now);
-      punchOsc.stop(now + 0.08);
+      osc.stop(now + tailDur + 0.01);
+      hOsc.start(now);
+      hOsc.stop(now + tailDur);
       subOsc.start(now);
-      subOsc.stop(now + 0.075);
+      subOsc.stop(now + tailDur + 0.01);
+
+      // 4. Yumusak Namlu Hava / Klik Dokusu (Paylasimli noise buffer)
+      if (this.sharedNoiseBuffer && p.noise > 0) {
+        const nSrc = this.ctx.createBufferSource();
+        nSrc.buffer = this.sharedNoiseBuffer;
+        const nFilt = this.ctx.createBiquadFilter();
+        nFilt.type = 'bandpass';
+        nFilt.frequency.setValueAtTime(p.nFc * pv, now);
+        nFilt.Q.value = 1.6;
+        const nGain = this.ctx.createGain();
+        const nDur = Math.min(0.038, tailDur * 0.45);
+        nGain.gain.setValueAtTime(p.noise * (isHeavy ? 1.4 : 1.0), now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + nDur);
+        nSrc.connect(nFilt);
+        nFilt.connect(nGain);
+        nGain.connect(this.sfxGain);
+        this._autoDisconnect(nSrc, nFilt, nGain);
+        nSrc.start(now, Math.random() * 0.4, nDur + 0.005);
+      }
     } catch (e) {}
+  }
+
+  // Standart Lazer Atışı (Geriye donuk uyumluluk: secili gemi profilini calar)
+  playLaser(skinId = null) {
+    const resolved = skinId
+      || (typeof window !== 'undefined' && window.game && window.game.currentSkinId)
+      || 'cyberpunk';
+    this.playShipShot(resolved, false, 0);
   }
 
   // Ağır Plazma & Lazer Işını (Visceral Heavy Laser - 58Hz Sub-Bass & Distorsiyon)
