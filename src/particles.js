@@ -615,7 +615,8 @@ export class ParticleSystem {
     this.auroraTime = (this.auroraTime || 0) + 0.012;
 
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+    // Spec 4: Arka plan %15-25 kontrastta kalır (additive 'lighter' ekranı patlatmaz)
+    ctx.globalAlpha = 0.45;
 
     for (let i = 0; i < AURORA_BAND_TEMPLATES.length; i++) {
       const band = AURORA_BAND_TEMPLATES[i];
@@ -636,10 +637,10 @@ export class ParticleSystem {
     ctx.restore();
   }
 
-  // Ekran Flaş Darbesi (Kritik darbe & Boss ölümü - Epilepsi dostu yumuşak parlama)
-  triggerFlash(color = '#ffffff', alpha = 0.25) {
+  // Ekran Flaş Darbesi (Kritik darbe & Boss ölümü - Göz yormayan yumuşak parlama)
+  triggerFlash(color = '#ffffff', alpha = 0.15) {
     this.screenFlashColor = color;
-    const safeAlpha = Math.min(alpha, 0.20);
+    const safeAlpha = Math.min(alpha, 0.10);
     this.screenFlashAlpha = Math.max(this.screenFlashAlpha, safeAlpha);
   }
 
@@ -986,14 +987,14 @@ export class ParticleSystem {
   renderForeground(ctx) {
     ctx.save();
 
-    // 3. Şok Dalgaları (Zarif Neon Genişleme Halkaları)
+    // 3. Şok Dalgaları (Zarif, ekranı boğmayan Neon Genişleme Halkaları)
     if (this.shockwaves && this.shockwaves.length > 0) {
       ctx.save();
       for (let sw of this.shockwaves) {
         if (!sw.active || sw.alpha <= 0) continue;
-        ctx.globalAlpha = Math.max(0, Math.min(1, sw.alpha * 0.72));
+        ctx.globalAlpha = Math.max(0, Math.min(1, sw.alpha * 0.45));
         ctx.strokeStyle = sw.color || '#00f0ff';
-        ctx.lineWidth = Math.max(1.4, 3.2 * sw.alpha);
+        ctx.lineWidth = Math.max(1.2, Math.min(2.2, 2.4 * sw.alpha));
         ctx.beginPath();
         ctx.arc(sw.x, sw.y, Math.max(2, sw.radius), 0, Math.PI * 2);
         ctx.stroke();
@@ -1001,7 +1002,7 @@ export class ParticleSystem {
       ctx.restore();
     }
 
-    // 3.5. Patlama Ateş Topları (Çok Katmanlı Parlayan Blast Fireballs)
+    // 3.5. Patlama Ateş Topları (Dengeli parlaklık — üst üste binince ekranı beyaza boğmaz)
     if (this.blastFireballs && this.blastFireballs.length > 0) {
       for (let b of this.blastFireballs) {
         if (!b.active || b.alpha <= 0) continue;
@@ -1009,31 +1010,31 @@ export class ParticleSystem {
         ctx.globalAlpha = Math.max(0, Math.min(1, b.alpha));
 
         const r = Math.max(1, b.radius);
-        // Hızlı 3 katmanlı akkor alev küresi (Sıfır per-frame gradyan maliyeti, 60fps)
+        // Hızlı 3 katmanlı kontrollü alev küresi (Sıfır per-frame gradyan maliyeti, 60fps)
         ctx.fillStyle = b.colorOuter || '#ff0055';
-        ctx.globalAlpha = Math.max(0, Math.min(1, b.alpha * 0.45));
+        ctx.globalAlpha = Math.max(0, Math.min(1, b.alpha * 0.25));
         ctx.beginPath();
-        ctx.arc(b.x, b.y, r * 1.15, 0, Math.PI * 2);
+        ctx.arc(b.x, b.y, r * 1.1, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = b.colorMid || '#ff5500';
-        ctx.globalAlpha = Math.max(0, Math.min(1, b.alpha * 0.8));
+        ctx.globalAlpha = Math.max(0, Math.min(1, b.alpha * 0.48));
         ctx.beginPath();
-        ctx.arc(b.x, b.y, r * 0.75, 0, Math.PI * 2);
+        ctx.arc(b.x, b.y, r * 0.72, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = '#ffffff';
-        ctx.globalAlpha = Math.max(0, Math.min(1, b.alpha));
+        ctx.globalAlpha = Math.max(0, Math.min(1, b.alpha * 0.65));
         ctx.beginPath();
-        ctx.arc(b.x, b.y, r * 0.38, 0, Math.PI * 2);
+        ctx.arc(b.x, b.y, r * 0.32, 0, Math.PI * 2);
         ctx.fill();
 
-        // Bomba ise parlayan genişleyen dış enerji çemberi
+        // Bomba ise ince genişleyen dış enerji çemberi
         if (b.isBomb && b.alpha > 0.15) {
-          ctx.strokeStyle = `rgba(255, 60, 0, ${b.alpha * 0.8})`;
-          ctx.lineWidth = Math.max(1.5, 3.5 * b.alpha);
+          ctx.strokeStyle = `rgba(255, 60, 0, ${b.alpha * 0.50})`;
+          ctx.lineWidth = Math.max(1.2, 2.2 * b.alpha);
           ctx.beginPath();
-          ctx.arc(b.x, b.y, r * 1.15, 0, Math.PI * 2);
+          ctx.arc(b.x, b.y, r * 1.1, 0, Math.PI * 2);
           ctx.stroke();
         }
 

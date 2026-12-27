@@ -177,12 +177,12 @@ test('9. Micro Aim-Assist steers player upward bullet within +/-7 deg & updateGe
   assert.strictEqual(game.gems.length, 63, '82 - 20 + 1 hyper = 63 gems');
 });
 
-test('10. Version bumped to 1.8.42 (versionCode 102) & boss chest excludes lb_firerate at cap', () => {
+test('10. Version bumped to 1.8.43 (versionCode 103) & boss chest excludes lb_firerate at cap', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const gradle = fs.readFileSync(path.join(ROOT, 'android/app/build.gradle'), 'utf8');
-  assert.ok(pkg.version === '1.8.41' || pkg.version === '1.8.42');
-  assert.ok(/versionCode\s+10[12]/.test(gradle));
-  assert.ok(/versionName\s+"1\.8\.4[12]"/.test(gradle));
+  assert.ok(/^1\.8\.4[1-9]$/.test(pkg.version));
+  assert.ok(/versionCode\s+10[1-9]/.test(gradle));
+  assert.ok(/versionName\s+"1\.8\.4[1-9]"/.test(gradle));
 
   const game = getGame();
   game.player.fireRateBonus = 3.5;

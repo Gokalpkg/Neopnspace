@@ -127,12 +127,12 @@ test('5. Bug #4: damageMultiplier clamps safely at 11.0x normal and 15.0x Limit 
   assert.strictEqual(clampDamageMultiplier(99, true), 15.0);
 
   const game = getGame();
-  game.player.damageMultiplier = 10.5;
-  game.applyUpgrade('corrupted_overdrive'); // * 1.35 -> clamped to 11.0
+  game.player.damageMultiplier = 10.8;
+  game.applyUpgrade('corrupted_overdrive'); // additive +0.35 -> 11.15 -> clamped to 11.0
   assert.strictEqual(game.player.damageMultiplier, 11.0, 'Normal/corrupted upgrade must clamp at 11.0x');
 
-  game.player.damageMultiplier = 14.5;
-  game.applyUpgrade('lb_might'); // * 1.08 -> clamped to 15.0
+  game.player.damageMultiplier = 14.95;
+  game.applyUpgrade('lb_might'); // additive +0.08 -> 15.03 -> clamped to 15.0
   assert.strictEqual(game.player.damageMultiplier, 15.0, 'lb_might must clamp at 15.0x');
 });
 
