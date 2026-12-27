@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 
 function readAppVersionInfo() {
   let version = '1.8.44';
-  let versionCode = 104;
+  let versionCode = 105;
   try {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
     if (pkg && pkg.version) version = String(pkg.version);

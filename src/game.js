@@ -5397,6 +5397,7 @@ class Game {
           this.saveGold(this.totalCrystals);
           this.updateCrystalsDisplay();
           this.updateGameOverRestartBtn();
+          this.renderNextGoalCard('go');
 
           if (finalCrystals) {
             finalCrystals.textContent = `+${this.crystalsEarnedThisRun.toLocaleString()} CR`;
@@ -5467,6 +5468,7 @@ class Game {
           }
           this.saveGold(this.totalCrystals);
           this.updateCrystalsDisplay();
+          this.renderNextGoalCard('victory');
 
           const victoryRewardCrystals = document.getElementById('victory-reward-crystals');
           if (victoryRewardCrystals) {
@@ -6335,7 +6337,11 @@ class Game {
       if (isSelected) {
         setTimeout(() => {
           try {
-            card.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+            const strip = card.parentElement;
+            if (strip && strip.scrollWidth > strip.clientWidth && typeof strip.scrollTo === 'function') {
+              const targetLeft = Math.max(0, card.offsetLeft - Math.round((strip.clientWidth - card.clientWidth) / 2));
+              strip.scrollTo({ left: targetLeft, behavior: 'smooth' });
+            }
           } catch (e) {}
         }, 50);
       }
@@ -18356,6 +18362,7 @@ class Game {
             this.showToast(t('toast_upgraded', { name: best.item.name }), '#05ffa1');
             this.buildGameOverHook(prevBest, isNewRecord);
             this.updateGameOverRestartBtn();
+            this.renderNextGoalCard('go');
           };
         }
       } else if (allUpgrades.length > 0) {
@@ -18491,7 +18498,7 @@ class Game {
         pct: shipPct,
         canAfford: shipPct >= 100,
         ctaText: t('meta_goal_workshop_cta'),
-        targetTab: 'ships',
+        targetTab: 'skins',
         cheapestTech,
         nextShip,
         shipPct,
@@ -18548,13 +18555,20 @@ class Game {
       ctaEl.onclick = () => {
         sounds.init();
         sounds.playCardSelect();
-        const hangarTrigger = context === 'victory'
-          ? document.getElementById('btn-victory-hangar')
-          : document.getElementById('btn-gameover-hangar');
-        if (hangarTrigger) {
-          hangarTrigger.click();
-        } else if (typeof this.openHangar === 'function') {
-          this.openHangar(goal.targetTab || 'tech');
+        const tab = goal.targetTab || 'tech';
+        const targetSkinId = (tab === 'skins' && goal.nextShip) ? goal.nextShip.id : null;
+        if (context === 'victory') {
+          if (typeof levelCompleteModal !== 'undefined' && levelCompleteModal) levelCompleteModal.classList.add('hidden');
+        } else {
+          if (typeof gameoverModal !== 'undefined' && gameoverModal) gameoverModal.classList.add('hidden');
+        }
+        if (typeof startScreen !== 'undefined' && startScreen) startScreen.classList.remove('hidden');
+        this.state = 'MENU';
+        if (typeof this.restoreShipTrialSkinIfNeeded === 'function') this.restoreShipTrialSkinIfNeeded();
+        if (typeof this.applyMenuProgression === 'function') this.applyMenuProgression();
+        if (typeof this.updatePreRunOverclockUI === 'function') this.updatePreRunOverclockUI();
+        if (typeof this.openHangar === 'function') {
+          this.openHangar(targetSkinId, tab);
         }
       };
     }

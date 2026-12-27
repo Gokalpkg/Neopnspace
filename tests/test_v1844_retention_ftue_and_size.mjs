@@ -84,19 +84,42 @@ test('3. computeNextMetaGoal & renderNextGoalCard cover first upgrade, ship prog
   const vicRendered = game.renderNextGoalCard('victory');
   assert.strictEqual(vicRendered.type, 'workshop_first_ready');
 
-  // Case B: 1+ tech upgrade, low CR -> Ship progress percentage
+  // Case B: 1+ tech upgrade, low CR -> Ship progress percentage & 'skins' tab routing
   game.techUpgrades = { dmg: 1 };
   game.totalCrystals = 10;
   const g2 = game.computeNextMetaGoal();
   assert.strictEqual(g2.type, 'ship_progress');
+  assert.strictEqual(g2.targetTab, 'skins', 'Ship progress goal must target skins tab');
   assert.ok(g2.pct >= 0 && g2.pct < 100, 'Ship progress pct should be between 0 and 99');
   assert.strictEqual(g2.canAfford, false);
+
+  // Verify CTA click routes to openHangar(nextShip.id, 'skins') instead of hardcoded 'tech'
+  const origOpenHangar = game.openHangar;
+  let capturedHangarArgs = null;
+  game.openHangar = (skinId, tab) => { capturedHangarArgs = { skinId, tab }; };
+  try {
+    game.renderNextGoalCard('go');
+    const goCta = document.getElementById('go-next-goal-cta');
+    assert.ok(goCta && typeof goCta.onclick === 'function', 'go-next-goal-cta must bind onclick');
+    goCta.onclick();
+    assert.deepStrictEqual(capturedHangarArgs, { skinId: g2.nextShip.id, tab: 'skins' }, 'Ship goal CTA must open skins tab with nextShip focused');
+
+    game.techUpgrades = {};
+    game.totalCrystals = 220;
+    game.renderNextGoalCard('victory');
+    const vicCta = document.getElementById('victory-next-goal-cta');
+    vicCta.onclick();
+    assert.deepStrictEqual(capturedHangarArgs, { skinId: null, tab: 'tech' }, 'Workshop goal CTA must open tech tab');
+  } finally {
+    game.openHangar = origOpenHangar;
+  }
 
   // Case C: 0 tech upgrades, low CR -> Workshop progress percentage
   game.techUpgrades = {};
   game.totalCrystals = 20;
   const g3 = game.computeNextMetaGoal();
   assert.strictEqual(g3.type, 'workshop_progress');
+  assert.strictEqual(g3.targetTab, 'tech');
   assert.ok(g3.pct > 0 && g3.pct < 100);
   assert.strictEqual(g3.canAfford, false);
 });
