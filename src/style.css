@@ -14042,3 +14042,192 @@ body.ftue-active #btn-start {
   margin: 0 !important;
   white-space: nowrap !important;
 }
+
+
+/* === v1.8.44 RETENTION: 7-DAY / DAY-2 STRIKER DRONE MENU HOOK & NEXT-GOAL CARD === */
+.menu-d1-streak-hook {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  margin: 0 0 8px 0;
+  background: linear-gradient(135deg, rgba(11, 23, 44, 0.96) 0%, rgba(16, 36, 56, 0.96) 100%);
+  border: 2px solid #00f0ff;
+  border-radius: 3px;
+  box-shadow: 0 3px 0 #070b19, 0 0 14px rgba(0, 240, 255, 0.28);
+  color: #f8fafc;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.1s ease, box-shadow 0.15s ease;
+}
+.menu-d1-streak-hook.hidden {
+  display: none !important;
+}
+.menu-d1-streak-hook.d1-hook-ready {
+  border-color: #05ffa1;
+  box-shadow: 0 3px 0 #064e3b, 0 0 18px rgba(5, 255, 161, 0.45);
+}
+.menu-d1-streak-hook:active {
+  transform: translateY(2px);
+}
+.d1-hook-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.d1-hook-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  background: rgba(0, 240, 255, 0.14);
+  border: 1px solid rgba(0, 240, 255, 0.45);
+  border-radius: 2px;
+}
+.d1-hook-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.d1-hook-title {
+  font-family: var(--font-display, "Rajdhani", sans-serif);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  color: #e2f8ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.d1-hook-dots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.d1-hook-dot {
+  width: 12px;
+  height: 5px;
+  border-radius: 1px;
+  background: #1e293b;
+  border: 1px solid #334155;
+}
+.d1-hook-dot.done {
+  background: #05ffa1;
+  border-color: #05ffa1;
+}
+.d1-hook-dot.day2 {
+  background: rgba(0, 240, 255, 0.35);
+  border-color: #00f0ff;
+}
+.d1-hook-dot.day2.ready,
+.d1-hook-dot.active {
+  background: #ffbe0b;
+  border-color: #ffd700;
+  box-shadow: 0 0 6px rgba(255, 190, 11, 0.8);
+}
+.d1-hook-cta {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: 2px;
+  background: #00f0ff;
+  color: #030816;
+  font-family: var(--font-display, "Rajdhani", sans-serif);
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+}
+.menu-d1-streak-hook.d1-hook-ready .d1-hook-cta {
+  background: #05ffa1;
+}
+
+.next-goal-card {
+  width: 100%;
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: #111827;
+  border: 2px solid #00f0ff;
+  border-radius: 2px;
+  box-shadow: 0 3px 0 #070b19, inset 0 1px 0 rgba(248, 250, 252, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+}
+.next-goal-card.hidden {
+  display: none !important;
+}
+.next-goal-card.goal-ready {
+  border-color: #05ffa1;
+  background: #0c2220;
+}
+.next-goal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.next-goal-title {
+  font-family: var(--font-display, "Rajdhani", sans-serif);
+  font-size: 0.78rem;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  color: #f8fafc;
+}
+.next-goal-card.goal-ready .next-goal-title {
+  color: #05ffa1;
+}
+.next-goal-pct {
+  font-family: var(--font-display, "Rajdhani", sans-serif);
+  font-size: 0.78rem;
+  font-weight: 900;
+  color: #ffbe0b;
+  flex-shrink: 0;
+}
+.next-goal-track {
+  width: 100%;
+  height: 7px;
+  background: #070b19;
+  border: 1.5px solid #1e293b;
+  border-radius: 1px;
+  overflow: hidden;
+}
+.next-goal-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #00f0ff, #05ffa1);
+  transition: width 0.25s ease;
+}
+.next-goal-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.next-goal-sub {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.next-goal-cta-btn {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  background: linear-gradient(135deg, #05ffa1, #00f0ff);
+  color: #030816;
+  border: 1.5px solid #05ffa1;
+  border-radius: 2px;
+  font-family: var(--font-display, "Rajdhani", sans-serif);
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+}
