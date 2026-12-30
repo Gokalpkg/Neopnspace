@@ -1112,7 +1112,7 @@ export const TRANSLATIONS = {
     float_plasma_barrel_blast: "PLAZMA PATLAMASI!",
     float_magnet_vacuum: "MANYETİK VAKUM!",
 
-    overdrive_active: ">>> OVERDRIVE AKTİF <<<",
+    overdrive_active: ">>> AŞIRI GÜÇ AKTİF <<<",
     overdrive_ready: "SÜPER GÜÇ",
     caution: "[!] DİKKAT",
     toast_copied: "Kaydedildi!",

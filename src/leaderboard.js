@@ -554,6 +554,7 @@ export async function fetchTopScoresFromFirestore(mode = 'storm', limitCount = 5
               item.isPlayer = false;
             }
           });
+          Object.defineProperty(parsed, '_fromCache', { value: true, enumerable: false });
         }
         return parsed;
       } catch (e) {

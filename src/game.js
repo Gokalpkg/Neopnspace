@@ -17,7 +17,8 @@ import { THEME_PALETTE, SHIP_BALANCE, PILOT_BALANCE, TECH_WORKSHOP_CONFIG, SPAWN
 import { EventBus } from './events.js';
 import { ChestVfxController, LegendaryChestOverlay, CHEST_TIERS } from './chest-vfx-controller.js';
 import { notifications } from './notifications.js';
-import { initLeaderboard, submitScoreToFirestore, fetchTopScoresFromFirestore, updatePlayerProfileInFirestore, PGS_CONFIG, getPlayerUid, unlockPlayGamesAchievement, incrementPlayGamesAchievement, showPlayGamesAchievements, submitPlayGamesScore, isPlayGamesAvailable, autoSaveBackupToCloud, autoRestoreBackupFromCloud, inferDefaultCountry, sanitizeCallsign, getCurrentSeasonId, getSeasonCountdownInfo } from './leaderboard.js';
+import { initLeaderboard, submitScoreToFirestore, fetchTopScoresFromFirestore, updatePlayerProfileInFirestore, PGS_CONFIG, getPlayerUid, unlockPlayGamesAchievement, incrementPlayGamesAchievement, showPlayGamesAchievements, submitPlayGamesScore, showPlayGamesLeaderboard, isPlayGamesAvailable, autoSaveBackupToCloud, autoRestoreBackupFromCloud, inferDefaultCountry, sanitizeCallsign, getCurrentSeasonId, getSeasonCountdownInfo } from './leaderboard.js';
+import { getUpgradePixelSvg, getDronePixelSvg, getTrailPixelSvg, getBoosterPixelSvg, getAugmentSlotPixelSvg, getUiPixelIconSvg } from './pixel-art.js';
 import { NativePurchases, PURCHASE_TYPE } from '@capgo/native-purchases';
 import { checkAppUpdate, showUpdateModal } from './update-checker.js';
 
@@ -44,8 +45,8 @@ function txt(key, fallback) {
 function noteAdMiss(game, err) {
   if (!game || !game.showToast) return;
   if (err === 'loading') game.showToast(t('ad_still_loading'), '#ffbe0b');
-  else if (err === 'unavailable' || err === 'ad_cancelled_or_unavailable') game.showToast(t('toast_ad_not_ready'), '#ffbe0b');
-  else game.showToast(t('toast_ad_incomplete'), '#ff0055');
+  else if (err === 'closed' || err === 'reward_not_earned') game.showToast(t('toast_ad_incomplete'), '#ff0055');
+  else game.showToast(t('toast_ad_not_ready'), '#ffbe0b');
 }
 
 function trophyGoal(def) {
@@ -616,57 +617,60 @@ const SECTORS = {
 // === RETRO 8-BİT PİKSEL SVG İKON MOTORU ===
 function getPixelIconSvg(name, size = 'sm') {
   const sClass = 'pixel-icon pixel-icon-' + size;
+  const P = 'class="' + sClass + '" viewBox="0 0 12 12" shape-rendering="crispEdges"';
   const icons = {
-    crystal: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M4 1h4v2H4zM2 3h8v2H2zM1 5h10v2H1zM2 7h8v2H2zM3 9h6v1H3zM4 10h4v1H4zM5 11h2v1H5z" fill="#00f0ff"/><rect x="4" y="3" width="2" height="2" fill="#fff"/></svg>',
-    energy: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M6 0h4v3H6zM4 3h5v2H4zM2 5h6v2H2zM1 7h5v2H1zM3 9h2v1H3zM4 10h1v2H4z" fill="#ffbe0b"/></svg>',
-    target: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M5 0h2v2H5zM5 10h2v2H5zM0 5h2v2H0zM10 5h2v2h-2zM3 3h6v1H3zM3 8h6v1H3zM3 4h1v4H3zM8 4h1v4H8zM5 5h2v2H5z" fill="#ff0055"/></svg>',
-    shield: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M2 1h8v2H2zM1 3h10v4H1zM2 7h8v2H2zM3 9h6v1H3zM4 10h4v1H4zM5 11h2v1H5z" fill="#00f0ff"/><path d="M3 3h6v4H3z" fill="#0077ff"/></svg>',
-    speed: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M0 4h7v1H0zM2 6h8v1H2zM0 8h6v1H0zM8 3h4v1H8zM9 5h3v2H9zM7 7h3v1H7z" fill="#05ffa1"/></svg>',
-    magnet: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M1 1h4v4H1z" fill="#ff0055"/><path d="M7 1h4v4H7z" fill="#0077ff"/><path d="M1 5h4v3H1zM7 5h4v3H7zM2 8h8v2H2zM3 10h6v2H3z" fill="#94a3b8"/><rect x="2" y="2" width="2" height="1" fill="#fff"/><rect x="8" y="2" width="2" height="1" fill="#fff"/></svg>',
-    dice: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M1 1h10v10H1z" fill="#1e1e38"/><rect x="2" y="2" width="8" height="8" fill="#2d2d5a"/><rect x="3" y="3" width="2" height="2" fill="#00f0ff"/><rect x="7" y="7" width="2" height="2" fill="#00f0ff"/><rect x="5" y="5" width="2" height="2" fill="#ff0055"/></svg>',
-    fire: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M5 0c1 2 3 3 3 6 0 3-2 5-5 5s-5-2-5-5c0-3 3-4 3-6 0 2 1 3 2 3s2-1 2-3z" fill="#ff3d00"/><path d="M5 5c1 1 2 2 2 3 0 2-1 3-3 3s-3-1-3-3c0-1 1-2 2-3 0 1 1 1.5 1 1.5s1-0.5 1-1.5z" fill="#ffbe0b"/></svg>',
-    skull: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M3 1h6v2H3zM2 3h8v4H2zM1 7h10v2H1zM3 9h6v1H3zM4 10h4v2H4z" fill="#ff0055"/><rect x="3" y="4" width="2" height="2" fill="#000"/><rect x="7" y="4" width="2" height="2" fill="#000"/></svg>',
-    bomb: '<svg class="' + sClass + '" viewBox="0 0 12 12"><circle cx="6" cy="7" r="4" fill="#1e293b"/><path d="M6 1h2v2H6zM8 0h1v1H8z" fill="#ffbe0b"/><rect x="4" y="5" width="2" height="2" fill="#fff"/></svg>',
-    gift: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M1 3h10v3H1z" fill="#e11d48"/><path d="M2 6h8v6H2z" fill="#be123c"/><rect x="5" y="3" width="2" height="9" fill="#fbbf24"/><path d="M3 1h3v2H3zM6 1h3v2H6z" fill="#f59e0b"/></svg>',
-    crown: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M1 2l2 4 3-4 3 4 2-4v8H1z" fill="#ffd700"/><rect x="2" y="8" width="8" height="2" fill="#f59e0b"/></svg>',
-    sword: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M9 1h2v2H9zM7 3h2v2H7zM5 5h2v2H5zM3 7h2v2H3zM1 10h2v2H1zM0 11h1v1H0zM4 8h1v1H4zM2 6h1v1H2z" fill="#00f0ff"/><path d="M2 9h2v1H2zM3 8h1v2H3z" fill="#e11d48"/></svg>',
-    ship: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M5 1h2v2H5zM4 3h4v3H4zM3 6h6v3H3zM1 8h10v2H1zM0 10h3v2H0zM9 10h3v2H9z" fill="#00f0ff"/></svg>',
-    pilot: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M3 2h6v2H3zM2 4h8v4H2zM3 8h6v2H3z" fill="#38bdf8"/><rect x="4" y="4" width="4" height="2" fill="#0369a1"/></svg>',
-    hull: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M2 1h8v2H2zM1 3h10v5H1zM2 8h8v2H2zM4 10h4v2H4z" fill="#05ffa1"/><rect x="4" y="4" width="4" height="3" fill="#ffffff"/></svg>',
-    freeze: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M5 0h2v12H5zM0 5h12v2H0zM2 2h2v2H2zM8 2h2v2H8zM2 8h2v2H2zM8 8h2v2H8z" fill="#00f0ff"/></svg>',
-    lock: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M4 2h4v3H4z" fill="none" stroke="#ff4d4d" stroke-width="1.8"/><rect x="2" y="5" width="8" height="6" fill="#ff4d4d"/><rect x="5" y="7" width="2" height="2" fill="#030816"/></svg>',
-    check: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M10 2L4 9 1 6l1.5-1.5L4 6l4.5-5.5z" fill="#05ffa1"/></svg>',
-    coin: '<svg class="' + sClass + '" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="#ffbe0b"/><rect x="5" y="3" width="2" height="6" fill="#ff3d00"/><path d="M4 2h4v1H4zM4 9h4v1H4z" fill="#fff"/></svg>',
-    trophy: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M2 1h8v2H2zM1 3h10v3H9v2H7v1h2v1H3v-1h2V9H3V6H1z" fill="#ffd700"/><rect x="4" y="3" width="4" height="3" fill="#ffe600"/><rect x="0" y="3" width="1" height="2" fill="#ffd700"/><rect x="11" y="3" width="1" height="2" fill="#ffd700"/></svg>',
-    chart: '<svg class="' + sClass + '" viewBox="0 0 12 12"><rect x="1" y="7" width="2" height="4" fill="#00f0ff"/><rect x="5" y="4" width="2" height="7" fill="#05ffa1"/><rect x="9" y="1" width="2" height="10" fill="#ffd700"/><line x1="0" y1="11" x2="12" y2="11" stroke="#64748b" stroke-width="1"/></svg>',
-    medal_gold: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M4 0h4v3H4z" fill="#3b82f6"/><circle cx="6" cy="7" r="4.5" fill="#ffd700"/><circle cx="6" cy="7" r="3" fill="#f59e0b"/><rect x="5" y="5" width="2" height="4" fill="#ffffff"/></svg>',
-    medal_silver: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M4 0h4v3H4z" fill="#3b82f6"/><circle cx="6" cy="7" r="4.5" fill="#cbd5e1"/><circle cx="6" cy="7" r="3" fill="#94a3b8"/><rect x="5" y="5" width="2" height="4" fill="#ffffff"/></svg>',
-    medal_bronze: '<svg class="' + sClass + '" viewBox="0 0 12 12"><path d="M4 0h4v3H4z" fill="#3b82f6"/><circle cx="6" cy="7" r="4.5" fill="#cd7f32"/><circle cx="6" cy="7" r="3" fill="#b45309"/><rect x="5" y="5" width="2" height="4" fill="#ffffff"/></svg>'
+    crystal: '<svg ' + P + '><path d="M4 1h4v2H4zM2 3h8v2H2zM1 5h10v2H1zM2 7h8v2H2zM3 9h6v1H3zM4 10h4v1H4zM5 11h2v1H5z" fill="#00f0ff"/><rect x="4" y="3" width="2" height="2" fill="#fff"/></svg>',
+    energy: '<svg ' + P + '><path d="M6 0h4v3H6zM4 3h5v2H4zM2 5h6v2H2zM1 7h5v2H1zM3 9h2v1H3zM4 10h1v2H4z" fill="#ffbe0b"/></svg>',
+    target: '<svg ' + P + '><path d="M5 0h2v2H5zM5 10h2v2H5zM0 5h2v2H0zM10 5h2v2h-2zM3 3h6v1H3zM3 8h6v1H3zM3 4h1v4H3zM8 4h1v4H8zM5 5h2v2H5z" fill="#ff0055"/></svg>',
+    shield: '<svg ' + P + '><path d="M2 1h8v2H2zM1 3h10v4H1zM2 7h8v2H2zM3 9h6v1H3zM4 10h4v1H4zM5 11h2v1H5z" fill="#00f0ff"/><path d="M3 3h6v4H3z" fill="#0077ff"/></svg>',
+    speed: '<svg ' + P + '><path d="M0 4h7v1H0zM2 6h8v1H2zM0 8h6v1H0zM8 3h4v1H8zM9 5h3v2H9zM7 7h3v1H7z" fill="#05ffa1"/></svg>',
+    magnet: '<svg ' + P + '><path d="M1 1h4v4H1z" fill="#ff0055"/><path d="M7 1h4v4H7z" fill="#0077ff"/><path d="M1 5h4v3H1zM7 5h4v3H7zM2 8h8v2H2zM3 10h6v2H3z" fill="#94a3b8"/><rect x="2" y="2" width="2" height="1" fill="#fff"/><rect x="8" y="2" width="2" height="1" fill="#fff"/></svg>',
+    dice: '<svg ' + P + '><path d="M1 1h10v10H1z" fill="#1e1e38"/><rect x="2" y="2" width="8" height="8" fill="#2d2d5a"/><rect x="3" y="3" width="2" height="2" fill="#00f0ff"/><rect x="7" y="7" width="2" height="2" fill="#00f0ff"/><rect x="5" y="5" width="2" height="2" fill="#ff0055"/></svg>',
+    fire: '<svg ' + P + '><rect x="5" y="1" width="2" height="2" fill="#ff3d00"/><rect x="4" y="3" width="4" height="2" fill="#ff3d00"/><rect x="2" y="5" width="8" height="4" fill="#ff3d00"/><rect x="3" y="9" width="6" height="2" fill="#ff3d00"/><rect x="4" y="6" width="4" height="3" fill="#ffbe0b"/><rect x="5" y="8" width="2" height="2" fill="#ffffff"/></svg>',
+    skull: '<svg ' + P + '><path d="M3 1h6v2H3zM2 3h8v4H2zM1 7h10v2H1zM3 9h6v1H3zM4 10h4v2H4z" fill="#ff0055"/><rect x="3" y="4" width="2" height="2" fill="#000"/><rect x="7" y="4" width="2" height="2" fill="#000"/></svg>',
+    bomb: '<svg ' + P + '><rect x="6" y="1" width="2" height="2" fill="#ffbe0b"/><rect x="8" y="0" width="2" height="1" fill="#ffffff"/><rect x="4" y="3" width="4" height="1" fill="#334155"/><rect x="2" y="4" width="8" height="6" fill="#1e293b"/><rect x="3" y="10" width="6" height="1" fill="#1e293b"/><rect x="4" y="5" width="2" height="2" fill="#ffffff"/></svg>',
+    gift: '<svg ' + P + '><path d="M1 3h10v3H1z" fill="#e11d48"/><path d="M2 6h8v6H2z" fill="#be123c"/><rect x="5" y="3" width="2" height="9" fill="#fbbf24"/><path d="M3 1h3v2H3zM6 1h3v2H6z" fill="#f59e0b"/></svg>',
+    crown: '<svg ' + P + '><rect x="1" y="3" width="2" height="5" fill="#ffd700"/><rect x="5" y="2" width="2" height="6" fill="#ffd700"/><rect x="9" y="3" width="2" height="5" fill="#ffd700"/><rect x="1" y="6" width="10" height="3" fill="#ffd700"/><rect x="2" y="9" width="8" height="2" fill="#f59e0b"/><rect x="5" y="4" width="2" height="2" fill="#ffffff"/></svg>',
+    sword: '<svg ' + P + '><path d="M9 1h2v2H9zM7 3h2v2H7zM5 5h2v2H5zM3 7h2v2H3zM1 10h2v2H1zM0 11h1v1H0zM4 8h1v1H4zM2 6h1v1H2z" fill="#00f0ff"/><path d="M2 9h2v1H2zM3 8h1v2H3z" fill="#e11d48"/></svg>',
+    ship: '<svg ' + P + '><path d="M5 1h2v2H5zM4 3h4v3H4zM3 6h6v3H3zM1 8h10v2H1zM0 10h3v2H0zM9 10h3v2H9z" fill="#00f0ff"/></svg>',
+    pilot: '<svg ' + P + '><path d="M3 2h6v2H3zM2 4h8v4H2zM3 8h6v2H3z" fill="#38bdf8"/><rect x="4" y="4" width="4" height="2" fill="#0369a1"/></svg>',
+    hull: '<svg ' + P + '><path d="M2 1h8v2H2zM1 3h10v5H1zM2 8h8v2H2zM4 10h4v2H4z" fill="#05ffa1"/><rect x="4" y="4" width="4" height="3" fill="#ffffff"/></svg>',
+    freeze: '<svg ' + P + '><path d="M5 0h2v12H5zM0 5h12v2H0zM2 2h2v2H2zM8 2h2v2H8zM2 8h2v2H2zM8 8h2v2H8z" fill="#00f0ff"/></svg>',
+    lock: '<svg ' + P + '><rect x="3" y="1" width="6" height="1" fill="#ff4d4d"/><rect x="3" y="2" width="1" height="3" fill="#ff4d4d"/><rect x="8" y="2" width="1" height="3" fill="#ff4d4d"/><rect x="2" y="5" width="8" height="6" fill="#ff4d4d"/><rect x="5" y="7" width="2" height="2" fill="#030816"/></svg>',
+    check: '<svg ' + P + '><rect x="1" y="6" width="2" height="2" fill="#05ffa1"/><rect x="3" y="8" width="2" height="2" fill="#05ffa1"/><rect x="5" y="6" width="2" height="2" fill="#05ffa1"/><rect x="7" y="4" width="2" height="2" fill="#05ffa1"/><rect x="9" y="2" width="2" height="2" fill="#05ffa1"/></svg>',
+    coin: '<svg ' + P + '><rect x="3" y="1" width="6" height="10" fill="#ffbe0b"/><rect x="1" y="3" width="10" height="6" fill="#ffbe0b"/><rect x="3" y="2" width="6" height="8" fill="#f59e0b"/><rect x="5" y="3" width="2" height="6" fill="#ffffff"/></svg>',
+    trophy: '<svg ' + P + '><path d="M2 1h8v2H2zM1 3h10v3H9v2H7v1h2v1H3v-1h2V9H3V6H1z" fill="#ffd700"/><rect x="4" y="3" width="4" height="3" fill="#ffe600"/><rect x="0" y="3" width="1" height="2" fill="#ffd700"/><rect x="11" y="3" width="1" height="2" fill="#ffd700"/></svg>',
+    chart: '<svg ' + P + '><rect x="1" y="7" width="2" height="4" fill="#00f0ff"/><rect x="5" y="4" width="2" height="7" fill="#05ffa1"/><rect x="9" y="1" width="2" height="10" fill="#ffd700"/><rect x="0" y="11" width="12" height="1" fill="#64748b"/></svg>',
+    medal_gold: '<svg ' + P + '><rect x="4" y="0" width="4" height="3" fill="#3b82f6"/><rect x="3" y="3" width="6" height="8" fill="#ffd700"/><rect x="2" y="4" width="8" height="6" fill="#ffd700"/><rect x="3" y="4" width="6" height="6" fill="#f59e0b"/><rect x="5" y="5" width="2" height="4" fill="#ffffff"/></svg>',
+    medal_silver: '<svg ' + P + '><rect x="4" y="0" width="4" height="3" fill="#3b82f6"/><rect x="3" y="3" width="6" height="8" fill="#cbd5e1"/><rect x="2" y="4" width="8" height="6" fill="#cbd5e1"/><rect x="3" y="4" width="6" height="6" fill="#94a3b8"/><rect x="5" y="5" width="2" height="4" fill="#ffffff"/></svg>',
+    medal_bronze: '<svg ' + P + '><rect x="4" y="0" width="4" height="3" fill="#3b82f6"/><rect x="3" y="3" width="6" height="8" fill="#cd7f32"/><rect x="2" y="4" width="8" height="6" fill="#cd7f32"/><rect x="3" y="4" width="6" height="6" fill="#b45309"/><rect x="5" y="5" width="2" height="4" fill="#ffffff"/></svg>'
   };
   return icons[name] || '';
 }
 
 export function getPixelFlagSvg(code = 'GLB') {
   const c = String(code).toUpperCase();
+  const F = 'class="pixel-flag-svg" viewBox="0 0 12 9" shape-rendering="crispEdges"';
   const flags = {
-    TUR: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="12" height="9" fill="#e11d48"/><path d="M4.2 2a2.4 2.4 0 100 5 1.9 1.9 0 110-3.8 2 2 0 010-1.2z" fill="#ffffff"/><polygon points="7.2,3.8 7.7,4.3 7.4,5 6.7,4.8 6.7,4.1" fill="#ffffff"/></svg>',
-    USA: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="12" height="9" fill="#ffffff"/><rect y="0" width="12" height="1.8" fill="#e11d48"/><rect y="3.6" width="12" height="1.8" fill="#e11d48"/><rect y="7.2" width="12" height="1.8" fill="#e11d48"/><rect width="5" height="4.5" fill="#2563eb"/><rect x="1" y="1" width="1" height="1" fill="#fff"/><rect x="3" y="1" width="1" height="1" fill="#fff"/><rect x="2" y="2.5" width="1" height="1" fill="#fff"/></svg>',
-    GER: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect y="0" width="12" height="3" fill="#0f172a"/><rect y="3" width="12" height="3" fill="#e11d48"/><rect y="6" width="12" height="3" fill="#ffd700"/></svg>',
-    JPN: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="12" height="9" fill="#f8fafc"/><circle cx="6" cy="4.5" r="2.5" fill="#e11d48"/></svg>',
-    GBR: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="12" height="9" fill="#1e3a8a"/><path d="M0 0l12 9M12 0L0 9" stroke="#ffffff" stroke-width="1.8"/><path d="M0 0l12 9M12 0L0 9" stroke="#e11d48" stroke-width="0.8"/><rect x="4.5" y="0" width="3" height="9" fill="#ffffff"/><rect x="0" y="3" width="12" height="3" fill="#ffffff"/><rect x="5.2" y="0" width="1.6" height="9" fill="#e11d48"/><rect x="0" y="3.7" width="12" height="1.6" fill="#e11d48"/></svg>',
-    UK: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="12" height="9" fill="#1e3a8a"/><path d="M0 0l12 9M12 0L0 9" stroke="#ffffff" stroke-width="1.8"/><path d="M0 0l12 9M12 0L0 9" stroke="#e11d48" stroke-width="0.8"/><rect x="4.5" y="0" width="3" height="9" fill="#ffffff"/><rect x="0" y="3" width="12" height="3" fill="#ffffff"/><rect x="5.2" y="0" width="1.6" height="9" fill="#e11d48"/><rect x="0" y="3.7" width="12" height="1.6" fill="#e11d48"/></svg>',
-    FRA: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect x="0" width="4" height="9" fill="#2563eb"/><rect x="4" width="4" height="9" fill="#ffffff"/><rect x="8" width="4" height="9" fill="#e11d48"/></svg>',
-    AZE: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect y="0" width="12" height="3" fill="#0284c7"/><rect y="3" width="12" height="3" fill="#e11d48"/><rect y="6" width="12" height="3" fill="#16a34a"/><circle cx="6" cy="4.5" r="1.2" fill="#ffffff"/><circle cx="6.4" cy="4.5" r="0.9" fill="#e11d48"/></svg>',
-    KOR: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="12" height="9" fill="#f8fafc"/><path d="M6 2.5a2 2 0 010 4 1 1 0 010-2 1 1 0 000-2z" fill="#e11d48"/><path d="M6 6.5a2 2 0 010-4 1 1 0 010 2 1 1 0 000 2z" fill="#2563eb"/></svg>',
-    BRA: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="12" height="9" fill="#15803d"/><polygon points="6,1 11,4.5 6,8 1,4.5" fill="#facc15"/><circle cx="6" cy="4.5" r="1.8" fill="#1d4ed8"/></svg>',
-    CAN: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="3" height="9" fill="#e11d48"/><rect x="3" width="6" height="9" fill="#ffffff"/><rect x="9" width="3" height="9" fill="#e11d48"/><polygon points="6,2 7,4 6.5,4 7.5,6 6.2,5.5 6.2,7 5.8,7 5.8,5.5 4.5,6 5.5,4 5,4" fill="#e11d48"/></svg>',
-    ESP: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect y="0" width="12" height="2.2" fill="#e11d48"/><rect y="2.2" width="12" height="4.6" fill="#facc15"/><rect y="6.8" width="12" height="2.2" fill="#e11d48"/></svg>',
-    ITA: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect x="0" width="4" height="9" fill="#15803d"/><rect x="4" width="4" height="9" fill="#ffffff"/><rect x="8" width="4" height="9" fill="#e11d48"/></svg>',
-    NLD: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect y="0" width="12" height="3" fill="#e11d48"/><rect y="3" width="12" height="3" fill="#ffffff"/><rect y="6" width="12" height="3" fill="#1d4ed8"/></svg>',
-    SWE: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="12" height="9" fill="#0284c7"/><rect x="3.5" y="0" width="1.8" height="9" fill="#facc15"/><rect x="0" y="3.6" width="12" height="1.8" fill="#facc15"/></svg>',
-    AUS: '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="12" height="9" fill="#0f172a"/><rect width="5" height="4" fill="#1e3a8a"/><polygon points="2.5,0.5 3,3.5 1,1.5 4,1.5 2,3.5" fill="#fff"/><circle cx="9" cy="2" r="0.7" fill="#fff"/><circle cx="10" cy="4.5" r="0.7" fill="#fff"/><circle cx="8" cy="6" r="0.7" fill="#fff"/><circle cx="9.5" cy="7" r="0.7" fill="#fff"/></svg>'
+    TUR: '<svg ' + F + '><rect width="12" height="9" fill="#e11d48"/><rect x="3" y="2" width="3" height="1" fill="#ffffff"/><rect x="2" y="3" width="2" height="3" fill="#ffffff"/><rect x="3" y="6" width="3" height="1" fill="#ffffff"/><rect x="7" y="4" width="1" height="1" fill="#ffffff"/><rect x="8" y="3" width="1" height="3" fill="#ffffff"/><rect x="9" y="4" width="1" height="1" fill="#ffffff"/></svg>',
+    USA: '<svg ' + F + '><rect width="12" height="9" fill="#ffffff"/><rect y="0" width="12" height="2" fill="#e11d48"/><rect y="4" width="12" height="2" fill="#e11d48"/><rect y="7" width="12" height="2" fill="#e11d48"/><rect width="5" height="5" fill="#2563eb"/><rect x="1" y="1" width="1" height="1" fill="#ffffff"/><rect x="3" y="1" width="1" height="1" fill="#ffffff"/><rect x="2" y="3" width="1" height="1" fill="#ffffff"/></svg>',
+    GER: '<svg ' + F + '><rect y="0" width="12" height="3" fill="#0f172a"/><rect y="3" width="12" height="3" fill="#e11d48"/><rect y="6" width="12" height="3" fill="#ffd700"/></svg>',
+    DEU: '<svg class="pixel-flag-svg" viewBox="0 0 12 9" shape-rendering="crispEdges"><rect y="0" width="12" height="3" fill="#0f172a"/><rect y="3" width="12" height="3" fill="#e11d48"/><rect y="6" width="12" height="3" fill="#ffd700"/></svg>',
+    JPN: '<svg ' + F + '><rect width="12" height="9" fill="#f8fafc"/><rect x="5" y="2" width="2" height="5" fill="#e11d48"/><rect x="4" y="3" width="4" height="3" fill="#e11d48"/></svg>',
+    GBR: '<svg ' + F + '><rect width="12" height="9" fill="#1e3a8a"/><rect x="1" y="1" width="2" height="1" fill="#ffffff"/><rect x="9" y="1" width="2" height="1" fill="#ffffff"/><rect x="1" y="7" width="2" height="1" fill="#ffffff"/><rect x="9" y="7" width="2" height="1" fill="#ffffff"/><rect x="4" y="0" width="4" height="9" fill="#ffffff"/><rect x="0" y="3" width="12" height="3" fill="#ffffff"/><rect x="5" y="0" width="2" height="9" fill="#e11d48"/><rect x="0" y="4" width="12" height="1" fill="#e11d48"/></svg>',
+    UK: '<svg ' + F + '><rect width="12" height="9" fill="#1e3a8a"/><rect x="1" y="1" width="2" height="1" fill="#ffffff"/><rect x="9" y="1" width="2" height="1" fill="#ffffff"/><rect x="1" y="7" width="2" height="1" fill="#ffffff"/><rect x="9" y="7" width="2" height="1" fill="#ffffff"/><rect x="4" y="0" width="4" height="9" fill="#ffffff"/><rect x="0" y="3" width="12" height="3" fill="#ffffff"/><rect x="5" y="0" width="2" height="9" fill="#e11d48"/><rect x="0" y="4" width="12" height="1" fill="#e11d48"/></svg>',
+    FRA: '<svg ' + F + '><rect x="0" width="4" height="9" fill="#2563eb"/><rect x="4" width="4" height="9" fill="#ffffff"/><rect x="8" width="4" height="9" fill="#e11d48"/></svg>',
+    AZE: '<svg ' + F + '><rect y="0" width="12" height="3" fill="#0284c7"/><rect y="3" width="12" height="3" fill="#e11d48"/><rect y="6" width="12" height="3" fill="#16a34a"/><rect x="5" y="4" width="2" height="1" fill="#ffffff"/><rect x="6" y="4" width="1" height="1" fill="#e11d48"/><rect x="7" y="4" width="1" height="1" fill="#ffffff"/></svg>',
+    KOR: '<svg ' + F + '><rect width="12" height="9" fill="#f8fafc"/><rect x="4" y="2" width="4" height="3" fill="#e11d48"/><rect x="4" y="5" width="4" height="2" fill="#2563eb"/><rect x="1" y="1" width="2" height="1" fill="#0f172a"/><rect x="9" y="1" width="2" height="1" fill="#0f172a"/><rect x="1" y="7" width="2" height="1" fill="#0f172a"/><rect x="9" y="7" width="2" height="1" fill="#0f172a"/></svg>',
+    BRA: '<svg ' + F + '><rect width="12" height="9" fill="#15803d"/><rect x="5" y="1" width="2" height="7" fill="#facc15"/><rect x="3" y="2" width="6" height="5" fill="#facc15"/><rect x="2" y="3" width="8" height="3" fill="#facc15"/><rect x="5" y="3" width="2" height="3" fill="#1d4ed8"/><rect x="4" y="4" width="4" height="1" fill="#ffffff"/></svg>',
+    CAN: '<svg ' + F + '><rect width="3" height="9" fill="#e11d48"/><rect x="3" width="6" height="9" fill="#ffffff"/><rect x="9" width="3" height="9" fill="#e11d48"/><rect x="5" y="2" width="2" height="1" fill="#e11d48"/><rect x="4" y="3" width="4" height="3" fill="#e11d48"/><rect x="5" y="6" width="2" height="1" fill="#e11d48"/></svg>',
+    ESP: '<svg ' + F + '><rect y="0" width="12" height="2" fill="#e11d48"/><rect y="2" width="12" height="5" fill="#facc15"/><rect y="7" width="12" height="2" fill="#e11d48"/></svg>',
+    ITA: '<svg ' + F + '><rect x="0" width="4" height="9" fill="#15803d"/><rect x="4" width="4" height="9" fill="#ffffff"/><rect x="8" width="4" height="9" fill="#e11d48"/></svg>',
+    NLD: '<svg ' + F + '><rect y="0" width="12" height="3" fill="#e11d48"/><rect y="3" width="12" height="3" fill="#ffffff"/><rect y="6" width="12" height="3" fill="#1d4ed8"/></svg>',
+    SWE: '<svg ' + F + '><rect width="12" height="9" fill="#0284c7"/><rect x="3" y="0" width="2" height="9" fill="#facc15"/><rect x="0" y="3" width="12" height="2" fill="#facc15"/></svg>',
+    AUS: '<svg ' + F + '><rect width="12" height="9" fill="#0f172a"/><rect width="5" height="4" fill="#1e3a8a"/><rect x="2" y="0" width="1" height="4" fill="#e11d48"/><rect x="0" y="2" width="5" height="1" fill="#e11d48"/><rect x="9" y="2" width="1" height="1" fill="#ffffff"/><rect x="10" y="4" width="1" height="1" fill="#ffffff"/><rect x="8" y="6" width="1" height="1" fill="#ffffff"/><rect x="9" y="7" width="1" height="1" fill="#ffffff"/></svg>'
   };
-  return flags[c] || '<svg class="pixel-flag-svg" viewBox="0 0 12 9"><rect width="12" height="9" fill="#0f172a" stroke="#00f0ff" stroke-width="0.8"/><circle cx="6" cy="4.5" r="2.5" fill="none" stroke="#00f0ff" stroke-width="0.8"/><line x1="6" y1="2" x2="6" y2="7" stroke="#00f0ff" stroke-width="0.6"/><line x1="3.5" y1="4.5" x2="8.5" y2="4.5" stroke="#00f0ff" stroke-width="0.6"/></svg>';
+  return flags[c] || '<svg ' + F + '><rect width="12" height="9" fill="#0f172a"/><rect x="0" y="0" width="12" height="1" fill="#00f0ff"/><rect x="0" y="8" width="12" height="1" fill="#00f0ff"/><rect x="0" y="0" width="1" height="9" fill="#00f0ff"/><rect x="11" y="0" width="1" height="9" fill="#00f0ff"/><rect x="4" y="2" width="4" height="5" fill="#0ea5e9"/><rect x="3" y="3" width="6" height="3" fill="#00f0ff"/><rect x="5" y="2" width="2" height="5" fill="#0f172a"/><rect x="3" y="4" width="6" height="1" fill="#0f172a"/></svg>';
 }
 
 function pixelPips(filled, total) {
@@ -3911,10 +3915,10 @@ class Game {
     const vibLevel = (vibrate.level !== undefined) ? vibrate.level : 8;
     const isMuted = sounds.isMuted || soundLevel <= 0;
     const isVibrate = vibrate.enabled && vibLevel > 0;
-    const soundOnSvg = `<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M1 4h2v4H1zM3 3h2v6H3zM5 2h2v8H5zM8 3h1v1H8zM9 4h1v4H9zM8 8h1v1H8zM11 2h1v8h-1z" fill="#00f0ff"/></svg>`;
-    const soundOffSvg = `<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M1 4h2v4H1zM3 3h2v6H3zM5 2h2v8H5zM8 4h1v1H8zM9 5h1v2H9zM8 7h1v1H8zM10 3h1v1h-1zm1 1h1v1h-1zm-2 2h1v1H9zm-1 1h1v1H8z" fill="#64748b"/><line x1="8" y1="3" x2="12" y2="9" stroke="#ff0055" stroke-width="1.5"/></svg>`;
-    const vibOnSvg = `<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><rect x="3" y="1" width="6" height="10" rx="1" fill="#00f0ff"/><line x1="1" y1="4" x2="1" y2="8" stroke="#00f0ff" stroke-width="1.2"/><line x1="11" y1="4" x2="11" y2="8" stroke="#00f0ff" stroke-width="1.2"/></svg>`;
-    const vibOffSvg = `<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><rect x="3" y="1" width="6" height="10" rx="1" fill="#64748b"/><line x1="1" y1="4" x2="1" y2="8" stroke="#64748b" stroke-width="1.2"/><line x1="11" y1="4" x2="11" y2="8" stroke="#64748b" stroke-width="1.2"/></svg>`;
+    const soundOnSvg = getUiPixelIconSvg('sound_on', { size: 15, className: 'pixel-icon pixel-icon-sm' });
+    const soundOffSvg = getUiPixelIconSvg('sound_off', { size: 15, className: 'pixel-icon pixel-icon-sm' });
+    const vibOnSvg = getUiPixelIconSvg('vibrate_on', { size: 15, className: 'pixel-icon pixel-icon-sm' });
+    const vibOffSvg = getUiPixelIconSvg('vibrate_off', { size: 15, className: 'pixel-icon pixel-icon-sm' });
 
     if (btnSoundToggle) btnSoundToggle.innerHTML = isMuted ? soundOffSvg : soundOnSvg;
     if (btnSoundMenu) {
@@ -3929,7 +3933,8 @@ class Game {
     const btnPauseBgm = document.getElementById('btn-pause-bgm');
     const isBgm = sounds.isBgmActive !== false;
     if (btnPauseBgm) {
-      btnPauseBgm.innerHTML = `<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12" style="margin-right:4px;"><path d="M2 9a2 2 0 1 0 2-2H3V2h6v4a2 2 0 1 0 2-2V1H3a1 1 0 0 0-1 1v7z" fill="${isBgm ? '#d946ef' : '#64748b'}"/></svg> ${isBgm ? t('pause_bgm_on') : t('pause_bgm_off')}`;
+      const musicSvg = getUiPixelIconSvg('music_note', { size: 14, color: isBgm ? '#d946ef' : '#64748b', className: 'pixel-icon pixel-icon-sm' });
+      btnPauseBgm.innerHTML = `${musicSvg} ${isBgm ? t('pause_bgm_on') : t('pause_bgm_off')}`;
     }
     const soundRead = document.getElementById('sound-level-readout');
     const pauseSoundRead = document.getElementById('pause-sound-readout');
@@ -4505,7 +4510,7 @@ class Game {
       </div>
       </div>
       ${isPlayGamesAvailable() ? `<button id="btn-open-pgs-achievements" class="trophy-pgs-btn">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1c1.9-.45 3.39-1.99 3.61-3.96C19.08 11.63 21 9.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>
+        ${getUiPixelIconSvg('dock_leaderboard', { size: 16, className: 'pixel-icon pixel-icon-sm' })}
         <span>${t('pgs_achievements_btn') || 'GOOGLE PLAY ACHIEVEMENTS'}</span>
       </button>` : ''}
     `;
@@ -5042,7 +5047,7 @@ class Game {
 
         const iconSvg = isDiscovered
           ? (getPixelIconSvg(relic.icon, 'md') || getPixelIconSvg('energy', 'md'))
-          : `<svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="8" rx="1.5" fill="#475569"/><path d="M5 7V4.5a3 3 0 0 1 6 0V7" stroke="#475569" stroke-width="2" fill="none"/></svg>`;
+          : getPixelIconSvg('lock', 'md');
 
         const titleText = isDiscovered ? t(relic.nameKey) : `??? ${t('codex_undiscovered')}`;
         const descText = isDiscovered ? t(relic.descKey) : t('codex_relic_locked_hint');
@@ -5752,7 +5757,7 @@ class Game {
       btn.classList.add('armed');
       btn.disabled = false;
       if (lbl) lbl.textContent = t('prerun_overclock_armed');
-      if (badge) badge.textContent = 'READY';
+      if (badge) badge.textContent = t('status_ready');
     } else if (capState.remaining <= 0) {
       btn.classList.remove('armed');
       btn.disabled = true;
@@ -5762,7 +5767,9 @@ class Game {
       btn.classList.remove('armed');
       btn.disabled = false;
       if (lbl) lbl.textContent = t('prerun_overclock_btn');
-      if (badge) badge.textContent = isNoAds ? `${t('prerun_overclock_vip')} ${capState.remaining}/${capState.cap}` : `AD ${capState.remaining}/${capState.cap}`;
+      if (badge) badge.textContent = isNoAds
+        ? `${t('prerun_overclock_vip')} ${capState.remaining}/${capState.cap}`
+        : t('ad_progress_btn', { n: capState.remaining, m: capState.cap });
     }
   }
 
@@ -6357,81 +6364,7 @@ class Game {
     if (!dronesContainer) return;
     dronesContainer.innerHTML = '';
 
-    const getDroneSvg = (droneId, color) => {
-      const uid = `dr_${droneId}`;
-      const wrap = (inner) => `<svg viewBox="0 0 48 48" width="46" height="46" class="hangar-hq-svg">
-        <defs>
-          <radialGradient id="${uid}_bg" cx="50%" cy="45%" r="55%">
-            <stop offset="0%" stop-color="${color}" stop-opacity="0.34"/>
-            <stop offset="70%" stop-color="${color}" stop-opacity="0.08"/>
-            <stop offset="100%" stop-color="#050b18" stop-opacity="0"/>
-          </radialGradient>
-        </defs>
-        <circle cx="24" cy="24" r="22" fill="url(#${uid}_bg)"/>
-        <circle cx="24" cy="24" r="20" fill="none" stroke="${color}" stroke-opacity="0.28" stroke-width="1" stroke-dasharray="4 3"/>
-        ${inner}
-      </svg>`;
-      switch (droneId) {
-        case 'striker':
-          return wrap(`
-            <path d="M24 6 L38 18 L34 38 L24 33 L14 38 L10 18 Z" fill="#0c1b33" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>
-            <path d="M24 9 L33 18 L30 32 L24 28 L18 32 L15 18 Z" fill="${color}" fill-opacity="0.22"/>
-            <rect x="8" y="16" width="4" height="14" rx="1.5" fill="${color}"/>
-            <rect x="36" y="16" width="4" height="14" rx="1.5" fill="${color}"/>
-            <line x1="24" y1="4" x2="24" y2="14" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
-            <circle cx="24" cy="22" r="5.5" fill="${color}"/>
-            <circle cx="24" cy="22" r="2.6" fill="#ffffff"/>
-          `);
-        case 'missile':
-          return wrap(`
-            <rect x="11" y="13" width="26" height="22" rx="6" fill="#1e1508" stroke="${color}" stroke-width="2"/>
-            <path d="M15 7 L18 13 L12 13 Z" fill="#ff0055"/>
-            <path d="M24 5 L28 13 L20 13 Z" fill="#ffd700"/>
-            <path d="M33 7 L36 13 L30 13 Z" fill="#ff0055"/>
-            <rect x="14" y="17" width="6" height="10" rx="2" fill="${color}" fill-opacity="0.75"/>
-            <rect x="28" y="17" width="6" height="10" rx="2" fill="${color}" fill-opacity="0.75"/>
-            <circle cx="24" cy="24" r="4" fill="#ffffff"/>
-            <circle cx="24" cy="24" r="2" fill="#ff3d00"/>
-          `);
-        case 'medic':
-          return wrap(`
-            <polygon points="24,6 39,15 39,33 24,42 9,33 9,15" fill="#06211a" stroke="${color}" stroke-width="2"/>
-            <rect x="20.5" y="13" width="7" height="22" rx="2" fill="${color}"/>
-            <rect x="13" y="20.5" width="22" height="7" rx="2" fill="${color}"/>
-            <rect x="22" y="15" width="4" height="18" rx="1" fill="#ffffff" fill-opacity="0.85"/>
-            <rect x="15" y="22" width="18" height="4" rx="1" fill="#ffffff" fill-opacity="0.85"/>
-          `);
-        case 'tesla':
-          return wrap(`
-            <circle cx="24" cy="24" r="11" fill="#1b0a2e" stroke="${color}" stroke-width="2"/>
-            <path d="M26 5 L18 22 L25 22 L20 42 L31 23 L24 23 Z" fill="#ffffff" stroke="${color}" stroke-width="1.2" stroke-linejoin="round"/>
-            <path d="M8 20 Q14 14 19 18 M29 30 Q34 34 40 28" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/>
-          `);
-        case 'clone':
-          return wrap(`
-            <path d="M24 6 L39 36 L29 30 L24 37 L19 30 L9 36 Z" fill="#0d1b38" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>
-            <path d="M24 11 L32 28 L24 25 L16 28 Z" fill="${color}" fill-opacity="0.45"/>
-            <polygon points="24,14 27,23 24,21 21,23" fill="#ffffff"/>
-            <circle cx="24" cy="31" r="2.8" fill="#ffd700"/>
-          `);
-        case 'twin':
-          return wrap(`
-            <path d="M15 9 L22 18 L20 35 L10 35 L8 18 Z" fill="#082032" stroke="${color}" stroke-width="1.8"/>
-            <path d="M33 9 L40 18 L38 35 L28 35 L26 18 Z" fill="#082032" stroke="${color}" stroke-width="1.8"/>
-            <line x1="20" y1="22" x2="28" y2="22" stroke="${color}" stroke-width="2" stroke-dasharray="2 2"/>
-            <circle cx="15" cy="21" r="3" fill="${color}"/>
-            <circle cx="15" cy="21" r="1.4" fill="#ffffff"/>
-            <circle cx="33" cy="21" r="3" fill="${color}"/>
-            <circle cx="33" cy="21" r="1.4" fill="#ffffff"/>
-          `);
-        default:
-          return wrap(`
-            <polygon points="24,8 37,16 37,32 24,40 11,32 11,16" fill="#0c1b33" stroke="${color}" stroke-width="2"/>
-            <circle cx="24" cy="24" r="6" fill="${color}"/>
-            <circle cx="24" cy="24" r="2.5" fill="#ffffff"/>
-          `);
-      }
-    };
+    const getDroneSvg = (droneId, color) => getDronePixelSvg(droneId, color, 46);
 
     const banner = document.createElement('div');
     banner.className = 'hangar-section-banner';
@@ -6614,78 +6547,7 @@ class Game {
     if (!trailsContainer) return;
     trailsContainer.innerHTML = '';
 
-    const getTrailSvg = (trailId, color) => {
-      const uid = `tr_${trailId}`;
-      const wrap = (inner) => `<svg viewBox="0 0 48 48" width="46" height="46" class="hangar-hq-svg">
-        <defs>
-          <radialGradient id="${uid}_bg" cx="50%" cy="55%" r="55%">
-            <stop offset="0%" stop-color="${color}" stop-opacity="0.36"/>
-            <stop offset="75%" stop-color="${color}" stop-opacity="0.08"/>
-            <stop offset="100%" stop-color="#050b18" stop-opacity="0"/>
-          </radialGradient>
-        </defs>
-        <circle cx="24" cy="24" r="22" fill="url(#${uid}_bg)"/>
-        ${inner}
-      </svg>`;
-      switch (trailId) {
-        case 'flame':
-          return wrap(`
-            <path d="M24 5 C29 14 36 19 34 31 C33 37 29 42 24 43 C19 42 15 37 14 31 C12 19 19 14 24 5 Z" fill="${color}" fill-opacity="0.9"/>
-            <path d="M24 13 C27 19 31 23 29 32 C28 36 26 39 24 40 C22 39 20 36 19 32 C17 23 21 19 24 13 Z" fill="#ffbe0b"/>
-            <path d="M24 21 C26 26 27 30 24 37 C21 30 22 26 24 21 Z" fill="#ffffff"/>
-          `);
-        case 'electric':
-          return wrap(`
-            <path d="M28 4 L12 23 L22 23 L18 44 L36 24 L25 24 Z" fill="${color}" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>
-            <path d="M10 14 L15 17 M34 32 L39 35 M35 12 L31 16" stroke="${color}" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="23" cy="23" r="3" fill="#ffffff"/>
-          `);
-        case 'toxic':
-          return wrap(`
-            <circle cx="24" cy="28" r="11" fill="${color}" fill-opacity="0.35" stroke="${color}" stroke-width="2"/>
-            <circle cx="17" cy="15" r="5.5" fill="${color}" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.2"/>
-            <circle cx="31" cy="13" r="4" fill="${color}" fill-opacity="0.7" stroke="#ffffff" stroke-width="1"/>
-            <circle cx="24" cy="28" r="5" fill="#d9f99d"/>
-            <circle cx="22" cy="26" r="2" fill="#ffffff"/>
-          `);
-        case 'rainbow':
-          return wrap(`
-            <path d="M10 42 L15 10 L18 10 L14 42 Z" fill="#ff0055"/>
-            <path d="M16 42 L19 8 L22 8 L20 42 Z" fill="#ffbe0b"/>
-            <path d="M22 42 L23 6 L26 6 L26 42 Z" fill="#05ffa1"/>
-            <path d="M28 42 L27 8 L30 8 L32 42 Z" fill="#00f0ff"/>
-            <path d="M34 42 L31 10 L34 10 L38 42 Z" fill="#bf5af2"/>
-            <polygon points="24,5 28,15 24,13 20,15" fill="#ffffff"/>
-          `);
-        case 'supernova':
-          return wrap(`
-            <circle cx="24" cy="24" r="15" fill="none" stroke="${color}" stroke-width="1.8" stroke-dasharray="5 3"/>
-            <polygon points="24,4 28,17 42,17 31,26 35,40 24,31 13,40 17,26 6,17 20,17" fill="${color}" stroke="#ffffff" stroke-width="1.4" stroke-linejoin="round"/>
-            <circle cx="24" cy="23" r="6" fill="#ffffff"/>
-          `);
-        case 'void':
-          return wrap(`
-            <circle cx="24" cy="24" r="16" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="9 4"/>
-            <circle cx="24" cy="24" r="11" fill="#050816" stroke="#e879f9" stroke-width="2"/>
-            <path d="M15 24 A9 9 0 0 1 33 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="24" cy="24" r="4.5" fill="${color}"/>
-          `);
-        case 'spark':
-          return wrap(`
-            <path d="M24 5 L27 19 L41 22 L27 27 L24 41 L21 27 L7 22 L21 19 Z" fill="${color}" stroke="#ffd700" stroke-width="1.5" stroke-linejoin="round"/>
-            <circle cx="24" cy="22" r="4" fill="#ffffff"/>
-            <circle cx="13" cy="12" r="2" fill="#ffd700"/>
-            <circle cx="36" cy="34" r="2" fill="#ffd700"/>
-          `);
-        default:
-          return wrap(`
-            <path d="M16 42 L14 14 L20 14 L18 42 Z" fill="${color}" fill-opacity="0.85"/>
-            <path d="M30 42 L28 14 L34 14 L32 42 Z" fill="${color}" fill-opacity="0.85"/>
-            <path d="M21 38 L22 10 L26 10 L27 38 Z" fill="#ffffff" fill-opacity="0.9"/>
-            <polygon points="24,5 30,15 24,13 18,15" fill="#ffffff"/>
-          `);
-      }
-    };
+    const getTrailSvg = (trailId, color) => getTrailPixelSvg(trailId, color, 46);
 
     const banner = document.createElement('div');
     banner.className = 'hangar-section-banner';
@@ -6812,7 +6674,7 @@ class Game {
         id: 'revive',
         name: t('boost_revive_name'),
         tag: t('boost_revive_tag'),
-        icon: `<svg viewBox="0 0 24 24" width="34" height="34"><path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z" fill="rgba(5,255,161,0.18)" stroke="#05ffa1" stroke-width="2"/><path d="M12 7v10M7 12h10" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/></svg>`,
+        icon: getBoosterPixelSvg('revive', '#05ffa1', 38),
         desc: t('boost_revive_desc'),
         stock: revives,
         cost: 350,
@@ -6825,7 +6687,7 @@ class Game {
         id: 'damage',
         name: t('boost_damage_name'),
         tag: t('boost_damage_tag'),
-        icon: `<svg viewBox="0 0 24 24" width="34" height="34"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" fill="rgba(255,0,85,0.18)" stroke="#ff0055" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="#ffbe0b"/></svg>`,
+        icon: getBoosterPixelSvg('damage', '#ff0055', 38),
         desc: t('boost_damage_desc'),
         stock: damageBuff,
         cost: 160,
@@ -6838,7 +6700,7 @@ class Game {
         id: 'magnet',
         name: t('boost_magnet_name'),
         tag: t('boost_magnet_tag'),
-        icon: `<svg viewBox="0 0 24 24" width="34" height="34"><path d="M4 4v7a8 8 0 0 0 16 0V4h-4v7a4 4 0 0 1-8 0V4H4z" fill="rgba(168,85,247,0.18)" stroke="#a855f7" stroke-width="2"/><rect x="4" y="4" width="4" height="3" fill="#ff0055"/><rect x="16" y="4" width="4" height="3" fill="#00f0ff"/></svg>`,
+        icon: getBoosterPixelSvg('magnet', '#a855f7', 38),
         desc: t('boost_magnet_desc'),
         stock: magnetBuff,
         cost: 140,
@@ -6851,7 +6713,7 @@ class Game {
         id: 'overdrive',
         name: t('boost_overdrive_name'),
         tag: t('boost_overdrive_tag'),
-        icon: `<svg viewBox="0 0 24 24" width="34" height="34"><polygon points="13,2 4,14 11,14 9,22 20,10 13,10" fill="#ffd700"/><circle cx="12" cy="12" r="10" fill="none" stroke="#ffd700" stroke-width="1.5" stroke-dasharray="3,3"/></svg>`,
+        icon: getBoosterPixelSvg('overdrive', '#ffd700', 38),
         desc: t('boost_overdrive_desc'),
         stock: overdrive,
         cost: 200,
@@ -6864,7 +6726,7 @@ class Game {
         id: 'reroll',
         name: t('boost_reroll_name'),
         tag: t('boost_reroll_tag'),
-        icon: `<svg viewBox="0 0 24 24" width="34" height="34"><rect x="3" y="3" width="18" height="18" rx="4" fill="rgba(56,189,248,0.18)" stroke="#38bdf8" stroke-width="2"/><circle cx="8" cy="8" r="1.8" fill="#ffffff"/><circle cx="16" cy="8" r="1.8" fill="#ffffff"/><circle cx="12" cy="12" r="1.8" fill="#00f0ff"/><circle cx="8" cy="16" r="1.8" fill="#ffffff"/><circle cx="16" cy="16" r="1.8" fill="#ffffff"/></svg>`,
+        icon: getBoosterPixelSvg('reroll', '#38bdf8', 38),
         desc: t('boost_reroll_desc'),
         stock: rerolls,
         cost: 150,
@@ -6877,7 +6739,7 @@ class Game {
         id: 'crystal',
         name: t('boost_crystal_name'),
         tag: t('boost_crystal_tag'),
-        icon: `<svg viewBox="0 0 24 24" width="34" height="34"><polygon points="12,2 21,8 12,22 3,8" fill="rgba(191,90,242,0.2)" stroke="#bf5af2" stroke-width="2"/><line x1="3" y1="8" x2="21" y2="8" stroke="#ffffff" stroke-width="1.2"/></svg>`,
+        icon: getBoosterPixelSvg('crystal', '#bf5af2', 38),
         desc: t('boost_crystal_desc'),
         stock: crystal,
         cost: 250,
@@ -6890,7 +6752,7 @@ class Game {
         id: 'shield',
         name: t('boost_shield_name'),
         tag: t('boost_shield_tag'),
-        icon: `<svg viewBox="0 0 24 24" width="34" height="34"><polygon points="12,2 22,7 22,17 12,22 2,17 2,7" fill="rgba(0,240,255,0.18)" stroke="#00f0ff" stroke-width="2"/><polygon points="12,6 18,9.5 18,14.5 12,18 6,14.5 6,9.5" fill="none" stroke="#ffffff" stroke-width="1.2"/></svg>`,
+        icon: getBoosterPixelSvg('shield', '#00f0ff', 38),
         desc: t('boost_shield_desc'),
         stock: shield,
         cost: 180,
@@ -7223,11 +7085,19 @@ class Game {
         card.style.borderColor = aug.color;
       }
 
+      const slotIcon = document.createElement('div');
+      slotIcon.className = 'augment-slot-icon';
+      slotIcon.innerHTML = getAugmentSlotPixelSvg(slot.key, aug ? aug.color : slot.color, 34);
+      card.appendChild(slotIcon);
+
+      const contentWrap = document.createElement('div');
+      contentWrap.className = 'augment-slot-content';
+
       const header = document.createElement('div');
       header.className = 'augment-slot-header';
       header.style.color = slot.color;
       header.textContent = slot.label;
-      card.appendChild(header);
+      contentWrap.appendChild(header);
 
       const body = document.createElement('div');
       body.className = 'augment-slot-body';
@@ -7238,18 +7108,20 @@ class Game {
           <div class="augment-slot-name">${augName}</div>
           <div class="augment-slot-tag" style="background:${aug.color}22; color:${aug.color}; border:1px solid ${aug.color}55;">${augTag}</div>
         `;
+        contentWrap.appendChild(body);
+        card.appendChild(contentWrap);
         const unequipBtn = document.createElement('button');
-        unequipBtn.className = 'btn-aug-action unequip';
+        unequipBtn.className = 'btn-aug-action unequip augment-slot-unequip';
         unequipBtn.textContent = t('btn_unequip');
         unequipBtn.onclick = () => this.unequipAugment(slot.key);
-        card.appendChild(body);
         card.appendChild(unequipBtn);
       } else {
         body.innerHTML = `
           <div class="augment-slot-empty">${t('augment_slot_empty')}</div>
           <div class="augment-slot-empty-sub">${t('augment_slot_empty_hint')}</div>
         `;
-        card.appendChild(body);
+        contentWrap.appendChild(body);
+        card.appendChild(contentWrap);
       }
 
       slotsGrid.appendChild(card);
@@ -7314,11 +7186,16 @@ class Game {
       const augDesc = t('aug_' + aug.id + '_desc') || aug.desc;
 
       chip.innerHTML = `
-        <div class="augment-chip-title-row">
-          <span class="augment-chip-name" style="color:${aug.color}">${augName}</span>
-          <span class="augment-chip-tag" style="background:${aug.color}22; color:${aug.color}; border:1px solid ${aug.color}44;">${augTag}</span>
+        <div class="augment-chip-head">
+          <div class="augment-chip-ico">${getAugmentSlotPixelSvg(aug.slot, aug.color, 30)}</div>
+          <div class="augment-chip-meta">
+            <div class="augment-chip-title-row">
+              <span class="augment-chip-name" style="color:${aug.color}">${augName}</span>
+              <span class="augment-chip-tag" style="background:${aug.color}22; color:${aug.color}; border:1px solid ${aug.color}44;">${augTag}</span>
+            </div>
+            <div class="augment-chip-desc">${augDesc}</div>
+          </div>
         </div>
-        <div class="augment-chip-desc">${augDesc}</div>
       `;
 
       const actionBtn = document.createElement('button');
@@ -8224,7 +8101,7 @@ class Game {
           btnBuyNoAds.style.opacity = '1';
           btnBuyNoAds.classList.add('is-active');
           if (iconBuyNoAds) {
-            iconBuyNoAds.innerHTML = '<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M10 2L4 8 2 6l-1 1 3 3 7-7z" fill="#05ffa1"/></svg>';
+            iconBuyNoAds.innerHTML = '<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="1" y="6" width="2" height="2" fill="#05ffa1"/><rect x="3" y="8" width="2" height="2" fill="#05ffa1"/><rect x="5" y="6" width="2" height="2" fill="#05ffa1"/><rect x="7" y="4" width="2" height="2" fill="#05ffa1"/><rect x="9" y="2" width="2" height="2" fill="#05ffa1"/></svg>';
           }
           if (txtBuyNoAds) {
             txtBuyNoAds.textContent = t('settings_no_ads_active');
@@ -8253,7 +8130,7 @@ class Game {
           btnBuyNoAds.style.opacity = '1';
           btnBuyNoAds.classList.remove('is-active');
           if (iconBuyNoAds) {
-            iconBuyNoAds.innerHTML = '<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><path d="M5 0h2v12H5zM0 5h12v2H0z" fill="#050b18"/></svg>';
+            iconBuyNoAds.innerHTML = '<svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="5" y="1" width="2" height="10" fill="#050b18"/><rect x="1" y="5" width="10" height="2" fill="#050b18"/></svg>';
           }
           if (txtBuyNoAds) {
             txtBuyNoAds.textContent = t('settings_no_ads_btn');
@@ -10604,8 +10481,8 @@ class Game {
         let rewardDisplay = `+${r.crystals} CR`;
         let cardIcon = isDay7 ? getPixelIconSvg('crown', 'lg') : getPixelIconSvg('crystal', 'md');
         if (r.day === 2 && !ownsStriker) {
-          rewardDisplay = t('drone_striker_name') || 'VURUCU DRONE';
-          cardIcon = `<svg class="pixel-icon pixel-icon-lg" viewBox="0 0 12 12"><path d="M5 1h2v2H5zM4 3h4v4H4zM2 5h8v2H2zM5 7h2v4H5z" fill="#00f0ff"/></svg>`;
+          rewardDisplay = t('drone_striker_name') || 'VURUCU DRON';
+          cardIcon = getDronePixelSvg('striker', '#00f0ff', 30);
         } else if (isCurrentDay && info.isClaimed && info.hasDoubled) {
           rewardDisplay = `+${r.crystals * 2} CR`;
         }
@@ -10653,25 +10530,20 @@ class Game {
     }
 
     if (btnClaimDaily) {
+      const playSvg = getUiPixelIconSvg('play', { size: 12, color: '#030816', className: 'pixel-icon pixel-icon-sm' });
       if (!info.isClaimed) {
         // Durum 1: Henüz hiçbir şey alınmadı -> 2X ödül için reklam izle
         btnClaimDaily.disabled = false;
         const watchLabel = (info.streak === 2 && !ownsStriker)
-          ? 'DRONE + 400 CR (2X AL)'
+          ? (tSafe('daily_watch_day2_drone') || 'VURUCU DRON + 400 CR (2X)')
           : t('daily_watch_2x', { n: (currentReward.crystals || 200) * 2 });
-        btnClaimDaily.innerHTML = `
-          <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><polygon points="3,2 10,6 3,10" fill="#030816"/></svg>
-          ${watchLabel}
-        `;
+        btnClaimDaily.innerHTML = `${playSvg} <span>${watchLabel}</span>`;
         btnClaimDaily.style.opacity = '1';
         btnClaimDaily.classList.add('pulse');
       } else if (info.canDouble) {
         // Durum 2: Temel ödül alındı, ama 2X reklam hakkı halen duruyor -> Kalan 1X için reklam izle
         btnClaimDaily.disabled = false;
-        btnClaimDaily.innerHTML = `
-          <svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12"><polygon points="3,2 10,6 3,10" fill="#030816"/></svg>
-          ${t('daily_watch_fold', { n: currentReward.crystals })}
-        `;
+        btnClaimDaily.innerHTML = `${playSvg} <span>${t('daily_watch_fold', { n: currentReward.crystals })}</span>`;
         btnClaimDaily.style.opacity = '1';
         btnClaimDaily.classList.add('pulse');
       } else {
@@ -12613,61 +12485,184 @@ class Game {
     }
   }
 
+  formatLeaderboardShipName(rawShip) {
+    const id = String(rawShip || 'cyberpunk').toLowerCase().trim();
+    const known = ['cyberpunk', 'solar', 'toxic', 'phantom', 'vortex', 'chrono', 'nexus'];
+    if (known.includes(id)) {
+      return tSafe('ship_' + id + '_name') || id.toUpperCase();
+    }
+    return String(rawShip || 'CYBERPUNK').toUpperCase();
+  }
+
+  getRealLeaderboardEntries(mode = 'storm') {
+    let rawList = (this._liveLeaderboardData && Array.isArray(this._liveLeaderboardData[mode]))
+      ? this._liveLeaderboardData[mode]
+      : null;
+
+    if (!rawList) {
+      try {
+        const cached = localStorage.getItem(`neon_cached_lb_${mode}`);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed)) rawList = parsed;
+        }
+      } catch (e) {}
+    }
+
+    const myUid = getPlayerUid();
+    const pilotCallsign = sanitizeCallsign(localStorage.getItem('neon_player_callsign') || 'PILOT_ALPHA');
+    const defaultCountry = inferDefaultCountry();
+    const pilotCountryCode = localStorage.getItem('neon_player_country') || defaultCountry.code;
+    const pilotCountry = (this.lbCountries && this.lbCountries.find(c => c.code === pilotCountryCode)) || defaultCountry;
+    const canonicalShipId = this.currentSkinId || 'cyberpunk';
+
+    const stormScore = Math.max(0, Math.floor(Number(this.highScores && this.highScores.storm) || 0));
+    const clearedLevel = this.getHighestClearedLevel ? this.getHighestClearedLevel() : Math.max(0, (this.unlockedLevel || 1) - 1);
+    const totalStars = this.getTotalStars ? this.getTotalStars() : 0;
+    const localCampaignMetric = clearedLevel * 1000 + totalStars;
+
+    const byUid = new Map();
+    if (Array.isArray(rawList)) {
+      rawList.forEach((item, idx) => {
+        if (!item) return;
+        const rawUid = item.uid || `cloud_${idx}`;
+        const isMe = !!(item.isPlayer || (myUid && rawUid === myUid));
+        const keyUid = isMe && myUid ? myUid : rawUid;
+        const itemScore = Math.max(0, Math.floor(Number(item.score) || 0));
+        const itemLevel = Math.max(0, Math.floor(Number(item.level) || 0));
+        const itemStars = Math.max(0, Math.floor(Number(item.stars) || 0));
+        if (mode === 'storm' && itemScore <= 0) return;
+        if (mode === 'campaign' && itemLevel <= 0 && itemStars <= 0 && itemScore <= 0) return;
+
+        const computedScore = mode === 'storm' ? itemScore : (itemLevel * 1000 + itemStars || itemScore);
+        const prev = byUid.get(keyUid);
+        if (prev && prev.score > computedScore) return;
+
+        byUid.set(keyUid, {
+          uid: keyUid,
+          name: isMe ? pilotCallsign : sanitizeCallsign(item.name || 'PILOT'),
+          country: isMe ? pilotCountry : (item.country || { code: 'GLB', flag: 'GLB' }),
+          ship: this.formatLeaderboardShipName(isMe ? canonicalShipId : item.ship),
+          score: computedScore,
+          level: itemLevel || Math.floor(itemScore / 1000),
+          stars: itemStars || (itemScore % 1000),
+          isPlayer: isMe,
+          updatedAt: item.updatedAt || 0
+        });
+      });
+    }
+
+    // Merge current player's local best so the player ALWAYS sees their real score immediately
+    const hasLocalScore = mode === 'storm' ? stormScore > 0 : (clearedLevel > 0 || totalStars > 0);
+    if (hasLocalScore) {
+      const existing = byUid.get(myUid);
+      const localEntry = {
+        uid: myUid,
+        name: pilotCallsign,
+        country: pilotCountry,
+        ship: this.formatLeaderboardShipName(canonicalShipId),
+        score: mode === 'storm' ? stormScore : localCampaignMetric,
+        level: clearedLevel,
+        stars: totalStars,
+        isPlayer: true,
+        updatedAt: Date.now()
+      };
+      if (!existing || localEntry.score >= existing.score) {
+        byUid.set(myUid, localEntry);
+      } else {
+        existing.isPlayer = true;
+        existing.name = pilotCallsign;
+        existing.country = pilotCountry;
+        existing.ship = this.formatLeaderboardShipName(canonicalShipId);
+      }
+    }
+
+    const sorted = Array.from(byUid.values()).sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+
+    const total = Math.max(1, sorted.length);
+    return sorted.map((entry, idx) => {
+      const rank = idx + 1;
+      const pct = (rank / total) * 100;
+      const tierName = rank === 1 ? (t('lb_tier_champ') || 'CHAMPION')
+        : pct <= 15 ? (t('lb_tier_diamond') || 'DIAMOND')
+        : pct <= 35 ? (t('lb_tier_plat') || 'PLATINUM')
+        : pct <= 60 ? (t('lb_tier_gold') || 'GOLD')
+        : pct <= 85 ? (t('lb_tier_silver') || 'SILVER')
+        : (t('lb_tier_bronze') || 'BRONZE');
+      return { ...entry, rank, title: tierName };
+    });
+  }
+
   async syncLiveLeaderboard(mode = 'storm') {
-    this.syncSubmitCurrentScores();
+    this._lbSyncState = 'syncing';
+    const activeCountEl = document.getElementById('lb-active-count');
+    if (activeCountEl) {
+      activeCountEl.innerHTML = `<span style="color:#38bdf8; font-weight:700;">● ${t('lb_syncing_cloud')}</span>`;
+    }
     try {
+      await this.syncSubmitCurrentScores();
       const realScores = await fetchTopScoresFromFirestore(mode, 50);
-      if (Array.isArray(realScores) && realScores.length > 0) {
+      if (Array.isArray(realScores)) {
         this._liveLeaderboardData = this._liveLeaderboardData || {};
         this._liveLeaderboardData[mode] = realScores;
-        const lbModal = document.getElementById('leaderboard-modal');
-        if (lbModal && !lbModal.classList.contains('hidden') && this.lbMode === mode && this.lbMainTab !== 'career') {
-          this.renderLeaderboard(mode, false);
-        }
-        if (this.updateMainMenuProfileBar) this.updateMainMenuProfileBar();
-        const activeCountEl = document.getElementById('lb-active-count');
-        if (activeCountEl) {
-          const liveText = tSafe('lb_live_cloud_online', { n: realScores.length }) || `LIVE CLOUD LEAGUE (${realScores.length} ONLINE)`;
-          activeCountEl.innerHTML = `<span style="color:#05ffa1; font-weight:700;">● ${liveText}</span>`;
-        }
+        this._lbSyncState = realScores._fromCache ? 'offline' : 'online';
+      } else {
+        this._lbSyncState = 'offline';
       }
+      const lbModal = document.getElementById('leaderboard-modal');
+      if (lbModal && !lbModal.classList.contains('hidden') && this.lbMode === mode && this.lbMainTab !== 'career') {
+        this.renderLeaderboard(mode, false);
+      }
+      if (this.updateMainMenuProfileBar) this.updateMainMenuProfileBar();
     } catch (err) {
+      this._lbSyncState = 'offline';
       console.warn('[Leaderboard] syncLiveLeaderboard error:', err);
+      const lbModal = document.getElementById('leaderboard-modal');
+      if (lbModal && !lbModal.classList.contains('hidden') && this.lbMode === mode && this.lbMainTab !== 'career') {
+        this.renderLeaderboard(mode, false);
+      }
     }
   }
 
-  syncSubmitCurrentScores() {
+  async syncSubmitCurrentScores() {
     try {
       const callsign = sanitizeCallsign(localStorage.getItem('neon_player_callsign') || 'PILOT_ALPHA');
       const defaultCountry = inferDefaultCountry();
       const countryCode = localStorage.getItem('neon_player_country') || defaultCountry.code;
       const pilotCountry = (this.lbCountries && this.lbCountries.find(c => c.code === countryCode)) || defaultCountry;
       const canonicalShipId = this.currentSkinId || 'cyberpunk';
+      const tasks = [];
 
       const stormScore = this.highScores.storm || 0;
       if (stormScore > 0) {
-        submitScoreToFirestore('storm', {
+        tasks.push(submitScoreToFirestore('storm', {
           name: callsign,
           country: pilotCountry,
           score: stormScore,
           ship: canonicalShipId,
           shipId: canonicalShipId
-        });
+        }));
         this.submitToPlayGames('storm', stormScore);
       }
 
       const clearedLevel = this.getHighestClearedLevel ? this.getHighestClearedLevel() : Math.max(0, (this.unlockedLevel || 1) - 1);
       const totalStars = this.getTotalStars ? this.getTotalStars() : 0;
       if (clearedLevel > 0 || totalStars > 0) {
-        submitScoreToFirestore('campaign', {
+        tasks.push(submitScoreToFirestore('campaign', {
           name: callsign,
           country: pilotCountry,
           level: clearedLevel,
           stars: totalStars,
           ship: canonicalShipId,
           shipId: canonicalShipId
-        });
+        }));
         this.submitToPlayGames('campaign', clearedLevel * 1000 + totalStars);
+      }
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks);
       }
     } catch (e) {
       console.warn('[Leaderboard] syncSubmitCurrentScores error:', e);
@@ -12689,14 +12684,14 @@ class Game {
     const h = seed % 100;
     if (h < 38) {
       const up = 1 + (Math.floor(seed) % 5);
-      return `<span class="rank-delta up"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 8 8" style="vertical-align:middle; margin-right:1px;"><polygon points="4,1 7,6 1,6" fill="#05ffa1"/></svg>${up}</span>`;
+      return `<span class="rank-delta up"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 8 8" shape-rendering="crispEdges" style="vertical-align:middle; margin-right:1px;"><rect x="3" y="1" width="2" height="2" fill="#05ffa1"/><rect x="2" y="3" width="4" height="2" fill="#05ffa1"/><rect x="1" y="5" width="6" height="2" fill="#05ffa1"/></svg>${up}</span>`;
     } else if (h < 72) {
       const down = 1 + (Math.floor(seed) % 3);
-      return `<span class="rank-delta down"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 8 8" style="vertical-align:middle; margin-right:1px;"><polygon points="4,7 1,2 7,2" fill="#ff0055"/></svg>${down}</span>`;
+      return `<span class="rank-delta down"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 8 8" shape-rendering="crispEdges" style="vertical-align:middle; margin-right:1px;"><rect x="1" y="1" width="6" height="2" fill="#ff0055"/><rect x="2" y="3" width="4" height="2" fill="#ff0055"/><rect x="3" y="5" width="2" height="2" fill="#ff0055"/></svg>${down}</span>`;
     } else if (h < 88) {
-      return `<span class="rank-delta same"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 8 8" style="vertical-align:middle;"><rect x="1" y="3" width="6" height="2" fill="#94a3b8"/></svg></span>`;
+      return `<span class="rank-delta same"><svg class="pixel-icon pixel-icon-xs" viewBox="0 0 8 8" shape-rendering="crispEdges" style="vertical-align:middle;"><rect x="1" y="3" width="6" height="2" fill="#94a3b8"/></svg></span>`;
     } else {
-      return `<span class="rank-delta new">NEW</span>`;
+      return `<span class="rank-delta new">${t('lb_rank_new') || 'NEW'}</span>`;
     }
   }
 
@@ -12817,35 +12812,35 @@ class Game {
     careerView.innerHTML = `
       <div class="career-grid">
         <div class="career-card">
-          <span class="career-card-label">${t('career_total_flights')}</span>
+          <div class="career-card-top"><span class="career-card-ico">${getPixelIconSvg('ship', 'sm')}</span><span class="career-card-label">${t('career_total_flights')}</span></div>
           <span class="career-card-value">${(stats.totalFlights || 0).toLocaleString()}</span>
         </div>
         <div class="career-card">
-          <span class="career-card-label">${t('career_highest_storm')}</span>
+          <div class="career-card-top"><span class="career-card-ico">${getPixelIconSvg('energy', 'sm')}</span><span class="career-card-label">${t('career_highest_storm')}</span></div>
           <span class="career-card-value gold">${(this.highScores.storm || 0).toLocaleString()}</span>
         </div>
         <div class="career-card">
-          <span class="career-card-label">${t('career_highest_campaign')}</span>
+          <div class="career-card-top"><span class="career-card-ico">${getPixelIconSvg('target', 'sm')}</span><span class="career-card-label">${t('career_highest_campaign')}</span></div>
           <span class="career-card-value">${clearedLevel} / 38</span>
         </div>
         <div class="career-card">
-          <span class="career-card-label">${t('career_bosses_defeated')}</span>
+          <div class="career-card-top"><span class="career-card-ico">${getPixelIconSvg('skull', 'sm')}</span><span class="career-card-label">${t('career_bosses_defeated')}</span></div>
           <span class="career-card-value rose">${(stats.bossesDefeated || 0).toLocaleString()}</span>
         </div>
         <div class="career-card">
-          <span class="career-card-label">${t('career_meteors_destroyed')}</span>
+          <div class="career-card-top"><span class="career-card-ico">${getPixelIconSvg('fire', 'sm')}</span><span class="career-card-label">${t('career_meteors_destroyed')}</span></div>
           <span class="career-card-value green">${(stats.totalKills || 0).toLocaleString()}</span>
         </div>
         <div class="career-card">
-          <span class="career-card-label">${t('career_total_crystals')}</span>
-          <span class="career-card-value gold">${(stats.lifetimeCrystals || this.totalCrystals || 0).toLocaleString()} <svg class="pixel-icon pixel-icon-xs inline-crystal-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1L14 6L8 15L2 6Z" fill="#00F0FF"/><path d="M8 1L11 6L8 15Z" fill="#38BDF8"/></svg></span>
+          <div class="career-card-top"><span class="career-card-ico">${getPixelIconSvg('crystal', 'sm')}</span><span class="career-card-label">${t('career_total_crystals')}</span></div>
+          <span class="career-card-value gold">${(stats.lifetimeCrystals || this.totalCrystals || 0).toLocaleString()} ${getPixelIconSvg('crystal', 'xs')}</span>
         </div>
         <div class="career-card">
-          <span class="career-card-label">${t('career_favorite_ship')}</span>
-          <span class="career-card-value" style="font-size:13px;">${currentSkinName}</span>
+          <div class="career-card-top"><span class="career-card-ico">${getPixelIconSvg('crown', 'sm')}</span><span class="career-card-label">${t('career_favorite_ship')}</span></div>
+          <span class="career-card-value career-ship-val">${currentSkinName}</span>
         </div>
         <div class="career-card">
-          <span class="career-card-label">${t('career_evolutions_found')}</span>
+          <div class="career-card-top"><span class="career-card-ico">${getPixelIconSvg('sword', 'sm')}</span><span class="career-card-label">${t('career_evolutions_found')}</span></div>
           <span class="career-card-value">${discoveredEvos.length} / 10</span>
         </div>
       </div>
@@ -12878,8 +12873,36 @@ class Game {
     const activeCountEl = document.getElementById('lb-active-count');
     if (!list) return;
 
-    if (activeCountEl && (!this._liveLeaderboardData || !this._liveLeaderboardData[mode])) {
-      activeCountEl.textContent = `${(this.totalPilots || 18492).toLocaleString()} PİLOT AKTİF`;
+    if (activeCountEl) {
+      const refreshBtnHtml = `<button id="btn-lb-refresh" type="button" class="lb-inline-refresh-btn" title="${t('lb_refresh_btn')}">${t('lb_refresh_btn')}</button>`;
+      const pgBtnHtml = isPlayGamesAvailable()
+        ? `<button id="btn-lb-playgames" type="button" class="lb-inline-refresh-btn lb-pg-btn">PLAY GAMES</button>`
+        : '';
+      if (this._lbSyncState === 'syncing') {
+        activeCountEl.innerHTML = `<span style="color:#38bdf8; font-weight:700;">● ${t('lb_syncing_cloud')}</span>`;
+      } else if (this._lbSyncState === 'offline') {
+        activeCountEl.innerHTML = `<span style="color:#ffbe0b; font-weight:700;">● ${t('lb_offline_local')}</span> ${refreshBtnHtml}`;
+      } else {
+        const entriesCount = this.getRealLeaderboardEntries(mode).length;
+        const liveText = tSafe('lb_live_cloud_online', { n: entriesCount }) || `LIVE CLOUD (${entriesCount})`;
+        activeCountEl.innerHTML = `<span style="color:#05ffa1; font-weight:700;">● ${liveText}</span> ${refreshBtnHtml} ${pgBtnHtml}`;
+      }
+      const refBtn = document.getElementById('btn-lb-refresh');
+      if (refBtn) {
+        refBtn.onclick = (e) => {
+          e.stopPropagation();
+          sounds.init();
+          sounds.playCardSelect();
+          this.syncLiveLeaderboard(mode);
+        };
+      }
+      const pgBtn = document.getElementById('btn-lb-playgames');
+      if (pgBtn) {
+        pgBtn.onclick = (e) => {
+          e.stopPropagation();
+          showPlayGamesLeaderboard(mode);
+        };
+      }
     }
 
     this.updateSeasonCountdown();
@@ -12911,20 +12934,39 @@ class Game {
       }
     }
 
-    // Player Data
-    const pilotCallsign = localStorage.getItem('neon_player_callsign') || 'PILOT_ALPHA';
-    const pilotCountryCode = localStorage.getItem('neon_player_country') || 'TUR';
-    const pilotCountry = (this.lbCountries && this.lbCountries.find(c => c.code === pilotCountryCode)) || { code: 'TUR', flag: 'TR' };
-    const currentSkinName = t('ship_' + (this.currentSkinId || 'cyberpunk') + '_name');
+    // Real Cloud + Local Merged Entries (Zero Fake Procedural Bots)
+    const entries = this.getRealLeaderboardEntries(mode);
+    const totalReal = entries.length;
 
-    const stormScore = this.highScores.storm || 0;
+    // Player Data
+    const pilotCallsign = sanitizeCallsign(localStorage.getItem('neon_player_callsign') || 'PILOT_ALPHA');
+    const defaultCountry = inferDefaultCountry();
+    const pilotCountryCode = localStorage.getItem('neon_player_country') || defaultCountry.code;
+    const pilotCountry = (this.lbCountries && this.lbCountries.find(c => c.code === pilotCountryCode)) || defaultCountry;
+    const currentSkinName = this.formatLeaderboardShipName(this.currentSkinId || 'cyberpunk');
+
+    const stormScore = Math.max(0, Math.floor(Number(this.highScores && this.highScores.storm) || 0));
     const clearedLevel = this.getHighestClearedLevel ? this.getHighestClearedLevel() : Math.max(0, (this.unlockedLevel || 1) - 1);
     const totalStars = this.getTotalStars ? this.getTotalStars() : 0;
 
-    const playerRank = this.calculatePlayerRank(mode);
-    const tier = this.getTierInfo(playerRank);
+    const myEntryIndex = entries.findIndex(e => e.isPlayer);
+    const hasPlayerRank = myEntryIndex !== -1;
+    const playerRank = hasPlayerRank ? (myEntryIndex + 1) : (totalReal + 1);
+    const realPct = totalReal > 0 ? Math.min(100, Math.max(1, Math.round((playerRank / Math.max(1, totalReal)) * 100))) : 100;
+    const topPctText = tSafe('lb_top_pct', { n: realPct }) || `TOP ${realPct}%`;
+    const tier = hasPlayerRank
+      ? (playerRank === 1
+          ? { name: t('lb_tier_champ') || 'CHAMPION', icon: 'crown', color: '#ff0055', pctText: topPctText }
+          : realPct <= 15
+            ? { name: t('lb_tier_diamond') || 'DIAMOND', icon: 'crystal', color: '#00f0ff', pctText: topPctText }
+            : realPct <= 35
+              ? { name: t('lb_tier_plat') || 'PLATINUM', icon: 'shield', color: '#10b981', pctText: topPctText }
+              : realPct <= 60
+                ? { name: t('lb_tier_gold') || 'GOLD', icon: 'energy', color: '#ffd700', pctText: topPctText }
+                : { name: t('lb_tier_silver') || 'SILVER', icon: 'speed', color: '#cbd5e1', pctText: topPctText })
+      : { name: t('lb_tier_bronze') || 'BRONZE', icon: 'target', color: '#cd7f32', pctText: '-' };
 
-    if (rankEl) rankEl.textContent = `#${playerRank.toLocaleString()}`;
+    if (rankEl) rankEl.textContent = hasPlayerRank ? `#${playerRank.toLocaleString()}` : '--';
     if (tierBadgeEl) {
       tierBadgeEl.innerHTML = getPixelIconSvg(tier.icon, 'sm') || '';
       tierBadgeEl.title = tier.name;
@@ -12945,31 +12987,34 @@ class Game {
       if (scoreSubEl) scoreSubEl.textContent = `${totalStars}★`;
     }
 
-    // Rival tracking
-    const rivalRank = Math.max(1, playerRank - 1);
-    const rivalPilot = this.getPilotAtRank(rivalRank, mode);
+    // Real Rival Tracking (Actual player immediately above you in the real cloud list)
+    const rivalPilot = (playerRank > 1 && entries[playerRank - 2]) ? entries[playerRank - 2] : null;
     const currentMetric = mode === 'storm' ? stormScore : (clearedLevel * 1000 + totalStars);
-    const targetMetric = mode === 'storm'
-      ? (rivalPilot.score || 0)
-      : ((rivalPilot.level || 1) * 1000 + (rivalPilot.stars || 3));
-    const ptsNeeded = Math.max(0, targetMetric - currentMetric);
 
-    if (playerRank === 1) {
-      if (hintEl) hintEl.textContent = 'Zirvedesin!';
-      if (rivalTargetEl) rivalTargetEl.innerHTML = '<svg class="pixel-icon pixel-icon-xs" viewBox="0 0 12 12" style="vertical-align:middle; margin-right:3px;"><path d="M2 2h8v4a4 4 0 0 1-8 0V2zM0 3h2v2H0zM10 3h2v2h-2zM5 8h2v2H5zM4 10h4v1H4z" fill="#ffd700"/></svg>1. SIRA';
+    if (hasPlayerRank && playerRank === 1) {
+      if (hintEl) hintEl.textContent = t('lb_top_rank_hint');
+      if (rivalTargetEl) rivalTargetEl.innerHTML = `${getPixelIconSvg('crown', 'xs')} ${t('lb_first_place')}`;
       if (rivalFill) rivalFill.style.width = '100%';
-    } else {
+    } else if (rivalPilot) {
+      const targetMetric = mode === 'storm'
+        ? (rivalPilot.score || 0)
+        : ((rivalPilot.level || 1) * 1000 + (rivalPilot.stars || 0));
+      const ptsNeeded = Math.max(1, targetMetric - currentMetric);
       if (mode === 'storm') {
-        if (hintEl) hintEl.textContent = `+${ptsNeeded.toLocaleString()} PTS sıradaki hedefe:`;
+        if (hintEl) hintEl.textContent = t('lb_pts_to_next', { n: ptsNeeded.toLocaleString() });
       } else {
         const stageDiff = Math.max(1, (rivalPilot.level || clearedLevel) - clearedLevel);
-        if (hintEl) hintEl.textContent = `+${stageDiff} BÖLÜM sıradaki hedefe:`;
+        if (hintEl) hintEl.textContent = t('lb_stage_to_next', { n: stageDiff });
       }
-      if (rivalTargetEl) rivalTargetEl.textContent = `#${rivalRank} ${rivalPilot.name}`;
+      if (rivalTargetEl) rivalTargetEl.textContent = `#${rivalPilot.rank} ${rivalPilot.name}`;
       if (rivalFill) {
-        const pct = Math.min(100, Math.max(15, Math.round((currentMetric / Math.max(1, targetMetric)) * 100)));
+        const pct = Math.min(98, Math.max(10, Math.round((currentMetric / Math.max(1, targetMetric)) * 100)));
         rivalFill.style.width = `${pct}%`;
       }
+    } else {
+      if (hintEl) hintEl.textContent = t('lb_empty_hint');
+      if (rivalTargetEl) rivalTargetEl.textContent = '#1';
+      if (rivalFill) rivalFill.style.width = '0%';
     }
 
     const seasonPill = document.querySelector('.lb-season-pill');
@@ -12977,113 +13022,64 @@ class Game {
 
     list.innerHTML = '';
 
-    // Canlı Firestore listesi veya Prosedürel Pilotlar
-    const liveList = (this._liveLeaderboardData && this._liveLeaderboardData[mode]) || null;
-    const myUid = getPlayerUid();
-    const getPilotEntry = (rank) => {
-      if (rank === playerRank) {
-        return {
-          rank,
-          name: pilotCallsign,
-          country: pilotCountry,
-          ship: currentSkinName,
-          title: tier.name,
-          score: stormScore,
-          level: clearedLevel,
-          stars: totalStars,
-          isPlayer: true
-        };
+    if (entries.length === 0) {
+      if (podium) {
+        podium.style.display = 'none';
+        podium.innerHTML = '';
       }
-      if (liveList && liveList[rank - 1]) {
-        const item = liveList[rank - 1];
-        const isMe = (myUid && item.uid === myUid) || (pilotCallsign !== 'PILOT_ALPHA' && item.name && item.name.toUpperCase() === pilotCallsign.toUpperCase());
-        let displayName = item.name;
-        // Don't show generic duplicated 'PILOT_ALPHA' on other bots in the cloud list
-        if (!isMe && (!displayName || displayName === 'PILOT_ALPHA')) {
-          displayName = this.getPilotAtRank(rank, mode).name;
-        }
-        return {
-          rank,
-          name: isMe ? pilotCallsign : displayName,
-          country: isMe ? pilotCountry : (item.country || this.getPilotAtRank(rank, mode).country),
-          ship: isMe ? currentSkinName : (item.ship || this.getPilotAtRank(rank, mode).ship),
-          title: this.getTierInfo(rank).name,
-          score: isMe ? (mode === 'storm' ? stormScore : item.score) : (item.score || this.getPilotAtRank(rank, mode).score),
-          level: isMe ? clearedLevel : (item.level || this.getPilotAtRank(rank, mode).level),
-          stars: isMe ? totalStars : (item.stars || this.getPilotAtRank(rank, mode).stars),
-          isPlayer: isMe
-        };
-      }
-      return this.getPilotAtRank(rank, mode);
-    };
+      const emptyBox = document.createElement('div');
+      emptyBox.className = 'lb-empty-state';
+      emptyBox.textContent = t('lb_empty_hint');
+      list.appendChild(emptyBox);
+      return;
+    }
 
     // TOP 50 View
     if (view === 'top50') {
       if (podium) {
-        podium.style.display = 'flex';
-        const p1 = getPilotEntry(1);
-        const p2 = getPilotEntry(2);
-        const p3 = getPilotEntry(3);
-        const youTag = (p) => p.isPlayer ? `<span class="lb-you-badge">${t('lb_you_badge')}</span>` : '';
-        const scoreFmt = (p) => mode === 'storm'
+        const p1 = entries[0] || null;
+        const p2 = entries[1] || null;
+        const p3 = entries[2] || null;
+        const youTag = (p) => p && p.isPlayer ? `<span class="lb-you-badge">${t('lb_you_badge')}</span>` : '';
+        const scoreFmt = (p) => !p ? '—' : (mode === 'storm'
           ? `${p.score.toLocaleString()} <span class="lb-podium-unit">${t('lb_pts')}</span>`
-          : `${t('lb_stage')} ${p.level} <span class="lb-podium-unit">${p.stars}★</span>`;
-
-        podium.innerHTML = `
-          <div class="lb-podium-slot rank-2 ${p2.isPlayer ? 'is-current-player' : ''}">
-            <div class="lb-podium-pedestal">
-              <div class="lb-podium-badge">${getPixelIconSvg('medal_silver', 'sm')}</div>
-              <div class="lb-podium-flag-pill">${this.getCountryFlagBadge(p2.country)}</div>
-              <div class="lb-podium-name">${p2.name} ${youTag(p2)}</div>
-              <div class="lb-podium-score">${scoreFmt(p2)}</div>
-              <div class="lb-podium-ship">${p2.ship}</div>
-              <div class="lb-podium-rank-tag">#2</div>
+          : `${t('lb_stage')} ${p.level} <span class="lb-podium-unit">${p.stars}★</span>`);
+        const renderSlot = (p, rankNum, medalKey) => {
+          if (!p) {
+            return `
+              <div class="lb-podium-slot rank-${rankNum} is-empty-slot">
+                <div class="lb-podium-pedestal">
+                  <div class="lb-podium-badge">${getPixelIconSvg(medalKey, 'sm')}</div>
+                  <div class="lb-podium-name" style="opacity:0.45;">—</div>
+                  <div class="lb-podium-score" style="opacity:0.35;">—</div>
+                  <div class="lb-podium-rank-tag">#${rankNum}</div>
+                </div>
+              </div>
+            `;
+          }
+          return `
+            <div class="lb-podium-slot rank-${rankNum} ${p.isPlayer ? 'is-current-player' : ''}">
+              ${rankNum === 1 ? `<div class="lb-podium-crown">${getPixelIconSvg('crown', 'md')}</div>` : ''}
+              <div class="lb-podium-pedestal">
+                <div class="lb-podium-badge">${getPixelIconSvg(medalKey, 'sm')}</div>
+                <div class="lb-podium-flag-pill">${this.getCountryFlagBadge(p.country)}</div>
+                <div class="lb-podium-name">${p.name} ${youTag(p)}</div>
+                <div class="lb-podium-score">${scoreFmt(p)}</div>
+                <div class="lb-podium-ship">${p.ship}</div>
+                <div class="lb-podium-rank-tag">#${rankNum}</div>
+              </div>
             </div>
-          </div>
-          <div class="lb-podium-slot rank-1 ${p1.isPlayer ? 'is-current-player' : ''}">
-            <div class="lb-podium-crown">${getPixelIconSvg('crown', 'md')}</div>
-            <div class="lb-podium-pedestal">
-              <div class="lb-podium-badge">${getPixelIconSvg('medal_gold', 'sm')}</div>
-              <div class="lb-podium-flag-pill">${this.getCountryFlagBadge(p1.country)}</div>
-              <div class="lb-podium-name">${p1.name} ${youTag(p1)}</div>
-              <div class="lb-podium-score">${scoreFmt(p1)}</div>
-              <div class="lb-podium-ship">${p1.ship}</div>
-              <div class="lb-podium-rank-tag">#1</div>
-            </div>
-          </div>
-          <div class="lb-podium-slot rank-3 ${p3.isPlayer ? 'is-current-player' : ''}">
-            <div class="lb-podium-pedestal">
-              <div class="lb-podium-badge">${getPixelIconSvg('medal_bronze', 'sm')}</div>
-              <div class="lb-podium-flag-pill">${this.getCountryFlagBadge(p3.country)}</div>
-              <div class="lb-podium-name">${p3.name} ${youTag(p3)}</div>
-              <div class="lb-podium-score">${scoreFmt(p3)}</div>
-              <div class="lb-podium-ship">${p3.ship}</div>
-              <div class="lb-podium-rank-tag">#3</div>
-            </div>
-          </div>
-        `;
+          `;
+        };
+        podium.style.display = 'flex';
+        podium.innerHTML = renderSlot(p2, 2, 'medal_silver') + renderSlot(p1, 1, 'medal_gold') + renderSlot(p3, 3, 'medal_bronze');
       }
 
-      for (let r = 4; r <= 50; r++) {
-        if (r === playerRank) {
-          list.appendChild(this.createLeaderboardRow({
-            rank: r,
-            name: pilotCallsign,
-            country: pilotCountry,
-            ship: currentSkinName,
-            title: tier.name,
-            score: stormScore,
-            level: clearedLevel,
-            stars: totalStars,
-            isPlayer: true
-          }, mode));
-        } else {
-          const p = getPilotEntry(r);
-          list.appendChild(this.createLeaderboardRow(p, mode));
-        }
+      for (let i = 3; i < entries.length; i++) {
+        list.appendChild(this.createLeaderboardRow(entries[i], mode));
       }
 
-      if (playerRank > 50) {
+      if (!hasPlayerRank) {
         const divider = document.createElement('div');
         divider.className = 'leaderboard-divider';
         divider.innerHTML = '<span style="color:#64748b; font-size:0.75rem; letter-spacing:3px; display:block; text-align:center; padding:6px 0; opacity:0.8;">• • •</span>';
@@ -13101,31 +13097,16 @@ class Game {
         }, mode));
       }
     } else {
-      // Around Me View
+      // Around Me View (real neighbors)
       if (podium) {
         podium.style.display = 'none';
         podium.innerHTML = '';
       }
-      const startRank = Math.max(1, playerRank - 5);
-      const endRank = Math.min(this.totalPilots || 18492, playerRank + 5);
-
-      for (let r = startRank; r <= endRank; r++) {
-        if (r === playerRank) {
-          list.appendChild(this.createLeaderboardRow({
-            rank: r,
-            name: pilotCallsign,
-            country: pilotCountry,
-            ship: currentSkinName,
-            title: tier.name,
-            score: stormScore,
-            level: clearedLevel,
-            stars: totalStars,
-            isPlayer: true
-          }, mode));
-        } else {
-          const p = getPilotEntry(r);
-          list.appendChild(this.createLeaderboardRow(p, mode));
-        }
+      const centerIdx = hasPlayerRank ? myEntryIndex : Math.max(0, entries.length - 1);
+      const startIdx = Math.max(0, centerIdx - 5);
+      const endIdx = Math.min(entries.length - 1, centerIdx + 5);
+      for (let i = startIdx; i <= endIdx; i++) {
+        list.appendChild(this.createLeaderboardRow(entries[i], mode));
       }
     }
 
@@ -13168,7 +13149,6 @@ class Game {
       <div class="lb-col-rank">
         ${medalIcon ? `<span class="lb-rank-medal">${medalIcon}</span>` : ''}
         <span class="lb-rank-num">#${p.rank.toLocaleString()}</span>
-        ${p.localRecord ? '' : this.getRankDeltaHtml(p.rank)}
       </div>
       <div class="lb-col-flag">
         ${this.getCountryFlagBadge(p.country)}
@@ -13623,25 +13603,25 @@ class Game {
     sounds.playUltimateCast();
     sounds.playNuke();
     vibrate.heavy();
-    this.hitStopTimer = Math.max(this.hitStopTimer || 0, 3);
-    this.screenShake = 12;
-    this.addDirectionalShake(0, 1, 9);
-    this.player.squashX = 1.32;
-    this.player.squashY = 0.72;
+    this.screenShake = Math.max(this.screenShake || 0, 8);
+    this.addDirectionalShake(0, 1, 6);
+    this.player.squashX = 1.24;
+    this.player.squashY = 0.78;
     if (this.ftueGuide && this.ftueGuide.step === 'ult') {
       this.ftueGuide.step = 'done';
       this.ftueGuide.active = false;
     }
-    this.whiteFlash = 0.52;
+    this.whiteFlash = 0.28;
 
-    // Taktiksel EMP Alanı (Çift kademeli keskin piksel darbe dalgası)
-    this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 260);
-    this.particles.spawnShockwave(this.player.x, this.player.y, '#ffbe0b', 165);
+    // Taktiksel EMP Alanı (Tek temiz piksel şok dalgası, kasma yapmayan hafif efekt)
+    this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 240);
     this.particles.spawnFloatingText(this.player.x, this.player.y - 45, t('float_overdrive'), '#00f0ff', 18);
 
-    // Yakındaki mermileri nötralize et ve ilk 6 mermiyi kristale dönüştür (Kuantum Kristalizasyon)
+    // Yakındaki mermileri nötralize et ve havuza geri döndür (O(1) swap-pop, sıfır GC kasma)
     let clearedCount = 0;
-    this.enemyProjectiles = this.enemyProjectiles.filter(ep => {
+    for (let pi = this.enemyProjectiles.length - 1; pi >= 0; pi--) {
+      const ep = this.enemyProjectiles[pi];
+      if (!ep) continue;
       const dx = ep.x - this.player.x;
       const dy = ep.y - this.player.y;
       if (dx * dx + dy * dy < 240 * 240) {
@@ -13649,12 +13629,11 @@ class Game {
           this.gems.push(Gem.spawn(ep.x, ep.y, 2));
         }
         clearedCount++;
-        return false;
+        this.removeEnemyProjectile(pi);
       }
-      return true;
-    });
+    }
     if (clearedCount > 0) {
-      this.particles.spawnExplosion(this.player.x, this.player.y, '#00f0ff', 10, 3.0);
+      this.particles.spawnExplosion(this.player.x, this.player.y, '#00f0ff', 8, 2.6);
     }
 
     // Acil durum bariyer kalkanı (+20 geçici kalkan)
@@ -14590,7 +14569,7 @@ class Game {
       this.player.xp = 0;
       this.player.nextXp = this.getNextLevelXp(2);
       this.particles.spawnShockwave(this.player.x, this.player.y, '#ffbe0b', 280);
-      this.particles.spawnFloatingText(this.player.x, this.player.y - 55, 'OVERCLOCK ACTIVE!', '#ffbe0b', 20);
+      this.particles.spawnFloatingText(this.player.x, this.player.y - 55, `${t('prerun_overclock_armed')}!`, '#ffbe0b', 20);
       triggerOverclockLevelUp = true;
     }
     this.vortices = [];
@@ -15022,6 +15001,11 @@ class Game {
   }
 
   getUpgradeSvg(id) {
+    // Unified crisp 16x16 pixel-art sprite matching in-game pixel ships & Hangar art style
+    return getUpgradePixelSvg(id);
+  }
+
+  _legacyGetUpgradeSvgUnused(id) {
     const P = 'viewBox="0 0 32 32" width="100%" height="100%" style="display:block;"';
     switch (id) {
       case 'laser':
@@ -19502,11 +19486,11 @@ class Game {
       }
     }
 
-    // Overdrive / Fever Modu Süresi & Gemiye Özel Nihai Güç (Ultimate Burst)
+    // Aşırı Güç / Fever Modu Süresi & Gemiye Özel Nihai Güç (Akıcı 60 FPS ritim)
     if (this.player.isFever) {
       this.player.feverTimer -= dt;
       this.player.skinUltTick = (this.player.skinUltTick || 0) + dt;
-      if (this.player.skinUltTick >= 40) { // ~0.65 saniyede bir gemiye özel yetenek patlaması
+      if (this.player.skinUltTick >= 56) {
         this.player.skinUltTick = 0;
         this.triggerSkinOverdriveBurst();
       }
@@ -21880,6 +21864,26 @@ class Game {
     b._justSpawned = true;
     const isFromPlayer = !!(props && props.fromPlayer === true);
     b.fromPlayer = isFromPlayer;
+    if (isFromPlayer && !b.shipId) {
+      b.shipId = this.currentSkinId || 'cyberpunk';
+    }
+    // Kısa süreli namlu ışın oluşma efekti (gerçekten gemiden ışın çıkma hissi, max 10 aktif parıltı)
+    if (isFromPlayer && this.player && !b.isDroneShot && !b.isCryoSplinter && !b.isMissile) {
+      if (!this.player.muzzleFlashes) this.player.muzzleFlashes = [];
+      if (this.player.muzzleFlashes.length < 10) {
+        const rawOx = (typeof b.x === 'number' ? (b.x - this.player.x) : 0);
+        const clampedOx = Math.max(-18, Math.min(18, rawOx));
+        const isHeavyShot = !!(b.isHeavyBeam || b.isSplash || b.isAcidDrill || b.isVortexOrb || b.isChronoSlug || (b.w && b.w >= 12));
+        this.player.muzzleFlashes.push({
+          ox: clampedOx,
+          oy: 0,
+          color: b.color || (this.skins && this.skins[this.currentSkinId] && this.skins[this.currentSkinId].primary) || '#00f0ff',
+          isHeavy: isHeavyShot,
+          life: isHeavyShot ? 6 : 4,
+          maxLife: isHeavyShot ? 6 : 4
+        });
+      }
+    }
     // Micro Aim-Assist (+/-7 deg) for primary player upward shots
     if (isFromPlayer && b.vy < -2 && !b.isMissile && !b.isDroneShot && !b.isCryoSplinter && this.enemies && this.enemies.length > 0) {
       const assistDeg = (COMBAT_CONFIG && Number.isFinite(COMBAT_CONFIG.microAimAssistDeg)) ? COMBAT_CONFIG.microAimAssistDeg : 7.0;
@@ -26060,180 +26064,105 @@ class Game {
     const cy = Math.max(170, Math.min(this.height * 0.38, 280));
     const bobY = Math.sin((this.frames || 0) * 0.04) * 7;
     const sy = cy + bobY;
-    const previewSkinId = this.skinOrder[this.menuSkinIndex] || this.currentSkinId;
+    // Fırlatma anında aktif kuşanılmış gemiyi kullan — eski vektör gemi asla görünmez
+    const previewSkinId = this.launching
+      ? (this.currentSkinId || 'cyberpunk')
+      : (this.skinOrder[this.menuSkinIndex] || this.currentSkinId || 'cyberpunk');
     const skin = this.skins[previewSkinId] || this.skins.cyberpunk;
+    const sId = skin.id || 'cyberpunk';
 
     ctx.save();
-    // 1. Holografik Tarayıcı Halkası (Alt Zemin)
-    const haloY = sy + 40;
+    // 1. Stepped Piksel Fırlatma Platformu Halkası
+    const haloY = sy + 42;
     ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(cx, haloY, 68, 22, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(0, 240, 255, 0.45)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // Dönen kesikli lazer halkası
-    ctx.beginPath();
-    ctx.ellipse(cx, haloY, 52, 16, 0, 0, Math.PI * 2);
-    ctx.setLineDash([5, 7]);
-    ctx.lineDashOffset = -((this.frames || 0) * 0.4);
-    ctx.strokeStyle = 'rgba(255, 0, 119, 0.45)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    // Zemin yukarı dikey mavi projeksiyon konisi (Cached 0-GC Gradient)
-    if (!this._cachedMenuBeamGrad || this._cachedMenuBeamHaloY !== haloY || this._cachedMenuBeamSy !== sy) {
-      this._cachedMenuBeamGrad = ctx.createLinearGradient(cx, haloY, cx, sy - 30);
-      this._cachedMenuBeamGrad.addColorStop(0, 'rgba(0, 240, 255, 0.10)');
-      this._cachedMenuBeamGrad.addColorStop(1, 'transparent');
-      this._cachedMenuBeamHaloY = haloY;
-      this._cachedMenuBeamSy = sy;
-    }
-    ctx.fillStyle = this._cachedMenuBeamGrad;
-    ctx.beginPath();
-    ctx.moveTo(cx - 50, haloY);
-    ctx.lineTo(cx - 18, sy - 30);
-    ctx.lineTo(cx + 18, sy - 30);
-    ctx.lineTo(cx + 50, haloY);
-    ctx.closePath();
-    ctx.fill();
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = 'rgba(0, 240, 255, 0.28)';
+    ctx.fillRect(Math.round(cx - 56), Math.round(haloY - 2), 112, 4);
+    ctx.fillStyle = 'rgba(0, 240, 255, 0.55)';
+    ctx.fillRect(Math.round(cx - 38), Math.round(haloY + 4), 76, 3);
+    ctx.fillStyle = skin.primary || '#00f0ff';
+    ctx.fillRect(Math.round(cx - 22), Math.round(haloY + 9), 44, 2);
     ctx.restore();
 
-    // 2. Vitrin Gemisi Çizimi
+    // 2. Vitrin / Fırlatma Piksel Gemisi Çizimi (drawPlayerShip ile %100 birebir aynı sprite)
     ctx.save();
-    let shipScale = 1.8;
+    let shipScale = 1.65;
     let shipY = sy;
     if (this.launching) {
       const p = Math.min(1.0, (this.launchProgress || 0) / 26);
-      shipScale = 1.8 + Math.pow(p, 2.5) * 5.0;
-      shipY = sy + Math.pow(p, 2.5) * 260;
+      shipScale = 1.65 + Math.pow(p, 2.2) * 1.4;
+      shipY = sy - Math.pow(p, 2.2) * 260;
     }
     ctx.translate(cx, shipY);
-    const bankRoll = Math.sin((this.frames || 0) * 0.025) * 0.06;
+    const bankRoll = this.launching ? 0 : Math.sin((this.frames || 0) * 0.025) * 0.05;
     ctx.rotate(bankRoll);
     ctx.scale(shipScale, shipScale);
+    ctx.imageSmoothingEnabled = false;
 
-    // Motor alevi parçacıkları (Aşağı doğru salınan iyon alevi)
-    const flamePulse = 0.8 + Math.sin((this.frames || 0) * 0.3) * 0.35;
-    const r = this.player.radius || 18;
+    const r = this.player.visualRadius || 26;
+    const activeTrail = (this.trails && this.trails[this.equippedTrailId]) || null;
+    let thrusterColor = (activeTrail && activeTrail.id !== 'default') ? activeTrail.color : (skin.flame || skin.primary || '#00f0ff');
+    if (activeTrail && activeTrail.id === 'rainbow') {
+      thrusterColor = `hsl(${((this.frames || 0) * 10) % 360}, 95%, 62%)`;
+    }
+    const flamePulse = 0.8 + Math.sin((this.frames || 0) * 0.42) * 0.28;
+    const fl = Math.max(6, Math.round((this.launching ? 22 : 10) * flamePulse));
+    const coreFl = Math.max(3, Math.round(fl * 0.52));
+    const fy = Math.round(r * 0.78);
 
-    // Alev pırıltısı
-    ctx.fillStyle = this.launching ? '#00f0ff' : skin.flame;
-    const flameLen = (this.launching ? 24 : 10) * flamePulse;
-    ctx.beginPath();
-    ctx.moveTo(-9, r * 0.85);
-    ctx.lineTo(-6.5, r * 0.85 + flameLen);
-    ctx.lineTo(-4, r * 0.85);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.moveTo(4, r * 0.85);
-    ctx.lineTo(6.5, r * 0.85 + flameLen);
-    ctx.lineTo(9, r * 0.85);
-    ctx.closePath();
-    ctx.fill();
-
-    // Geminin kendisi
-    const primaryColor = skin.primary;
-    const secondaryColor = skin.secondary;
-    const cockpitColor = skin.cockpit;
-
-    // Motor podları
-    ctx.fillStyle = '#111827';
-    ctx.strokeStyle = primaryColor;
-    ctx.lineWidth = 1.5;
-    ctx.fillRect(-9, r * 0.55, 5, 8);
-    ctx.strokeRect(-9, r * 0.55, 5, 8);
-    ctx.fillRect(4, r * 0.55, 5, 8);
-    ctx.strokeRect(4, r * 0.55, 5, 8);
-
-    // Kanat namluları
-    ctx.fillStyle = '#0f172a';
-    ctx.strokeStyle = primaryColor;
-    ctx.lineWidth = 1.4;
-    ctx.fillRect(-r * 1.35, -r * 0.25, 3.5, r * 0.95);
-    ctx.strokeRect(-r * 1.35, -r * 0.25, 3.5, r * 0.95);
-    ctx.fillRect(r * 1.35 - 3.5, -r * 0.25, 3.5, r * 0.95);
-    ctx.strokeRect(r * 1.35 - 3.5, -r * 0.25, 3.5, r * 0.95);
-
-    // Ana gövde
-    ctx.fillStyle = '#090d1a';
-    ctx.strokeStyle = primaryColor;
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.55);
-    ctx.lineTo(r * 0.26, -r * 0.9);
-    ctx.lineTo(r * 0.55, -r * 0.45);
-    ctx.lineTo(r * 0.32, -r * 0.25);
-    ctx.lineTo(r * 1.35, r * 0.65);
-    ctx.lineTo(r * 1.3, r * 1.05);
-    ctx.lineTo(r * 0.5, r * 0.65);
-    ctx.lineTo(r * 0.3, r * 0.85);
-    ctx.lineTo(0, r * 0.6);
-    ctx.lineTo(-r * 0.3, r * 0.85);
-    ctx.lineTo(-r * 0.5, r * 0.65);
-    ctx.lineTo(-r * 1.3, r * 1.05);
-    ctx.lineTo(-r * 1.35, r * 0.65);
-    ctx.lineTo(-r * 0.32, -r * 0.25);
-    ctx.lineTo(-r * 0.55, -r * 0.45);
-    ctx.lineTo(-r * 0.26, -r * 0.9);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // İç zırh plakası
-    ctx.fillStyle = '#141e33';
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.15);
-    ctx.lineTo(r * 0.24, -r * 0.2);
-    ctx.lineTo(r * 0.85, r * 0.52);
-    ctx.lineTo(r * 0.4, r * 0.48);
-    ctx.lineTo(0, r * 0.4);
-    ctx.lineTo(-r * 0.4, r * 0.48);
-    ctx.lineTo(-r * 0.85, r * 0.52);
-    ctx.lineTo(-r * 0.24, -r * 0.2);
-    ctx.closePath();
-    ctx.fill();
-
-    // Neon enerji akış çizgileri
-    ctx.strokeStyle = secondaryColor;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.22, -r * 0.1);
-    ctx.lineTo(-r * 0.78, r * 0.48);
-    ctx.moveTo(r * 0.22, -r * 0.1);
-    ctx.lineTo(r * 0.78, r * 0.48);
-    ctx.stroke();
-
-    // Kokpit
-    ctx.fillStyle = cockpitColor;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 0.85);
-    ctx.lineTo(r * 0.24, -r * 0.25);
-    ctx.lineTo(r * 0.2, r * 0.25);
-    ctx.lineTo(0, r * 0.38);
-    ctx.lineTo(-r * 0.2, r * 0.25);
-    ctx.lineTo(-r * 0.24, -r * 0.25);
-    ctx.closePath();
-    ctx.fill();
-
-    // Oyuncu Hasar Alma Efekti (Hit Flash & Zırh Titremesi): Hasar anında gemi beyaz/kırmızı parlar (Sıfır shadowBlur, 60fps)
-    if (this.player.hitFlash > 0) {
-      this.player.hitFlash -= 1;
-      ctx.save();
-      ctx.globalAlpha = 0.45;
-      ctx.fillStyle = '#ff0055';
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 1.35, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 0.85;
+    const drawPixelNozzle = (nx, nw) => {
+      ctx.fillStyle = thrusterColor;
+      ctx.fillRect(Math.round(nx - nw / 2), fy, nw, fl);
       ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      const cw = Math.max(2, nw - 2);
+      ctx.fillRect(Math.round(nx - cw / 2), fy, cw, coreFl);
+    };
+    if (sId === 'solar') {
+      drawPixelNozzle(0, 12);
+    } else if (sId === 'toxic') {
+      drawPixelNozzle(0, 5);
+    } else if (sId === 'chrono') {
+      drawPixelNozzle(0, 6);
+      drawPixelNozzle(-14, 4);
+      drawPixelNozzle(14, 4);
+    } else if (sId === 'nexus') {
+      drawPixelNozzle(0, 6);
+      drawPixelNozzle(-9, 4);
+      drawPixelNozzle(9, 4);
+    } else if (sId === 'vortex' || sId === 'phantom') {
+      drawPixelNozzle(-7, 5);
+      drawPixelNozzle(7, 5);
+    } else {
+      drawPixelNozzle(-7, 4);
+      drawPixelNozzle(7, 4);
+    }
+
+    const sprite = getShipPixelSprite(sId, 'normal');
+    const drawSize = Math.round(r * 2.35);
+    if (sprite) {
+      ctx.drawImage(sprite, Math.round(-drawSize / 2), Math.round(-drawSize / 2), drawSize, drawSize);
+    } else {
+      const pSkin = PIXEL_PLAYER_SKINS[sId] || PIXEL_PLAYER_SKINS.cyberpunk;
+      const pal = pSkin.palette || {};
+      const cell = Math.max(2, Math.round((r * 2) / 13));
+      const ox = -Math.round((13 * cell) / 2);
+      const oy = -Math.round((13 * cell) / 2);
+      for (let y = 0; y < pSkin.rows.length; y++) {
+        const row = pSkin.rows[y];
+        const c0 = row[0];
+        if (c0 && pal[c0]) {
+          ctx.fillStyle = pal[c0];
+          ctx.fillRect(ox + 6 * cell, oy + y * cell, cell, cell);
+        }
+        for (let c = 1; c < row.length; c++) {
+          const val = row[c];
+          if (val && pal[val]) {
+            ctx.fillStyle = pal[val];
+            ctx.fillRect(ox + (6 - c) * cell, oy + y * cell, cell, cell);
+            ctx.fillRect(ox + (6 + c) * cell, oy + y * cell, cell, cell);
+          }
+        }
+      }
     }
 
     ctx.restore();
@@ -27159,16 +27088,77 @@ class Game {
         ctx.arc(b.x, b.y + 6, Math.max(14, w * 1.8), Math.PI * 1.25, Math.PI * 1.75);
         ctx.stroke();
       } else {
-        // Yüksek Hızlı Lazer Kapsülü (Akkor Beyaz Çekirdekli Neon Lazer - Hızlı Draw)
-        ctx.fillStyle = col;
-        ctx.beginPath();
-        ctx.ellipse(b.x, b.y - h * 0.4, Math.max(2, w * 0.6), Math.max(5, h * 0.6), 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.ellipse(b.x, b.y - h * 0.4, Math.max(1, w * 0.26), Math.max(3, h * 0.38), 0, 0, Math.PI * 2);
-        ctx.fill();
+        // 7 Gemiye Ozel Keskin Piksel-Neon Mermi Gorunumu (Sifir shadowBlur, 60fps)
+        const sId = b.shipId || this.currentSkinId || 'cyberpunk';
+        const px = Math.round(b.x);
+        const py = Math.round(b.y);
+        const bw = Math.max(4, Math.round(w));
+        const bh = Math.max(10, Math.round(h));
+        if (sId === 'solar') {
+          // SOLAR: Akkor altin-turuncu magma mizragi + kivilcim kuyrugu
+          ctx.fillStyle = '#ff5500';
+          ctx.fillRect(px - Math.round(bw * 0.65), py - Math.round(bh * 0.35), Math.round(bw * 1.3), Math.round(bh * 0.75));
+          ctx.fillStyle = '#ffbe0b';
+          ctx.fillRect(px - Math.round(bw * 0.45), py - Math.round(bh * 0.52), Math.round(bw * 0.9), Math.round(bh * 0.9));
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(px - 1, py - Math.round(bh * 0.45), 2, Math.round(bh * 0.55));
+          ctx.fillStyle = 'rgba(255, 145, 0, 0.55)';
+          ctx.fillRect(px - 1, py + Math.round(bh * 0.4), 2, 5);
+        } else if (sId === 'toxic') {
+          // TOXIC: Tirtikli neon zumrut biyo-asit ignesi
+          ctx.fillStyle = '#059669';
+          ctx.fillRect(px - Math.round(bw * 0.6), py - Math.round(bh * 0.25), Math.round(bw * 1.2), Math.round(bh * 0.65));
+          ctx.fillStyle = '#05ffa1';
+          ctx.fillRect(px - Math.round(bw * 0.38), py - Math.round(bh * 0.55), Math.max(3, Math.round(bw * 0.76)), bh);
+          ctx.fillStyle = '#ecfdf5';
+          ctx.fillRect(px - 1, py - Math.round(bh * 0.48), 2, Math.round(bh * 0.6));
+          ctx.fillStyle = 'rgba(5, 255, 161, 0.5)';
+          ctx.fillRect(px - 2, py + Math.round(bh * 0.45), 4, 3);
+        } else if (sId === 'vortex') {
+          // VORTEX: Mor-camgobegi faz prizmasi (cift piksel halka)
+          ctx.fillStyle = '#9333ea';
+          ctx.fillRect(px - Math.round(bw * 0.65), py - Math.round(bh * 0.35), Math.round(bw * 1.3), Math.round(bh * 0.7));
+          ctx.fillStyle = '#c084fc';
+          ctx.fillRect(px - Math.round(bw * 0.4), py - Math.round(bh * 0.55), Math.max(3, Math.round(bw * 0.8)), bh);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(px - Math.round(bw * 0.55), py - 1, Math.round(bw * 1.1), 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(px - 1, py - 2, 2, 4);
+        } else if (sId === 'phantom') {
+          // PHANTOM: Jilet gibi ince buz-mavi hayalet oku + iz
+          ctx.fillStyle = 'rgba(0, 229, 255, 0.42)';
+          ctx.fillRect(px - 1, py + Math.round(bh * 0.25), 2, Math.round(bh * 0.65));
+          ctx.fillStyle = '#00e5ff';
+          ctx.fillRect(px - Math.max(2, Math.round(bw * 0.38)), py - Math.round(bh * 0.58), Math.max(4, Math.round(bw * 0.76)), Math.round(bh * 0.95));
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(px - 1, py - Math.round(bh * 0.62), 2, Math.round(bh * 0.78));
+        } else if (sId === 'chrono') {
+          // CHRONO: Altin zaman mizragi (elmas uclu + kanatcikli)
+          ctx.fillStyle = '#d97706';
+          ctx.fillRect(px - Math.round(bw * 0.65), py - 1, Math.round(bw * 1.3), 3);
+          ctx.fillStyle = '#ffd700';
+          ctx.fillRect(px - Math.round(bw * 0.38), py - Math.round(bh * 0.58), Math.max(3, Math.round(bw * 0.76)), Math.round(bh * 1.05));
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(px - 1, py - Math.round(bh * 0.52), 2, Math.round(bh * 0.65));
+        } else if (sId === 'nexus') {
+          // NEXUS: Kizil-altin anka kanatli plazma oku
+          ctx.fillStyle = '#ff0055';
+          ctx.fillRect(px - Math.round(bw * 0.72), py, Math.round(bw * 1.44), 3);
+          ctx.fillRect(px - Math.round(bw * 0.42), py - Math.round(bh * 0.55), Math.max(3, Math.round(bw * 0.84)), bh);
+          ctx.fillStyle = '#ffbe0b';
+          ctx.fillRect(px - 2, py - Math.round(bh * 0.45), 4, Math.round(bh * 0.5));
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(px - 1, py - Math.round(bh * 0.5), 2, Math.round(bh * 0.35));
+        } else {
+          // CYBERPUNK: Keskin ikiz-kenarli siyan plazma kapsulu + enerji kuyrugu
+          ctx.fillStyle = 'rgba(0, 240, 255, 0.38)';
+          ctx.fillRect(px - 1, py + Math.round(bh * 0.3), 2, 5);
+          ctx.fillStyle = col;
+          ctx.fillRect(px - Math.round(bw * 0.55), py - Math.round(bh * 0.32), Math.round(bw * 1.1), Math.round(bh * 0.68));
+          ctx.fillRect(px - Math.max(2, Math.round(bw * 0.36)), py - Math.round(bh * 0.55), Math.max(4, Math.round(bw * 0.72)), bh);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(px - 1, py - Math.round(bh * 0.48), 2, Math.round(bh * 0.68));
+        }
       }
     }
 
@@ -27214,16 +27204,18 @@ class Game {
     sounds.playLaser();
 
     if (skinId === 'cyberpunk') {
-      // SİBERPUNK: Zaman Bükücü 6'lı Hiper Plazma Mızrağı (Hexa Chrono Spears)
-      this.slowMoTimer = Math.max(this.slowMoTimer || 0, 6);
+      // SİBERPUNK: 6'lı Hiper Plazma Mızrağı (slowMo kaldırıldı — Overdrive'da sıfır kasma)
       for (let angle of [-0.30, -0.18, -0.06, 0.06, 0.18, 0.30]) {
         this.spawnPlayerBullet({
           fromPlayer: true,
+          shipId: 'cyberpunk',
           x: this.player.x,
           y: this.player.y - 14,
           vx: Math.sin(angle) * 17,
           vy: -Math.cos(angle) * 17,
           damage: 22,
+          w: 6,
+          h: 22,
           radius: 5.5,
           color: '#00f0ff',
           isPiercing: true
@@ -27279,9 +27271,8 @@ class Game {
       }
       this.particles.spawnShockwave(this.player.x, this.player.y, '#05ffa1', 105);
     } else if (skinId === 'phantom') {
-      // HAYALET PLAZMA: 5'li Boyutlar Arası Kuantum Füzesi (Quantum Void Volley)
-      for (let m = -2; m <= 2; m++) {
-        sounds.playMissile();
+      // HAYALET PLAZMA: 5'li Boyutlar Arası Kuantum Füzesi (Füze havuzu tavanı 24)
+      for (let m = -2; m <= 2 && this.homingMissiles.length < 24; m++) {
         this.homingMissiles.push({
           x: this.player.x + m * 14,
           y: this.player.y - 8,
@@ -27297,39 +27288,41 @@ class Game {
           targetY: 0
         });
       }
-      this.particles.spawnShockwave(this.player.x, this.player.y, '#e0f7fa', 100);
+      sounds.playMissile();
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#e0f7fa', 95);
     } else if (skinId === 'vortex') {
-      // VORTEX NEBULA: Gravitasyonel Kozmik Çöküş & Karadelik Girdapları
+      // VORTEX NEBULA: Gravitasyonel Kozmik Çöküş & Karadelik Girdapları (max 4 aktif girdap)
       for (let ox of [-42, 42]) {
-        this.vortices.push({
-          x: this.player.x + ox,
-          y: this.player.y - 80,
-          timer: 135,
-          radius: 62
-        });
+        if (this.vortices.length < 4) {
+          this.vortices.push({
+            x: this.player.x + ox,
+            y: this.player.y - 80,
+            timer: 135,
+            radius: 62
+          });
+        }
       }
-      this.particles.spawnShockwave(this.player.x, this.player.y - 40, '#bf5af2', 120);
-      this.particles.spawnExplosion(this.player.x, this.player.y - 40, '#bf5af2', 14, 2.8);
+      this.particles.spawnShockwave(this.player.x, this.player.y - 40, '#bf5af2', 110);
     } else if (skinId === 'chrono') {
-      // CHRONO APEX: Krono Zaman Durdurma & 7'li Delici İğne
-      this.slowMoTimer = Math.max(this.slowMoTimer || 0, 34);
-      sounds.playLevelUp();
+      // CHRONO APEX: 7'li Altın Delici İğne (slowMo kaldırıldı — Overdrive'da sıfır kasma)
       for (let angle of [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36]) {
         this.spawnPlayerBullet({
           fromPlayer: true,
+          shipId: 'chrono',
           x: this.player.x,
           y: this.player.y - 18,
           vx: Math.sin(angle) * 20,
           vy: -Math.cos(angle) * 20,
           damage: 32,
+          w: 6,
+          h: 22,
           radius: 5.5,
           color: '#ffd700',
           isPiercing: true,
           isCrit: true
         });
       }
-      this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 125);
-      this.particles.spawnExplosion(this.player.x, this.player.y, '#ffd700', 14, 3);
+      this.particles.spawnShockwave(this.player.x, this.player.y, '#ffd700', 115);
     }
   }
 
@@ -27490,25 +27483,11 @@ class Game {
     }
     const r = this.player.visualRadius || 26;
 
-    // Dokunulmazlık (I-Frame / Shield-Gate / Son Nefes) Stepped Piksel Koruma Çerçevesi
+    // Dokunulmazlık (I-Frame / Shield-Gate / Son Nefes): Eski hitbox-kutusu kaldırıldı; sade retro titreşim efekti
     if (this.player.invulnerableTimer > 0 && !(this.deathPop > 0)) {
-      ctx.save();
-      const invPulse = 0.45 + 0.35 * Math.sin((this.frames || 0) * 0.55);
-      const isLastStand = this.player.lastStandUsed && this.player.hp <= 1;
-      const boxR = Math.round(r + 8);
-      const cut = 6;
-      ctx.fillStyle = isLastStand ? `rgba(255, 190, 11, ${invPulse})` : `rgba(0, 240, 255, ${invPulse})`;
-      // 4 Kenar Basamaklı Sekizgen Piksel Kalkan Çerçevesi (Sıfır Arc)
-      ctx.fillRect(-boxR + cut, -boxR, (boxR - cut) * 2, 2);
-      ctx.fillRect(-boxR + cut, boxR - 2, (boxR - cut) * 2, 2);
-      ctx.fillRect(-boxR, -boxR + cut, 2, (boxR - cut) * 2);
-      ctx.fillRect(boxR - 2, -boxR + cut, 2, (boxR - cut) * 2);
-      // 4 Köşe Basamak Pikseli
-      ctx.fillRect(-boxR + 2, -boxR + 2, 4, 2);
-      ctx.fillRect(boxR - 6, -boxR + 2, 4, 2);
-      ctx.fillRect(-boxR + 2, boxR - 4, 4, 2);
-      ctx.fillRect(boxR - 6, boxR - 4, 4, 2);
-      ctx.restore();
+      if (Math.floor((this.frames || 0) / 3) % 2 === 0) {
+        ctx.globalAlpha = 0.62;
+      }
     }
 
     // Kostüm Renkleri & Hangar ile %100 Birebir Piksel Gemi Sprite Mimarisi
@@ -27619,6 +27598,36 @@ class Game {
       }
     }
 
+    // Kısa Süreli Namlu Işın Oluşma & Ateşleme Efekti (Her atışta gemi namlusundan çıkan keskin piksel deşarjı)
+    if (this.player.muzzleFlashes && this.player.muzzleFlashes.length > 0) {
+      for (let mfIdx = this.player.muzzleFlashes.length - 1; mfIdx >= 0; mfIdx--) {
+        const mf = this.player.muzzleFlashes[mfIdx];
+        const prog = Math.max(0, mf.life / Math.max(1, mf.maxLife));
+        const mx = Math.round(mf.ox || 0);
+        const my = Math.round(-r * 0.96 + (mf.oy || 0));
+        const beamH = Math.round((mf.isHeavy ? 18 : 11) * prog);
+        const beamW = mf.isHeavy ? 6 : 4;
+        const flareW = Math.round((mf.isHeavy ? 12 : 8) * prog);
+
+        ctx.save();
+        ctx.globalAlpha = Math.min(0.95, prog * 1.15);
+        // Dış enerji oluşum kılıfı
+        ctx.fillStyle = mf.color || skin.primary || '#00f0ff';
+        ctx.fillRect(mx - Math.round(beamW / 2), my - beamH, beamW, beamH + 3);
+        ctx.fillRect(mx - Math.round(flareW / 2), my - 2, flareW, 3);
+        // İç parlak beyaz çekirdek kıvılcımı
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(mx - 1, my - Math.round(beamH * 0.72), 2, Math.max(2, Math.round(beamH * 0.72) + 1));
+        ctx.fillRect(mx - Math.max(2, Math.round(flareW * 0.3)), my - 1, Math.max(4, Math.round(flareW * 0.6)), 2);
+        ctx.restore();
+
+        mf.life -= 1;
+        if (mf.life <= 0) {
+          this.player.muzzleFlashes.splice(mfIdx, 1);
+        }
+      }
+    }
+
     // Ön Hat (Ağır Balyoz) kompakt namlu odak göstergesi
     if (zone === 'front') {
       const rPulse = 0.55 + Math.sin((this.frames || 0) * 0.25) * 0.35;
@@ -27627,25 +27636,6 @@ class Game {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(-1, Math.round(-r * 1.28), 2, 2);
     }
-    ctx.restore();
-
-    // === MİMARİ MİKRO-KAÇINMA ÇEKİRDEK NOKTASI (HITBOX CORE DOT) ===
-    // Yoğun mermi cehennemi ve micro-dodging anlarında oyuncunun gerçek merkezini net gösteren parlak çekirdek (0 shadowBlur, 60fps)
-    ctx.save();
-    ctx.fillStyle = 'rgba(0, 240, 255, 0.35)';
-    ctx.beginPath();
-    ctx.arc(0, 0, 6.0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#00f0ff';
-    ctx.beginPath();
-    ctx.arc(0, 0, 4.0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(0, 0, 2.0, 0, Math.PI * 2);
-    ctx.fill();
     ctx.restore();
 
     ctx.restore();
