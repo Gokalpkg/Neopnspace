@@ -67,7 +67,7 @@ Kannst du allein gegen endlose Alien-Schwärme im tiefen Weltraum überleben?
 
 Neon Space Survivor verbindet Retro-Neon-Grafik, packende Roguelite-Action und süchtig machendes Bullet-Heaven-Gameplay!
 
-🚀 FEATURES:
+FEATURES:
 ★ Ein-Finger-Steuerung: Steuere dein Schiff intuitiv mit automatischem Feuer und präzisem Ausweichen.
 ★ 10 Waffen-Evolutionen: Kombiniere Laser, Raketen, Tesla-Spulen und Drohnen zu gewaltigen Superwaffen.
 ★ Dauerhafte Upgrades: Sammle Kristalle und verbessere Panzerung, Schild, Schaden und Magnetkraft.
@@ -91,7 +91,7 @@ Pourrez-vous survivre seul face à des milliers d'ennemis dans l'espace profond 
 
 Neon Space Survivor allie esthétique néon rétro, action roguelite intense et gameplay bullet-heaven addictif !
 
-🚀 POINTS FORTS :
+POINTS FORTS :
 ★ Contrôle à un doigt : Pilotez avec fluidité grâce au tir automatique et aux esquives précises.
 ★ 10 Évolutions d'armes : Combinez lasers, missiles, bobines Tesla et drones pour débloquer des super-armes.
 ★ Progression permanente : Utilisez vos cristaux pour renforcer coque, bouclier, dégâts et aimant.
@@ -115,7 +115,7 @@ Neon Space Survivor allie esthétique néon rétro, action roguelite intense et 
 
 Neon Space Survivorは、鮮やかなレトロネオン演出と爽快な弾幕サバイバー（ローグライト）を融合した宇宙シューティングゲームです。
 
-🚀 主な特徴：
+主な特徴：
 ★ 片手カンタン操作：オート射撃＆直感的なドラッグ操作で、弾幕を華麗に回避。
 ★ 10種類の武器進化：レーザー、ミサイル、テスラ、ドローンを組み合わせて最強の超兵器へ進化。
 ★ 永続アップグレード：集めたクリスタルで装甲・シールド・火力・マグネットを恒久強化。
@@ -139,7 +139,7 @@ Neon Space Survivorは、鮮やかなレトロネオン演出と爽快な弾幕�
 
 《Neon Space Survivor》将复古霓虹视觉、爽快割草弹幕（Bullet Heaven）与深度肉鸽构筑完美结合！
 
-🚀 核心特色：
+核心特色：
 ★ 单指丝滑操控：自动射击搭配精准闪避，随时随地单手爽玩。
 ★ 10种超级武器进化：自由组合激光、追踪导弹、特斯拉电弧与无人机，解锁毁灭级进化武器。
 ★ 永久科技成长：每局收集水晶，永久强化装甲、护盾、攻击力与磁力吸附。
