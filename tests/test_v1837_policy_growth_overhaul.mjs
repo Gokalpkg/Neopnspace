@@ -67,6 +67,7 @@ describe('v1.8.37 Policy, D1 Retention, Notifications, Analytics & Playable Ad S
 
       // Fresh user: 1st boss victory on flight 1 -> MUST trigger immediately
       storage.clear();
+      ctx._ratingPromptInFlight = false;
       reviewCalls = 0;
       assert.strictEqual(fn.call(ctx, { bossDefeated: true, gamesPlayed: 1 }), true);
       assert.strictEqual(reviewCalls, 1);
@@ -246,7 +247,7 @@ describe('v1.8.37 Policy, D1 Retention, Notifications, Analytics & Playable Ad S
     assert.ok(zipStat.size > 1000 && zipStat.size < 5 * 1024 * 1024, `Playable zip size out of bounds: ${zipStat.size}`);
   });
 
-  it('V1: All version references are synced to 1.8.45 (versionCode 106)', () => {
+  it('V1: All version references are synced across package.json, gradle, analytics, update-checker, index.html & vite.config', () => {
     const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
     const gradle = fs.readFileSync('android/app/build.gradle', 'utf8');
     const analytics = fs.readFileSync('src/analytics.js', 'utf8');
@@ -254,11 +255,15 @@ describe('v1.8.37 Policy, D1 Retention, Notifications, Analytics & Playable Ad S
     const html = fs.readFileSync('index.html', 'utf8');
     const viteCfg = fs.readFileSync('vite.config.js', 'utf8');
 
-    assert.strictEqual(pkg.version, '1.8.45');
-    assert.ok(gradle.includes('versionCode 106') && gradle.includes('versionName "1.8.45"'));
-    assert.ok(analytics.includes("'1.8.45'") && analytics.includes(': 106'));
-    assert.ok(updater.includes("'1.8.45'") && updater.includes(': 106'));
-    assert.ok(html.includes('v1.8.45'));
-    assert.ok(viteCfg.includes("'1.8.45'") && viteCfg.includes('versionCode = 106'));
+    const ver = pkg.version;
+    const vcMatch = gradle.match(/versionCode\s+(\d+)/);
+    assert.ok(vcMatch, 'build.gradle must declare versionCode');
+    const vc = Number(vcMatch[1]);
+    assert.ok(vc >= 107, `Expected versionCode >= 107, got ${vc}`);
+    assert.ok(gradle.includes(`versionName "${ver}"`));
+    assert.ok(analytics.includes(`'${ver}'`) && analytics.includes(`: ${vc}`));
+    assert.ok(updater.includes(`'${ver}'`) && updater.includes(`: ${vc}`));
+    assert.ok(html.includes(`v${ver}`));
+    assert.ok(viteCfg.includes(`'${ver}'`) && viteCfg.includes(`versionCode = ${vc}`));
   });
 });

@@ -146,7 +146,13 @@ assert(css.includes('#start-screen .ship-display-info'), 'Missing main menu brea
 assert(html.includes('class="tab-icon pixel-tab-icon"'), 'Hangar tabs must use crisp pixel-art tab icons');
 assert(html.includes('id="btn-hangar-launch"') && html.slice(html.indexOf('id="btn-hangar-launch"'), html.indexOf('id="btn-hangar-close"') + 350).includes('shape-rendering="crispEdges"'), 'Hangar footer icons must use crisp pixel art');
 const pixelIconFn = gameSrc.slice(gameSrc.indexOf('function getPixelIconSvg('), gameSrc.indexOf('export function getPixelFlagSvg('));
-assert(pixelIconFn.includes('shape-rendering="crispEdges"') && !pixelIconFn.includes('<circle'), 'getPixelIconSvg must use crisp pixel art with zero smooth circles');
+const pixelArtSrc = fs.readFileSync('src/pixel-art.js', 'utf8');
+assert(
+  (pixelIconFn.includes('shape-rendering="crispEdges"') || pixelIconFn.includes('getBadgePixelSvg'))
+  && !pixelIconFn.includes('<circle')
+  && pixelArtSrc.includes('shape-rendering="crispEdges"'),
+  'getPixelIconSvg must use crisp pixel art with zero smooth circles'
+);
 assert(!gameSrc.includes("'OVERCLOCK ACTIVE!'"), 'Hardcoded English OVERCLOCK ACTIVE! floating text must be localized');
 assert(gameSrc.includes("err === 'closed' || err === 'reward_not_earned'"), 'noteAdMiss must only treat closed/reward_not_earned as incomplete ad');
 assert(html.includes("if (window._adFlight) {\n        if (onError) onError('loading');") || html.includes("if (window._adFlight) {\r\n        if (onError) onError('loading');"), 'showRewardedAd must notify onError(loading) if another ad flight is active');

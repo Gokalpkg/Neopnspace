@@ -1,5 +1,9 @@
 // === NEON SPACE SURVIVOR - ÇOKLU DİL / LOCALIZATION (i18n) SİSTEMİ ===
 import { CATALOG } from './catalog-i18n.js';
+import { I18N_ES_EXTRA } from './i18n-es.js';
+import { I18N_PT_EXTRA } from './i18n-pt.js';
+import { I18N_KO_EXTRA } from './i18n-ko.js';
+import { I18N_RU_EXTRA } from './i18n-ru.js';
 
 export const SUPPORTED_LANGUAGES = [
   { code: 'en-GB', name: 'English', short: 'EN', flag: 'EN' },
@@ -6726,10 +6730,17 @@ for (const [lang, patchDict] of Object.entries(V1847_GLOBAL_I18N)) {
   }
 }
 
-// Construct full-parity dictionaries for the 4 new global languages (es-ES, pt-BR, ko-KR, ru-RU)
+// Construct full-parity native dictionaries for the 4 new global languages (es-ES, pt-BR, ko-KR, ru-RU)
+const FULL_EXTRA_BY_LANG = {
+  'es-ES': I18N_ES_EXTRA,
+  'pt-BR': I18N_PT_EXTRA,
+  'ko-KR': I18N_KO_EXTRA,
+  'ru-RU': I18N_RU_EXTRA
+};
 for (const newLang of ['es-ES', 'pt-BR', 'ko-KR', 'ru-RU']) {
   TRANSLATIONS[newLang] = {
     ...TRANSLATIONS['en-GB'],
+    ...(FULL_EXTRA_BY_LANG[newLang] || {}),
     ...(V1847_GLOBAL_I18N[newLang] || {})
   };
 }

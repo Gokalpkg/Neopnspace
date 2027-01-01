@@ -13693,6 +13693,7 @@ class Game {
       this.screenShake = Math.max(this.screenShake || 0, 5);
       this.particles.spawnShockwave(vx, vy, '#c084fc', 160);
       this.particles.spawnShockwave(this.player.x, this.player.y, '#00f0ff', 130);
+      if (typeof this.triggerRadioCallout === 'function') this.triggerRadioCallout('singularity_active');
     }
 
     this.updateHUD();
@@ -14076,6 +14077,8 @@ class Game {
     this.player.emergencyPlatingHp = 0;
     this.player.dronePhalanxCounter = 0;
     this.radioBannerTimer = 0;
+    this._radioCooldowns = {};
+    this._lastRadioAnyAt = 0;
     const radioBannerEl = document.getElementById('radio-transmission-banner');
     if (radioBannerEl) radioBannerEl.classList.add('hidden');
 
@@ -18436,6 +18439,8 @@ class Game {
     this.isCriticalBreach = false;
     this.breachPulseTimer = 0;
     this.radioBannerTimer = 0;
+    this._radioCooldowns = {};
+    this._lastRadioAnyAt = 0;
     const radioBannerEl = document.getElementById('radio-transmission-banner');
     if (radioBannerEl) radioBannerEl.classList.add('hidden');
     if (this.isTestFlight) {
