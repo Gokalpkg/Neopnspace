@@ -298,8 +298,11 @@ html, body {
 .hud-center-badges {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 2px;
+  justify-content: center;
+  flex-wrap: wrap;
+  max-width: min(220px, 54vw);
+  gap: 3px 5px;
+  margin-top: 3px;
 }
 
 .score-tracker-wrap {
@@ -364,16 +367,22 @@ html, body {
 }
 
 .overload-hud-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-family: var(--font-display);
-  background: rgba(255, 61, 0, 0.25);
-  border: 1px solid #ff3d00;
-  color: #ff6e40;
-  font-size: 9px;
-  font-weight: 900;
-  padding: 1px 6px;
-  border-radius: 4px;
-  text-shadow: 0 0 6px #ff3d00;
-  letter-spacing: 0.8px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.88), rgba(67, 20, 7, 0.78));
+  border: 1px solid rgba(255, 190, 11, 0.65);
+  box-shadow: 0 0 8px rgba(255, 85, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #fde68a;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
   white-space: nowrap;
 }
 

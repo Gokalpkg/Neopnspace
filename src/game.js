@@ -18,7 +18,7 @@ import { EventBus } from './events.js';
 import { ChestVfxController, LegendaryChestOverlay, CHEST_TIERS } from './chest-vfx-controller.js';
 import { notifications } from './notifications.js';
 import { initLeaderboard, submitScoreToFirestore, fetchTopScoresFromFirestore, updatePlayerProfileInFirestore, PGS_CONFIG, getPlayerUid, unlockPlayGamesAchievement, incrementPlayGamesAchievement, showPlayGamesAchievements, submitPlayGamesScore, showPlayGamesLeaderboard, isPlayGamesAvailable, autoSaveBackupToCloud, autoRestoreBackupFromCloud, inferDefaultCountry, sanitizeCallsign, getCurrentSeasonId, getSeasonCountdownInfo } from './leaderboard.js';
-import { getUpgradePixelSvg, getDronePixelSvg, getTrailPixelSvg, getBoosterPixelSvg, getAugmentSlotPixelSvg, getUiPixelIconSvg } from './pixel-art.js';
+import { getUpgradePixelSvg, getDronePixelSvg, getTrailPixelSvg, getBoosterPixelSvg, getAugmentSlotPixelSvg, getUiPixelIconSvg, getBadgePixelSvg } from './pixel-art.js';
 import { NativePurchases, PURCHASE_TYPE } from '@capgo/native-purchases';
 import { checkAppUpdate, showUpdateModal } from './update-checker.js';
 
@@ -616,36 +616,7 @@ const SECTORS = {
 // === OYUN DURUMU ===
 // === RETRO 8-BİT PİKSEL SVG İKON MOTORU ===
 function getPixelIconSvg(name, size = 'sm') {
-  const sClass = 'pixel-icon pixel-icon-' + size;
-  const P = 'class="' + sClass + '" viewBox="0 0 12 12" shape-rendering="crispEdges"';
-  const icons = {
-    crystal: '<svg ' + P + '><path d="M4 1h4v2H4zM2 3h8v2H2zM1 5h10v2H1zM2 7h8v2H2zM3 9h6v1H3zM4 10h4v1H4zM5 11h2v1H5z" fill="#00f0ff"/><rect x="4" y="3" width="2" height="2" fill="#fff"/></svg>',
-    energy: '<svg ' + P + '><path d="M6 0h4v3H6zM4 3h5v2H4zM2 5h6v2H2zM1 7h5v2H1zM3 9h2v1H3zM4 10h1v2H4z" fill="#ffbe0b"/></svg>',
-    target: '<svg ' + P + '><path d="M5 0h2v2H5zM5 10h2v2H5zM0 5h2v2H0zM10 5h2v2h-2zM3 3h6v1H3zM3 8h6v1H3zM3 4h1v4H3zM8 4h1v4H8zM5 5h2v2H5z" fill="#ff0055"/></svg>',
-    shield: '<svg ' + P + '><path d="M2 1h8v2H2zM1 3h10v4H1zM2 7h8v2H2zM3 9h6v1H3zM4 10h4v1H4zM5 11h2v1H5z" fill="#00f0ff"/><path d="M3 3h6v4H3z" fill="#0077ff"/></svg>',
-    speed: '<svg ' + P + '><path d="M0 4h7v1H0zM2 6h8v1H2zM0 8h6v1H0zM8 3h4v1H8zM9 5h3v2H9zM7 7h3v1H7z" fill="#05ffa1"/></svg>',
-    magnet: '<svg ' + P + '><path d="M1 1h4v4H1z" fill="#ff0055"/><path d="M7 1h4v4H7z" fill="#0077ff"/><path d="M1 5h4v3H1zM7 5h4v3H7zM2 8h8v2H2zM3 10h6v2H3z" fill="#94a3b8"/><rect x="2" y="2" width="2" height="1" fill="#fff"/><rect x="8" y="2" width="2" height="1" fill="#fff"/></svg>',
-    dice: '<svg ' + P + '><path d="M1 1h10v10H1z" fill="#1e1e38"/><rect x="2" y="2" width="8" height="8" fill="#2d2d5a"/><rect x="3" y="3" width="2" height="2" fill="#00f0ff"/><rect x="7" y="7" width="2" height="2" fill="#00f0ff"/><rect x="5" y="5" width="2" height="2" fill="#ff0055"/></svg>',
-    fire: '<svg ' + P + '><rect x="5" y="1" width="2" height="2" fill="#ff3d00"/><rect x="4" y="3" width="4" height="2" fill="#ff3d00"/><rect x="2" y="5" width="8" height="4" fill="#ff3d00"/><rect x="3" y="9" width="6" height="2" fill="#ff3d00"/><rect x="4" y="6" width="4" height="3" fill="#ffbe0b"/><rect x="5" y="8" width="2" height="2" fill="#ffffff"/></svg>',
-    skull: '<svg ' + P + '><path d="M3 1h6v2H3zM2 3h8v4H2zM1 7h10v2H1zM3 9h6v1H3zM4 10h4v2H4z" fill="#ff0055"/><rect x="3" y="4" width="2" height="2" fill="#000"/><rect x="7" y="4" width="2" height="2" fill="#000"/></svg>',
-    bomb: '<svg ' + P + '><rect x="6" y="1" width="2" height="2" fill="#ffbe0b"/><rect x="8" y="0" width="2" height="1" fill="#ffffff"/><rect x="4" y="3" width="4" height="1" fill="#334155"/><rect x="2" y="4" width="8" height="6" fill="#1e293b"/><rect x="3" y="10" width="6" height="1" fill="#1e293b"/><rect x="4" y="5" width="2" height="2" fill="#ffffff"/></svg>',
-    gift: '<svg ' + P + '><path d="M1 3h10v3H1z" fill="#e11d48"/><path d="M2 6h8v6H2z" fill="#be123c"/><rect x="5" y="3" width="2" height="9" fill="#fbbf24"/><path d="M3 1h3v2H3zM6 1h3v2H6z" fill="#f59e0b"/></svg>',
-    crown: '<svg ' + P + '><rect x="1" y="3" width="2" height="5" fill="#ffd700"/><rect x="5" y="2" width="2" height="6" fill="#ffd700"/><rect x="9" y="3" width="2" height="5" fill="#ffd700"/><rect x="1" y="6" width="10" height="3" fill="#ffd700"/><rect x="2" y="9" width="8" height="2" fill="#f59e0b"/><rect x="5" y="4" width="2" height="2" fill="#ffffff"/></svg>',
-    sword: '<svg ' + P + '><path d="M9 1h2v2H9zM7 3h2v2H7zM5 5h2v2H5zM3 7h2v2H3zM1 10h2v2H1zM0 11h1v1H0zM4 8h1v1H4zM2 6h1v1H2z" fill="#00f0ff"/><path d="M2 9h2v1H2zM3 8h1v2H3z" fill="#e11d48"/></svg>',
-    ship: '<svg ' + P + '><path d="M5 1h2v2H5zM4 3h4v3H4zM3 6h6v3H3zM1 8h10v2H1zM0 10h3v2H0zM9 10h3v2H9z" fill="#00f0ff"/></svg>',
-    pilot: '<svg ' + P + '><path d="M3 2h6v2H3zM2 4h8v4H2zM3 8h6v2H3z" fill="#38bdf8"/><rect x="4" y="4" width="4" height="2" fill="#0369a1"/></svg>',
-    hull: '<svg ' + P + '><path d="M2 1h8v2H2zM1 3h10v5H1zM2 8h8v2H2zM4 10h4v2H4z" fill="#05ffa1"/><rect x="4" y="4" width="4" height="3" fill="#ffffff"/></svg>',
-    freeze: '<svg ' + P + '><path d="M5 0h2v12H5zM0 5h12v2H0zM2 2h2v2H2zM8 2h2v2H8zM2 8h2v2H2zM8 8h2v2H8z" fill="#00f0ff"/></svg>',
-    lock: '<svg ' + P + '><rect x="3" y="1" width="6" height="1" fill="#ff4d4d"/><rect x="3" y="2" width="1" height="3" fill="#ff4d4d"/><rect x="8" y="2" width="1" height="3" fill="#ff4d4d"/><rect x="2" y="5" width="8" height="6" fill="#ff4d4d"/><rect x="5" y="7" width="2" height="2" fill="#030816"/></svg>',
-    check: '<svg ' + P + '><rect x="1" y="6" width="2" height="2" fill="#05ffa1"/><rect x="3" y="8" width="2" height="2" fill="#05ffa1"/><rect x="5" y="6" width="2" height="2" fill="#05ffa1"/><rect x="7" y="4" width="2" height="2" fill="#05ffa1"/><rect x="9" y="2" width="2" height="2" fill="#05ffa1"/></svg>',
-    coin: '<svg ' + P + '><rect x="3" y="1" width="6" height="10" fill="#ffbe0b"/><rect x="1" y="3" width="10" height="6" fill="#ffbe0b"/><rect x="3" y="2" width="6" height="8" fill="#f59e0b"/><rect x="5" y="3" width="2" height="6" fill="#ffffff"/></svg>',
-    trophy: '<svg ' + P + '><path d="M2 1h8v2H2zM1 3h10v3H9v2H7v1h2v1H3v-1h2V9H3V6H1z" fill="#ffd700"/><rect x="4" y="3" width="4" height="3" fill="#ffe600"/><rect x="0" y="3" width="1" height="2" fill="#ffd700"/><rect x="11" y="3" width="1" height="2" fill="#ffd700"/></svg>',
-    chart: '<svg ' + P + '><rect x="1" y="7" width="2" height="4" fill="#00f0ff"/><rect x="5" y="4" width="2" height="7" fill="#05ffa1"/><rect x="9" y="1" width="2" height="10" fill="#ffd700"/><rect x="0" y="11" width="12" height="1" fill="#64748b"/></svg>',
-    medal_gold: '<svg ' + P + '><rect x="4" y="0" width="4" height="3" fill="#3b82f6"/><rect x="3" y="3" width="6" height="8" fill="#ffd700"/><rect x="2" y="4" width="8" height="6" fill="#ffd700"/><rect x="3" y="4" width="6" height="6" fill="#f59e0b"/><rect x="5" y="5" width="2" height="4" fill="#ffffff"/></svg>',
-    medal_silver: '<svg ' + P + '><rect x="4" y="0" width="4" height="3" fill="#3b82f6"/><rect x="3" y="3" width="6" height="8" fill="#cbd5e1"/><rect x="2" y="4" width="8" height="6" fill="#cbd5e1"/><rect x="3" y="4" width="6" height="6" fill="#94a3b8"/><rect x="5" y="5" width="2" height="4" fill="#ffffff"/></svg>',
-    medal_bronze: '<svg ' + P + '><rect x="4" y="0" width="4" height="3" fill="#3b82f6"/><rect x="3" y="3" width="6" height="8" fill="#cd7f32"/><rect x="2" y="4" width="8" height="6" fill="#cd7f32"/><rect x="3" y="4" width="6" height="6" fill="#b45309"/><rect x="5" y="5" width="2" height="4" fill="#ffffff"/></svg>'
-  };
-  return icons[name] || '';
+  return getBadgePixelSvg(name, size) || '';
 }
 
 export function getPixelFlagSvg(code = 'GLB') {
@@ -2864,6 +2835,8 @@ class Game {
     if (btnPause) {
       btnPause.addEventListener('click', (e) => {
         e.stopPropagation();
+        sounds.init();
+        if (sounds.playPause) sounds.playPause(true);
         this.pauseGame();
       });
     }
@@ -2871,6 +2844,7 @@ class Game {
     if (btnResume) {
       btnResume.addEventListener('click', () => {
         this.resumeGame();
+        if (sounds.playPause) sounds.playPause(false);
       });
     }
 
@@ -2942,6 +2916,7 @@ class Game {
 
     if (btnMerchantClose) {
       btnMerchantClose.addEventListener('click', () => {
+        if (sounds.playUiBack) sounds.playUiBack();
         this.closeMerchant();
       });
     }
@@ -2974,6 +2949,9 @@ class Game {
 
     if (btnQuitMenu) {
       btnQuitMenu.addEventListener('click', () => {
+        sounds.init();
+        if (sounds.resumeAudio) sounds.resumeAudio();
+        if (sounds.playExit) sounds.playExit();
         if (this.isTestFlight) {
           this.endShipTestFlight();
           return;
@@ -3719,7 +3697,7 @@ class Game {
     this.state = 'PAUSED';
     this.releaseWakeLock();
     try { history.pushState({ modal: 'pause' }, ''); } catch(e) {}
-    if (sounds.pauseAudio) sounds.pauseAudio();
+    if (sounds.pauseAudio) sounds.pauseAudio({ deferSuspendMs: 160 });
     else sounds.stopBGM();
     if (sounds.setPauseFilter) sounds.setPauseFilter(true);
     if (this.cancelDrag) this.cancelDrag();
@@ -9749,6 +9727,7 @@ class Game {
     this.renderVictoryDebriefSummary(completedLevel, rewardCrystals);
 
     // Bildirim motorunu hazırla (1. uçuş zaferi dahil; cold-boot'ta asla istemez)
+    let notifPermPromise = Promise.resolve();
     try {
       const flightsCount = Math.max(
         (this.pilotStats && this.pilotStats.totalFlights) || 0,
@@ -9758,17 +9737,22 @@ class Game {
       if (parseInt(localStorage.getItem('neon_games_played') || '0', 10) < flightsCount) {
         localStorage.setItem('neon_games_played', String(flightsCount));
       }
-      notifications.requestPermissionAfterFlight(flightsCount);
+      notifPermPromise = Promise.resolve(notifications.requestPermissionAfterFlight(flightsCount)).catch(() => {});
       notifications.scheduleRetentionNotifications();
     } catch (e) {}
 
-    // Google Play In-App Review: 1. Boss galibiyeti veya 3. uçuş sonrası doğrudan ve ödülsüz çağır
+    // Google Play In-App Review: bildirim izni diyalogu kapandıktan sonra kısa gecikmeyle çağır (çakışma önlemi)
     try {
       const flightsCount = (this.pilotStats && this.pilotStats.totalFlights)
         || parseInt(localStorage.getItem('neon_games_played') || '0', 10);
-      this.checkRatingPrompt({
+      const reviewPayload = {
         bossDefeated: (this.bossesDefeated || 0) >= 1,
         gamesPlayed: flightsCount
+      };
+      notifPermPromise.finally(() => {
+        setTimeout(() => {
+          try { this.checkRatingPrompt(reviewPayload); } catch (e) {}
+        }, 1200);
       });
     } catch (e) {}
 
@@ -11283,7 +11267,14 @@ class Game {
   }
 
   checkRatingPrompt(options = {}) {
-    if (localStorage.getItem('neon_rating_prompted') === '1') return false;
+    if (this._ratingPromptInFlight) return false;
+
+    const COOLDOWN_MS = 72 * 60 * 60 * 1000; // 72h cooldown instead of permanent one-shot lockout
+    const nowMs = Date.now();
+    const lastPromptMs = parseInt(localStorage.getItem('neon_rating_last_prompt_ms') || '0', 10);
+    if (Number.isFinite(lastPromptMs) && lastPromptMs > 0 && nowMs >= lastPromptMs && (nowMs - lastPromptMs) < COOLDOWN_MS) {
+      return false;
+    }
 
     const bossDefeated = Boolean(
       (options && typeof options === 'object' ? options.bossDefeated : false)
@@ -11305,11 +11296,19 @@ class Game {
     const inAppReview = (typeof window !== 'undefined') && window.Capacitor?.Plugins?.InAppReview;
     if (!inAppReview || typeof inAppReview.requestReview !== 'function') return false;
 
-    localStorage.setItem('neon_rating_prompted', '1');
+    this._ratingPromptInFlight = true;
     try {
-      Promise.resolve(inAppReview.requestReview()).catch(() => {});
+      Promise.resolve(inAppReview.requestReview())
+        .then(() => {
+          localStorage.setItem('neon_rating_last_prompt_ms', String(Date.now()));
+        })
+        .catch(() => {})
+        .finally(() => {
+          this._ratingPromptInFlight = false;
+        });
       return true;
     } catch (e) {
+      this._ratingPromptInFlight = false;
       return false;
     }
   }
@@ -14412,6 +14411,7 @@ class Game {
 
     if (bossWarningOverlay) bossWarningOverlay.classList.add('hidden');
     this.bossWarningTimer = 0;
+    this._directorPauseTimer = 0;
     this.player.evolutions = {
       vortexLaser: false,
       clusterMissiles: false,
@@ -18583,6 +18583,7 @@ class Game {
     this.modalTransition = null;
     this.resumeRampTimer = 0;
     this.state = 'GAME_OVER';
+    if (sounds.playGameOver) sounds.playGameOver();
     const killerSource = this.lastDamageSource || this.lastKillerType || 'hazard';
     this.lastKillerType = killerSource;
     analytics.logGameOver(this.currentMode, this.player ? this.player.score : 0, this.gameTime || 0, this.wave || 1, killerSource);
@@ -18617,14 +18618,20 @@ class Game {
     this.syncSubmitCurrentScores();
     const gamesPlayed = parseInt(localStorage.getItem('neon_games_played') || '0', 10) + 1;
     localStorage.setItem('neon_games_played', gamesPlayed.toString());
+    let notifPermPromise = Promise.resolve();
     try {
-      notifications.requestPermissionAfterFlight(gamesPlayed);
+      notifPermPromise = Promise.resolve(notifications.requestPermissionAfterFlight(gamesPlayed)).catch(() => {});
       notifications.scheduleRetentionNotifications();
     } catch (e) {}
     try {
-      this.checkRatingPrompt({
+      const reviewPayload = {
         bossDefeated: (this.bossesDefeated || 0) >= 1,
         gamesPlayed
+      };
+      notifPermPromise.finally(() => {
+        setTimeout(() => {
+          try { this.checkRatingPrompt(reviewPayload); } catch (e) {}
+        }, 1200);
       });
     } catch (e) {}
     this.noteQuietRunForAdGap();
@@ -19254,8 +19261,9 @@ class Game {
         if (this.player.magneticOverdriveTimer >= 720) {
           this.player.magneticOverdriveTimer = 0;
           this.player.vacuumTimer = Math.max(this.player.vacuumTimer || 0, 120);
-          this.particles.spawnShockwave(this.player.x, this.player.y, '#38bdf8', 260);
-          sounds.playPowerup();
+          this.particles.spawnShockwave(this.player.x, this.player.y, '#c084fc', 260);
+          if (sounds.playMagneticOverdrive) sounds.playMagneticOverdrive();
+          else sounds.playPowerup();
         }
       }
       // 3. Yörünge Savunma Uydusu (Orbital Familiar: mermileri saptırır)
@@ -19999,7 +20007,7 @@ class Game {
     // Düşman Doğuşu
     this.spawnEnemies(dt);
 
-    // Düşmanları Güncelle & Çarpışma Kontrolleri
+    // Düşmanları Güncelle & Çarpışma Kontrolleri (ayrıştırma updateEnemies içinde tek sefer çalışır)
     this.updateEnemies(dt);
 
     // Arena Etkileşimli Objeleri (Kırmızı Plazma Varilleri & Mıknatıs Vakum Küreleri)
@@ -22154,6 +22162,14 @@ class Game {
         interval = Math.max(interval, 42);
       }
 
+      // === MATHEMATICAL WAVE DIRECTOR: Rhythm (Build -> Peak -> Breather), Unified Threat Budget & Escape Lane ===
+      const dirState = this.getDirectorPacingState(this.gameTime);
+      const threatInfo = this.getActiveThreatMetrics();
+      if (this._directorPauseTimer > 0) {
+        this._directorPauseTimer = Math.max(0, this._directorPauseTimer - dt);
+      }
+      interval = Math.max(14, Math.round(interval * dirState.intervalMult));
+
       let maxStormEnemies = stormPacing.maxEnemies;
       if (this.activeMutator && this.activeMutator.meteorRate) {
         maxStormEnemies = Math.round(maxStormEnemies * 1.5);
@@ -22162,13 +22178,15 @@ class Game {
       // Fırtına modunda da Düşman Öncü Filosu baskını (Her 45 saniyede bir gerçek filo mücadelesi, boss uyarısına yakınken çıkmaz)
       if (!this.stormBossWarningTriggered && (this.nextStormBossTime - this.gameTime) > 10 && this.gameTime >= (this.nextStormFleetTime || 28)) {
         this.nextStormFleetTime = this.gameTime + 45;
+        this._directorPauseTimer = Math.max(this._directorPauseTimer || 0, 120);
         this.spawnEnemyVanguardFleet(diffScale * bossPlayerPowerScale, speedMult);
       }
 
       // Fırtına Modu Dinamik Dopamin Döngüsü: Kozmik Sürü + Altın Damarı + Mor Domino Taşı + Kaçan Altın Kargo Dronu
       if (!this.stormBossWarningTriggered && !this.currentBoss) {
-        if (this.gameTime >= (this.nextStormSwarmTime || HORDE_WAVE_CONFIG.intervalMin)) {
+        if (this.gameTime >= (this.nextStormSwarmTime || HORDE_WAVE_CONFIG.intervalMin) && threatInfo.activeSwarmers < threatInfo.maxSwarmers) {
           this.nextStormSwarmTime = this.gameTime + HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
+          this._directorPauseTimer = Math.max(this._directorPauseTimer || 0, 90);
           this.spawnCosmicSwarmBurst();
         }
         this.maybeSpawnArenaObjects();
@@ -22184,13 +22202,13 @@ class Game {
           this.nextStormDominoTime = this.gameTime + 65 + Math.random() * 20;
           const hasPurple = this.enemies.some(e => e && !e.toRemove && e.hp > 0 && e.type === 'asteroid_purple');
           if (!hasPurple) {
-            const dx = 45 + Math.random() * (this.width - 90);
+            const dx = this.pickFairSpawnX(48);
             this.enemies.push(new Enemy(dx, -30, 'asteroid_purple', Math.max(0.8, diffScale * 0.75), speedMult * 0.92));
           }
         }
         if (this.gameTime >= (this.nextStormCargoTime || 34)) {
           this.nextStormCargoTime = this.gameTime + 36 + Math.random() * 8;
-          const spawnX = 45 + Math.random() * (this.width - 90);
+          const spawnX = this.pickFairSpawnX(48);
           const drone = new Enemy(spawnX, -30, 'cargo_freighter', 1.0, this.waveSpeedBonus || 1.0);
           this.enemies.push(drone);
           sounds.playJackpot();
@@ -22208,9 +22226,10 @@ class Game {
         return cnt + 1;
       }, 0);
 
-      if (this.spawnTimer >= interval && effectiveStormEnemies < maxStormEnemies && !this.stormBossWarningTriggered) {
+      const stormThreatLimit = threatInfo.maxThreat * dirState.budgetMult;
+      if (this.spawnTimer >= interval && (this._directorPauseTimer || 0) <= 0 && effectiveStormEnemies < maxStormEnemies && threatInfo.totalThreat < stormThreatLimit && !this.stormBossWarningTriggered) {
         this.spawnTimer = 0;
-        const x = 30 + Math.random() * (this.width - 60);
+        const x = this.pickFairSpawnX(54);
         const roll = Math.random();
         const waveMult = diffScale * (1 + (this.wave - 1) * 0.12);
         const minutePool = stormPacing.pool || getStormMinutePool(this.gameTime);
@@ -22233,12 +22252,15 @@ class Game {
           }
         } else {
           // Ana omurga: dakikalara gore evrilen gemi + suru havuzu (stormMinutePools)
-          const pick = poolTypes[Math.floor(Math.random() * poolTypes.length)];
+          let pick = poolTypes[Math.floor(Math.random() * poolTypes.length)];
+          if (pick === 'cosmic_swarmer' && threatInfo.activeSwarmers >= threatInfo.maxSwarmers) {
+            pick = 'scout';
+          }
           if (pick === 'cosmic_swarmer') {
-            const swarmCount = this.gameTime >= 180 ? 5 : 3;
+            const swarmCount = Math.min(this.gameTime >= 180 ? 4 : 3, Math.max(1, threatInfo.maxSwarmers - threatInfo.activeSwarmers));
             for (let sc = 0; sc < swarmCount; sc++) {
-              const sx = Math.max(24, Math.min(this.width - 24, x + (sc - (swarmCount - 1) / 2) * 20));
-              this.enemies.push(new Enemy(sx, -20 - sc * 10, 'cosmic_swarmer', waveMult, speedMult));
+              const sx = Math.max(24, Math.min(this.width - 24, x + (sc - (swarmCount - 1) / 2) * 24));
+              this.enemies.push(new Enemy(sx, -22 - sc * 12, 'cosmic_swarmer', waveMult, speedMult));
             }
           } else {
             this.enemies.push(new Enemy(x, -32, pick, waveMult, speedMult));
@@ -22424,8 +22446,12 @@ class Game {
         this.nextSwarmTime = HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
       }
       if (this.gameTime >= this.nextSwarmTime && (lvlCfg.targetDuration - this.gameTime) >= 6) {
-        this.nextSwarmTime = this.gameTime + HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
-        this.spawnCosmicSwarmBurst();
+        const swarmThreat = this.getActiveThreatMetrics();
+        if (swarmThreat.activeSwarmers < swarmThreat.maxSwarmers) {
+          this.nextSwarmTime = this.gameTime + HORDE_WAVE_CONFIG.intervalMin + Math.random() * (HORDE_WAVE_CONFIG.intervalMax - HORDE_WAVE_CONFIG.intervalMin);
+          this._directorPauseTimer = Math.max(this._directorPauseTimer || 0, 90);
+          this.spawnCosmicSwarmBurst();
+        }
       }
       if ((lvlCfg.targetDuration - this.gameTime) >= 8) {
         this.maybeSpawnArenaObjects();
@@ -22449,6 +22475,7 @@ class Game {
         }
       } else if (this.gameTime >= 24 && !this.intermissionEvents.swarmStrike && (lvlCfg.targetDuration - this.gameTime) >= 10) {
         this.intermissionEvents.swarmStrike = true;
+        this._directorPauseTimer = Math.max(this._directorPauseTimer || 0, 120);
         const baseFleetScale = Math.max(1.15, (lvlCfg.hpMult || 1.0) * bossPlayerPowerScale);
         this.spawnEnemyVanguardFleet(baseFleetScale, (this.waveSpeedBonus || 1.0));
       }
@@ -22478,6 +22505,7 @@ class Game {
       if (this.gameTime >= 65 && lvlCfg.targetDuration >= 90 && this.selectedLevel >= 3 && !this.intermissionEvents.cruiserRaid && (lvlCfg.targetDuration - this.gameTime) >= 12) {
 
         this.intermissionEvents.cruiserRaid = true;
+        this._directorPauseTimer = Math.max(this._directorPauseTimer || 0, 110);
         sounds.playBossAlarm();
         vibrate.medium();
         this.screenShake = 7;
@@ -22527,8 +22555,14 @@ class Game {
       interval = Math.max(interval, 44);
     }
 
-    // Ekranda kesintisiz aksiyon ve tatmin edici düşman yoğunluğu (SPAWN_PACING)
-    // Kırmataş, asteroit parçaları ve sıfır-mermi sürü (swarmer) dalgaları ana filo akışını asla kilitlemez!
+    const classicDir = this.getDirectorPacingState(this.gameTime);
+    const classicThreat = this.getActiveThreatMetrics();
+    if (this._directorPauseTimer > 0) {
+      this._directorPauseTimer = Math.max(0, this._directorPauseTimer - dt);
+    }
+    interval = Math.max(16, Math.round(interval * classicDir.intervalMult));
+
+    // Ekranda kesintisiz aksiyon ve tatmin edici düşman yoğunluğu (SPAWN_PACING + Unified Threat Budget)
     const effectiveEnemyCount = this.enemies.reduce((cnt, e) => {
       if (!e || e.toRemove || e.hp <= 0) return cnt;
       if (e.isDebris || e.isSplitPiece || e.type === 'asteroid_split') return cnt;
@@ -22536,13 +22570,13 @@ class Game {
       return cnt + 1;
     }, 0);
     const maxEnemies = classicPacing.maxEnemies;
-    if (effectiveEnemyCount >= maxEnemies) {
+    if (effectiveEnemyCount >= maxEnemies || classicThreat.totalThreat >= classicThreat.maxThreat * classicDir.budgetMult || (this._directorPauseTimer || 0) > 0) {
       return;
     }
 
     if (this.spawnTimer >= interval) {
       this.spawnTimer = 0;
-      const x = 35 + Math.random() * (this.width - 70);
+      const x = this.pickFairSpawnX(56);
       const roll = Math.random();
       const waveMultiplier = diffScale * (1 + (this.wave - 1) * 0.12);
 
@@ -22986,6 +23020,151 @@ class Game {
 
   }
 
+  // === MATHEMATICAL WAVE DIRECTOR & FAIRNESS ENGINE ===
+  // 30-second tactical rhythm: Build (0-14s) -> Peak (14-22s) -> Breather (22-30s)
+  getDirectorPacingState(gameTime = 0) {
+    const t = Math.max(0, Number(gameTime) || 0);
+    const cycle = t % 30;
+    if (cycle < 14) {
+      return { phase: 'build', intervalMult: 1.0, budgetMult: 0.94 };
+    }
+    if (cycle < 22) {
+      return { phase: 'peak', intervalMult: 0.90, budgetMult: 1.12 };
+    }
+    return { phase: 'breather', intervalMult: 1.52, budgetMult: 0.72 };
+  }
+
+  // Unified threat budget across ALL alive enemies (including swarmers!)
+  getActiveThreatMetrics() {
+    const weights = {
+      cosmic_swarmer: 0.42,
+      swarmer: 0.42,
+      asteroid_s: 0.45,
+      asteroid_m: 0.75,
+      asteroid_l: 1.15,
+      scout: 1.0,
+      escort_fighter: 1.1,
+      dive_bomber: 1.25,
+      kamikaze: 1.25,
+      prism_splitter: 1.35,
+      tether_drone: 1.4,
+      cruiser: 2.0,
+      shield_vanguard: 2.0,
+      railgun_sniper: 2.1,
+      gravity_pulsar: 2.2,
+      siphon_carrier: 2.5,
+      elite_scout: 2.8
+    };
+    let totalThreat = 0;
+    let activeSwarmers = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e || e.toRemove || e.hp <= 0 || e.isDebris || e.isSplitPiece) continue;
+      if (e.isBoss || (e.type && e.type.startsWith('boss'))) {
+        totalThreat += 6.0;
+        continue;
+      }
+      if (e.isSwarmer || e.type === 'cosmic_swarmer' || e.type === 'swarmer') {
+        activeSwarmers++;
+      }
+      totalThreat += (weights[e.type] || 1.0);
+    }
+    const sec = Math.max(0, Number(this.gameTime) || 0);
+    const lvlBonus = Math.min(8, Math.max(0, ((this.player && this.player.level) || 1) - 1) * 0.55);
+    const maxThreat = Math.min(48, 9.5 + sec * 0.11 + lvlBonus);
+    const maxSwarmers = Math.min(26, 10 + Math.floor(sec / 25) * 2);
+    return { totalThreat, maxThreat, activeSwarmers, maxSwarmers };
+  }
+
+  // Tactical 5-lane spawn selector: avoids stacking & guarantees at least 1 open escape corridor
+  pickFairSpawnX(minGap = 54) {
+    const w = Math.max(240, this.width || 400);
+    const margin = 32;
+    const usable = w - margin * 2;
+    const laneCount = 5;
+    const laneW = usable / laneCount;
+    const laneLoad = [0, 0, 0, 0, 0];
+
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e || e.toRemove || e.hp <= 0 || e.isDebris) continue;
+      if (e.y < -60 || e.y > (this.height || 700) * 0.85) continue;
+      const laneIdx = Math.max(0, Math.min(laneCount - 1, Math.floor((e.x - margin) / laneW)));
+      laneLoad[laneIdx] += (e.isSwarmer ? 0.5 : 1.0);
+    }
+
+    // Identify safest escape lane closest to player to avoid walling off all 5 lanes
+    const playerX = (this.player && Number.isFinite(this.player.x)) ? this.player.x : w * 0.5;
+    const playerLane = Math.max(0, Math.min(laneCount - 1, Math.floor((playerX - margin) / laneW)));
+    let escapeLane = playerLane;
+    let bestScore = Infinity;
+    for (let l = 0; l < laneCount; l++) {
+      const score = laneLoad[l] * 2 + Math.abs(l - playerLane) * 0.6;
+      if (score < bestScore) {
+        bestScore = score;
+        escapeLane = l;
+      }
+    }
+
+    // Candidate lanes exclude the reserved escape lane if other lanes exist
+    const occupiedLanes = laneLoad.filter(v => v >= 1.5).length;
+    let bestX = margin + Math.random() * usable;
+    let bestMinDist = -1;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      let laneIdx = Math.floor(Math.random() * laneCount);
+      if (occupiedLanes >= 3 && laneIdx === escapeLane) {
+        laneIdx = (laneIdx + 1 + Math.floor(Math.random() * (laneCount - 1))) % laneCount;
+      }
+      const candX = margin + laneIdx * laneW + (0.18 + Math.random() * 0.64) * laneW;
+      let nearest = Infinity;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        if (!e || e.toRemove || e.hp <= 0) continue;
+        if (e.y < 115) {
+          const dist = Math.abs(e.x - candX);
+          if (dist < nearest) nearest = dist;
+        }
+      }
+      if (nearest >= minGap) {
+        bestX = candX;
+        break;
+      }
+      if (nearest > bestMinDist) {
+        bestMinDist = nearest;
+        bestX = candX;
+      }
+    }
+    return Math.max(margin, Math.min(w - margin, bestX));
+  }
+
+  // Soft spatial separation so enemy ships keep readable formations and don't stack into a mega-blob
+  applyEnemySeparation(dt = 1) {
+    if (!Array.isArray(this.enemies) || this.enemies.length < 2) return;
+    const maxCheck = Math.min(this.enemies.length, 48);
+    const w = this.width || 400;
+    const step = Math.min(1.5, Math.max(0.4, dt)) * 0.16;
+    for (let i = 0; i < maxCheck; i++) {
+      const a = this.enemies[i];
+      if (!a || a.toRemove || a.hp <= 0 || a.isBoss || a.shape || a.isDebris) continue;
+      for (let j = i + 1; j < maxCheck; j++) {
+        const b = this.enemies[j];
+        if (!b || b.toRemove || b.hp <= 0 || b.isBoss || b.shape || b.isDebris) continue;
+        const minDist = (a.radius || 16) + (b.radius || 16) + 8;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        if (Math.abs(dx) >= minDist || Math.abs(dy) >= minDist) continue;
+        const distSq = dx * dx + dy * dy;
+        if (distSq > 0.01 && distSq < minDist * minDist) {
+          const dist = Math.sqrt(distSq);
+          const push = (minDist - dist) * step;
+          const nx = dx / dist;
+          a.x = Math.max(22, Math.min(w - 22, a.x - nx * push));
+          b.x = Math.max(22, Math.min(w - 22, b.x + nx * push));
+        }
+      }
+    }
+  }
+
   resolveKnockbackWeight(from) {
     if (from && typeof from === 'object') {
       if (from.knockbackWeight && KNOCKBACK_CONFIG.weights[from.knockbackWeight]) {
@@ -23220,6 +23399,9 @@ class Game {
       }
     }
 
+    // Düşman gemileri arası yumuşak ayrıştırma (üst üste binip okunmaz yığın oluşmasını engeller)
+    this.applyEnemySeparation(dt);
+
     // Düşmanları Güncelle
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
@@ -23259,7 +23441,12 @@ class Game {
       }
       const targetX = this.spectralDecoy ? this.spectralDecoy.x : this.player.x;
       const targetY = this.spectralDecoy ? this.spectralDecoy.y : this.player.y;
+      const prevProjLen = this.enemyProjectiles ? this.enemyProjectiles.length : 0;
       enemy.update(targetX, targetY, this.enemyProjectiles, this.width, this.height, dt);
+      if (this.enemyProjectiles && this.enemyProjectiles.length > prevProjLen) {
+        const shotKind = enemy.isBoss ? 'boss' : (enemy.type === 'railgun_sniper' ? 'sniper' : (enemy.type === 'cruiser' ? 'heavy' : 'light'));
+        sounds.playEnemyShot(shotKind);
+      }
       if (enemy.contactCooldown > 0) {
         enemy.contactCooldown -= dt;
       }
@@ -25335,6 +25522,23 @@ class Game {
       vibrate.heavy();
       this.player.hp -= amount;
       this.player.hitFlash = Math.max(this.player.hitFlash || 0, 7);
+
+      // Fair Mercy Repulse: oyuncu hasar aldığında köşeye sıkışıp çaresizce erimesini engeller
+      if (this.player.hp > 0 && Array.isArray(this.enemies)) {
+        this._directorPauseTimer = Math.max(this._directorPauseTimer || 0, 48);
+        for (let mi = 0; mi < this.enemies.length; mi++) {
+          const e = this.enemies[mi];
+          if (!e || e.toRemove || e.hp <= 0 || e.isBoss) continue;
+          const dx = e.x - this.player.x;
+          const dy = e.y - this.player.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 0.1 && d < 135) {
+            const push = ((135 - d) / 135) * 44 + 16;
+            e.x = Math.max(20, Math.min(this.width - 20, e.x + (dx / d) * push));
+            e.y = Math.max(-20, e.y + (dy / d) * push * 0.75 - 10);
+          }
+        }
+      }
 
       // Eklenti: Chronos Impeller (Gövde hasarında 1.2 sn %70 slow-mo)
       if (this.hasEquippedAugment('chronos_impeller')) {
@@ -27940,42 +28144,103 @@ class Game {
   }
 
   drawOverdriveBar() {
-    const barWidth = Math.min(180, this.width * 0.45);
-    const barHeight = 4;
+    const barWidth = Math.min(200, this.width * 0.50);
+    const barHeight = 6;
     const x = (this.width - barWidth) / 2;
-    const y = this.height - 18;
+    const cx = this.width / 2;
+    const y = this.height - 20;
 
     ctx.save();
     // Oyuncu ekranın altındaysa arayüz şeffaflaşarak görüşü tıkamaz
     const playerNearBottom = this.player.y > this.height - 90;
-    ctx.globalAlpha = playerNearBottom ? 0.3 : 0.85;
+    ctx.globalAlpha = playerNearBottom ? 0.32 : 0.92;
 
-    // Arka plan izi
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    // Arka plan koyu çerçeve izi
+    ctx.fillStyle = 'rgba(7, 15, 33, 0.85)';
     ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(x, y, barWidth, barHeight, 2) : ctx.rect(x, y, barWidth, barHeight);
+    ctx.roundRect ? ctx.roundRect(x - 2, y - 2, barWidth + 4, barHeight + 4, 3) : ctx.rect(x - 2, y - 2, barWidth + 4, barHeight + 4);
     ctx.fill();
+    ctx.strokeStyle = this.player.isFever ? 'rgba(255, 190, 11, 0.55)' : 'rgba(56, 189, 248, 0.32)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
-    // Doluluk Oranı
+    // İç boş kanal
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(x, y, barWidth, barHeight);
+
+    // Doluluk Oranı (0 -> 1)
     let ratio = 0;
     if (this.player.isFever) {
-      ratio = this.player.feverTimer / 360;
-      ctx.fillStyle = '#ffbe0b';
+      ratio = Math.max(0, Math.min(1, (this.player.feverTimer || 0) / 240));
     } else {
-      ratio = this.player.feverCharge / 100;
-      ctx.fillStyle = '#00f0ff';
+      ratio = Math.max(0, Math.min(1, (this.player.feverCharge || 0) / 100));
     }
 
-    const fillW = Math.max(0, Math.min(barWidth, barWidth * ratio));
-    ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(x, y, fillW, barHeight, 2) : ctx.rect(x, y, fillW, barHeight);
-    ctx.fill();
+    // ORTADAN KENARLARA DOĞRU GENİŞLEYEN DOLUM AŞAMASI (Center-Outward Expanding Fill)
+    const halfMax = barWidth / 2;
+    const fillHalf = halfMax * ratio;
+    if (fillHalf > 0.5) {
+      const grad = ctx.createLinearGradient(cx - fillHalf, y, cx + fillHalf, y);
+      if (this.player.isFever) {
+        grad.addColorStop(0, '#ff5500');
+        grad.addColorStop(0.5, '#ffe600');
+        grad.addColorStop(1, '#ff5500');
+      } else {
+        grad.addColorStop(0, '#0284c7');
+        grad.addColorStop(0.5, '#00f0ff');
+        grad.addColorStop(1, '#0284c7');
+      }
+      ctx.fillStyle = grad;
+      ctx.fillRect(cx - fillHalf, y, fillHalf * 2, barHeight);
 
-    // Başlık
-    ctx.font = 'bold 10px "Rajdhani", sans-serif';
+      // Üst ince parlama şeridi
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.fillRect(cx - fillHalf, y, fillHalf * 2, 1.5);
+
+      // Ortadan kenarlara genişleyen parlak uç kıvılcımları (leading edges)
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cx - fillHalf - 1, y - 1, 2.5, barHeight + 2);
+      ctx.fillRect(cx + fillHalf - 1.5, y - 1, 2.5, barHeight + 2);
+    }
+
+    // Merkez ateşleme çekirdeği çentiği (center origin pip)
+    ctx.fillStyle = this.player.isFever ? '#ffffff' : 'rgba(224, 242, 254, 0.8)';
+    ctx.fillRect(cx - 1, y - 1.5, 2, barHeight + 3);
+
+    // Taktiksel segment çentikleri
+    ctx.fillStyle = 'rgba(3, 8, 22, 0.55)';
+    for (let s = 1; s < 4; s++) {
+      const dx = (halfMax * s) / 4;
+      ctx.fillRect(cx - dx, y, 1, barHeight);
+      ctx.fillRect(cx + dx, y, 1, barHeight);
+    }
+
+    // Başlık (yüksek kontrastlı, net)
+    const label = this.player.isFever ? t('overdrive_active') : t('overdrive_ready');
+    ctx.font = '800 9.5px "Rajdhani", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = this.player.isFever ? '#ffbe0b' : '#94a3b8';
-    ctx.fillText(this.player.isFever ? t('overdrive_active') : t('overdrive_ready'), this.width / 2, y - 5);
+    ctx.fillStyle = 'rgba(3, 8, 22, 0.85)';
+    ctx.fillText(label, cx, y - 6);
+    ctx.fillStyle = this.player.isFever ? '#ffbe0b' : '#cbd5e1';
+    ctx.fillText(label, cx, y - 7);
+
+    // Manyetik Aşırı Yükleme (Magnetic Overdrive) varsa geminin merkezinden dışa doğru genişleyen dolum halkası
+    if (this.player.activeRelics && this.player.activeRelics.magnetic_overdrive) {
+      const mRatio = Math.max(0, Math.min(1, (this.player.magneticOverdriveTimer || 0) / 720));
+      if (mRatio > 0.05) {
+        const ringR = 14 + mRatio * 34;
+        ctx.save();
+        ctx.globalAlpha = 0.16 + mRatio * 0.42;
+        ctx.strokeStyle = mRatio > 0.82 ? '#ffbe0b' : '#c084fc';
+        ctx.lineWidth = mRatio > 0.82 ? 2.4 : 1.4;
+        if (ctx.setLineDash) ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(this.player.x, this.player.y, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+        if (ctx.setLineDash) ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
 
     ctx.restore();
   }

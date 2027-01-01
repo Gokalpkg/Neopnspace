@@ -7,7 +7,7 @@ export const COSMIC_RELICS = [
     tier: 'cosmic',
     nameKey: 'relic_reactive_overload_name',
     descKey: 'relic_reactive_overload_desc',
-    icon: 'bomb',
+    icon: 'reactive_overload',
     color: '#00f0ff',
     rarityScore: 90
   },
@@ -16,7 +16,7 @@ export const COSMIC_RELICS = [
     tier: 'legendary',
     nameKey: 'relic_quantum_mirror_name',
     descKey: 'relic_quantum_mirror_desc',
-    icon: 'target',
+    icon: 'quantum_mirror',
     color: '#bf5af2',
     rarityScore: 80
   },
@@ -25,7 +25,7 @@ export const COSMIC_RELICS = [
     tier: 'rare',
     nameKey: 'relic_graze_mines_name',
     descKey: 'relic_graze_mines_desc',
-    icon: 'bomb',
+    icon: 'graze_mines',
     color: '#ffbe0b',
     rarityScore: 65
   },
@@ -34,7 +34,7 @@ export const COSMIC_RELICS = [
     tier: 'cosmic',
     nameKey: 'relic_glass_annihilator_name',
     descKey: 'relic_glass_annihilator_desc',
-    icon: 'sword',
+    icon: 'glass_annihilator',
     color: '#ff0055',
     rarityScore: 95
   },
@@ -43,7 +43,7 @@ export const COSMIC_RELICS = [
     tier: 'legendary',
     nameKey: 'relic_chrono_drift_name',
     descKey: 'relic_chrono_drift_desc',
-    icon: 'freeze',
+    icon: 'chrono_drift',
     color: '#38bdf8',
     rarityScore: 85
   },
@@ -52,7 +52,7 @@ export const COSMIC_RELICS = [
     tier: 'rare',
     nameKey: 'relic_plasma_leech_name',
     descKey: 'relic_plasma_leech_desc',
-    icon: 'shield',
+    icon: 'plasma_leech',
     color: '#05ffa1',
     rarityScore: 70
   },
@@ -61,7 +61,7 @@ export const COSMIC_RELICS = [
     tier: 'legendary',
     nameKey: 'relic_orbital_familiar_name',
     descKey: 'relic_orbital_familiar_desc',
-    icon: 'ship',
+    icon: 'orbital_familiar',
     color: '#ffd700',
     rarityScore: 85
   },
@@ -70,7 +70,7 @@ export const COSMIC_RELICS = [
     tier: 'rare',
     nameKey: 'relic_chain_lightning_name',
     descKey: 'relic_chain_lightning_desc',
-    icon: 'energy',
+    icon: 'chain_lightning',
     color: '#00f0ff',
     rarityScore: 60
   },
@@ -79,7 +79,7 @@ export const COSMIC_RELICS = [
     tier: 'cosmic',
     nameKey: 'relic_void_singularity_name',
     descKey: 'relic_void_singularity_desc',
-    icon: 'target',
+    icon: 'void_singularity',
     color: '#a855f7',
     rarityScore: 92
   },
@@ -88,7 +88,7 @@ export const COSMIC_RELICS = [
     tier: 'rare',
     nameKey: 'relic_supercharged_dash_name',
     descKey: 'relic_supercharged_dash_desc',
-    icon: 'fire',
+    icon: 'supercharged_dash',
     color: '#ff5500',
     rarityScore: 60
   },
@@ -97,7 +97,7 @@ export const COSMIC_RELICS = [
     tier: 'rare',
     nameKey: 'relic_astral_harvester_name',
     descKey: 'relic_astral_harvester_desc',
-    icon: 'magnet',
+    icon: 'astral_harvester',
     color: '#05ffa1',
     rarityScore: 60
   },
@@ -106,7 +106,7 @@ export const COSMIC_RELICS = [
     tier: 'legendary',
     nameKey: 'relic_berserker_core_name',
     descKey: 'relic_berserker_core_desc',
-    icon: 'skull',
+    icon: 'berserker_core',
     color: '#ff0055',
     rarityScore: 80
   },
@@ -115,7 +115,7 @@ export const COSMIC_RELICS = [
     tier: 'rare',
     nameKey: 'relic_titan_bulkhead_name',
     descKey: 'relic_titan_bulkhead_desc',
-    icon: 'hull',
+    icon: 'titan_bulkhead',
     color: '#64748b',
     rarityScore: 65
   },
@@ -124,7 +124,7 @@ export const COSMIC_RELICS = [
     tier: 'legendary',
     nameKey: 'relic_photon_accelerator_name',
     descKey: 'relic_photon_accelerator_desc',
-    icon: 'speed',
+    icon: 'photon_accelerator',
     color: '#ffbe0b',
     rarityScore: 75
   },
@@ -133,7 +133,7 @@ export const COSMIC_RELICS = [
     tier: 'rare',
     nameKey: 'relic_frostbite_shards_name',
     descKey: 'relic_frostbite_shards_desc',
-    icon: 'freeze',
+    icon: 'frostbite_shards',
     color: '#38bdf8',
     rarityScore: 65
   },
@@ -142,7 +142,7 @@ export const COSMIC_RELICS = [
     tier: 'rare',
     nameKey: 'relic_magnetic_overdrive_name',
     descKey: 'relic_magnetic_overdrive_desc',
-    icon: 'magnet',
+    icon: 'magnetic_overdrive',
     color: '#c084fc',
     rarityScore: 60
   },
@@ -151,7 +151,7 @@ export const COSMIC_RELICS = [
     tier: 'legendary',
     nameKey: 'relic_cosmic_catalyst_name',
     descKey: 'relic_cosmic_catalyst_desc',
-    icon: 'energy',
+    icon: 'cosmic_catalyst',
     color: '#00f0ff',
     rarityScore: 82
   },
@@ -160,7 +160,7 @@ export const COSMIC_RELICS = [
     tier: 'cosmic',
     nameKey: 'relic_nano_repair_name',
     descKey: 'relic_nano_repair_desc',
-    icon: 'hull',
+    icon: 'nano_repair',
     color: '#10b981',
     rarityScore: 90
   },
@@ -169,7 +169,7 @@ export const COSMIC_RELICS = [
     tier: 'rare',
     nameKey: 'relic_hyper_thrusters_name',
     descKey: 'relic_hyper_thrusters_desc',
-    icon: 'speed',
+    icon: 'hyper_thrusters',
     color: '#00f0ff',
     rarityScore: 65
   },
@@ -178,7 +178,7 @@ export const COSMIC_RELICS = [
     tier: 'legendary',
     nameKey: 'relic_solar_flair_name',
     descKey: 'relic_solar_flair_desc',
-    icon: 'fire',
+    icon: 'solar_flair',
     color: '#ff3d00',
     rarityScore: 78
   }

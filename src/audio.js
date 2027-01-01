@@ -152,19 +152,41 @@ class SoundEngine {
     } catch (e) {}
   }
 
-  pauseAudio() {
+  pauseAudio(options = null) {
     if (this.bgmPlaying) {
       this._wasBgmPlayingBeforePause = true;
     }
     this.stopBGM();
+    if (this._suspendTimer) {
+      clearTimeout(this._suspendTimer);
+      this._suspendTimer = null;
+    }
+    const deferMs = (options && typeof options.deferSuspendMs === 'number' && options.deferSuspendMs > 0)
+      ? options.deferSuspendMs
+      : 0;
     if (this.ctx && this.ctx.state === 'running') {
-      try {
-        this.ctx.suspend().catch(() => {});
-      } catch (e) {}
+      const doSuspend = () => {
+        this._suspendTimer = null;
+        if (this.ctx && this.ctx.state === 'running') {
+          try {
+            const p = this.ctx.suspend();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch (e) {}
+        }
+      };
+      if (deferMs > 0) {
+        this._suspendTimer = setTimeout(doSuspend, deferMs);
+      } else {
+        doSuspend();
+      }
     }
   }
 
   resumeAudio() {
+    if (this._suspendTimer) {
+      clearTimeout(this._suspendTimer);
+      this._suspendTimer = null;
+    }
     const shouldRestartBgm = !!(this._wasBgmPlayingBeforePause && this.isBgmActive);
     this._wasBgmPlayingBeforePause = false;
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -197,16 +219,22 @@ class SoundEngine {
         this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : (this.audioLevel / 8), this.ctx.currentTime);
         this.masterGain.connect(this.ctx.destination);
 
+        this.sfxWarmthFilter = this.ctx.createBiquadFilter();
+        this.sfxWarmthFilter.type = 'highshelf';
+        this.sfxWarmthFilter.frequency.setValueAtTime(5600, this.ctx.currentTime);
+        this.sfxWarmthFilter.gain.setValueAtTime(-3.5, this.ctx.currentTime);
+
         this.sfxCompressor = this.ctx.createDynamicsCompressor();
-        this.sfxCompressor.threshold.setValueAtTime(-6, this.ctx.currentTime);
-        this.sfxCompressor.knee.setValueAtTime(8, this.ctx.currentTime);
+        this.sfxCompressor.threshold.setValueAtTime(-8, this.ctx.currentTime);
+        this.sfxCompressor.knee.setValueAtTime(10, this.ctx.currentTime);
         this.sfxCompressor.ratio.setValueAtTime(6, this.ctx.currentTime);
         this.sfxCompressor.attack.setValueAtTime(0.003, this.ctx.currentTime);
-        this.sfxCompressor.release.setValueAtTime(0.08, this.ctx.currentTime);
+        this.sfxCompressor.release.setValueAtTime(0.09, this.ctx.currentTime);
 
         this.sfxGain = this.ctx.createGain();
         this.sfxGain.gain.setValueAtTime((this.sfxLevel / 8) * 0.72, this.ctx.currentTime);
-        this.sfxGain.connect(this.sfxCompressor);
+        this.sfxGain.connect(this.sfxWarmthFilter);
+        this.sfxWarmthFilter.connect(this.sfxCompressor);
         this.sfxCompressor.connect(this.masterGain);
 
         // Dinamik Synthwave Filtresi (Komboya ve duraklatmaya duyarlı)
@@ -1260,78 +1288,131 @@ class SoundEngine {
     } catch (e) {}
   }
 
-  // Kalkan Darbe Sesi (Metalik Enerji Vınlaması)
+  // Kalkan Darbe Sesi (Camsı Plazma Enerji Emilimi - Çift Katmanlı Harmonik)
   playShieldHit() {
     if (this.isMuted || !this.ctx) return;
     try {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-
+      if (!this._acquireVoice(AUDIO_PRIORITY.PLAYER_HIT_CRIT, 0.16)) return;
       const now = this.ctx.currentTime;
-      osc.frequency.setValueAtTime(450, now);
-      osc.frequency.exponentialRampToValueAtTime(900, now + 0.08);
+      const oscA = this.ctx.createOscillator();
+      const oscB = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
 
-      gain.gain.setValueAtTime(0.15, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      oscA.type = 'triangle';
+      oscB.type = 'sine';
+      oscA.frequency.setValueAtTime(520, now);
+      oscA.frequency.exponentialRampToValueAtTime(880, now + 0.045);
+      oscA.frequency.exponentialRampToValueAtTime(420, now + 0.14);
+      oscB.frequency.setValueAtTime(780, now);
+      oscB.frequency.exponentialRampToValueAtTime(1180, now + 0.055);
+      oscB.frequency.exponentialRampToValueAtTime(620, now + 0.14);
 
-      osc.connect(gain);
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1400, now);
+      filter.Q.value = 1.4;
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.16, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.145);
+
+      oscA.connect(filter);
+      oscB.connect(filter);
+      filter.connect(gain);
       gain.connect(this.sfxGain);
 
-      this._autoDisconnect(osc, gain);
-      osc.start(now);
-      osc.stop(now + 0.08);
+      this._autoDisconnect(oscA, filter, gain);
+      this._autoDisconnect(oscB, filter);
+      oscA.start(now);
+      oscB.start(now);
+      oscA.stop(now + 0.15);
+      oscB.stop(now + 0.15);
     } catch (e) {}
   }
 
-  // EMP Şok Dalgası Sesi (Yankılanan manyetik patlama)
+  // EMP Şok Dalgası Sesi (Derin Sub Bas + Rezonanslı Elektromanyetik Dalga)
   playEMP() {
     if (this.isMuted || !this.ctx) return;
     try {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-
+      if (!this._acquireVoice(AUDIO_PRIORITY.EXPLOSION_GEM, 0.42)) return;
       const now = this.ctx.currentTime;
-      osc.frequency.setValueAtTime(300, now);
-      osc.frequency.exponentialRampToValueAtTime(40, now + 0.35);
+      const sub = this.ctx.createOscillator();
+      const subGain = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(190, now);
+      sub.frequency.exponentialRampToValueAtTime(34, now + 0.36);
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(0.28, now + 0.01);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      sub.connect(subGain);
+      subGain.connect(this.sfxGain);
+      this._autoDisconnect(sub, subGain);
+      sub.start(now);
+      sub.stop(now + 0.39);
 
-      gain.gain.setValueAtTime(0.35, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-
-      this._autoDisconnect(osc, gain);
-      osc.start(now);
-      osc.stop(now + 0.35);
+      if (this.sharedNoiseBuffer) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.sharedNoiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1600, now);
+        bp.frequency.exponentialRampToValueAtTime(180, now + 0.34);
+        bp.Q.value = 2.2;
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.001, now);
+        nGain.gain.linearRampToValueAtTime(0.14, now + 0.012);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+        src.connect(bp);
+        bp.connect(nGain);
+        nGain.connect(this.sfxGain);
+        this._autoDisconnect(src, bp, nGain);
+        src.start(now);
+        src.stop(now + 0.36);
+      }
     } catch (e) {}
   }
 
-  // Seviye Atlama Fanfarı (Kutlama Arpeji)
+  // Seviye Atlama Fanfarı (Zengin Sıcak Synth-Bell Arpej + Harmonik Şimmer)
   playLevelUp() {
     if (this.isMuted || !this.ctx) return;
     try {
-      const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+      if (!this._acquireVoice(AUDIO_PRIORITY.BOSS_EVO, 0.55)) return;
+      this.duckMusic(-3.5, 0.35);
+      const notes = [523.25, 659.25, 783.99, 987.77, 1046.50]; // C5, E5, G5, B5, C6
       const now = this.ctx.currentTime;
 
       notes.forEach((freq, idx) => {
+        const startTime = now + idx * 0.055;
+        const dur = idx === notes.length - 1 ? 0.38 : 0.22;
         const osc = this.ctx.createOscillator();
+        const shimmer = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
         const gain = this.ctx.createGain();
+
         osc.type = 'triangle';
-
-        const startTime = now + idx * 0.07;
+        shimmer.type = 'sine';
         osc.frequency.setValueAtTime(freq, startTime);
+        shimmer.frequency.setValueAtTime(freq * 2.003, startTime);
 
-        gain.gain.setValueAtTime(0.22, startTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.25);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(3200, startTime);
+        filter.frequency.exponentialRampToValueAtTime(1100, startTime + dur);
 
-        osc.connect(gain);
+        gain.gain.setValueAtTime(0.001, startTime);
+        gain.gain.linearRampToValueAtTime(idx === notes.length - 1 ? 0.16 : 0.12, startTime + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+
+        osc.connect(filter);
+        shimmer.connect(filter);
+        filter.connect(gain);
         gain.connect(this.sfxGain);
 
-        this._autoDisconnect(osc, gain);
+        this._autoDisconnect(osc, filter, gain);
+        this._autoDisconnect(shimmer, filter);
         osc.start(startTime);
-        osc.stop(startTime + 0.25);
+        shimmer.start(startTime);
+        osc.stop(startTime + dur + 0.01);
+        shimmer.stop(startTime + dur + 0.01);
       });
     } catch (e) {}
   }
@@ -1345,10 +1426,11 @@ class SoundEngine {
       osc.type = 'triangle';
 
       const now = this.ctx.currentTime;
-      osc.frequency.setValueAtTime(620, now);
-      osc.frequency.exponentialRampToValueAtTime(160, now + 0.035);
+      osc.frequency.setValueAtTime(580, now);
+      osc.frequency.exponentialRampToValueAtTime(180, now + 0.032);
 
-      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.003);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
 
       osc.connect(gain);
@@ -1356,7 +1438,7 @@ class SoundEngine {
 
       this._autoDisconnect(osc, gain);
       osc.start(now);
-      osc.stop(now + 0.035);
+      osc.stop(now + 0.038);
     } catch (e) {}
   }
 
@@ -1365,19 +1447,20 @@ class SoundEngine {
     if (this.isMuted || !this.ctx) return;
     try {
       const now = this.ctx.currentTime;
-      const freqs = [1046.5 * pitchMultiplier, 1567.98 * pitchMultiplier];
+      const freqs = [880 * pitchMultiplier, 1318.5 * pitchMultiplier];
       
       freqs.forEach((freq, idx) => {
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
         osc.type = 'sine';
 
-        const startTime = now + idx * 0.032;
-        osc.frequency.setValueAtTime(freq * 0.9, startTime);
-        osc.frequency.exponentialRampToValueAtTime(freq, startTime + 0.04);
+        const startTime = now + idx * 0.035;
+        osc.frequency.setValueAtTime(freq * 0.94, startTime);
+        osc.frequency.exponentialRampToValueAtTime(freq, startTime + 0.035);
 
-        gain.gain.setValueAtTime(0.09, startTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.22);
+        gain.gain.setValueAtTime(0.001, startTime);
+        gain.gain.linearRampToValueAtTime(0.09, startTime + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.21);
 
         osc.connect(gain);
         gain.connect(this.sfxGain);
@@ -1389,27 +1472,32 @@ class SoundEngine {
     } catch (e) {}
   }
 
-  // Kart Seçim / Tıklama Sesi
+  // Kart Seçim / Tıklama Sesi (İpeksi Mekanik Siber Tık — Sıfır Sert Bip)
   playCardSelect() {
     if (this.isMuted || !this.ctx) return;
     try {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-
       const now = this.ctx.currentTime;
-      osc.frequency.setValueAtTime(800, now);
-      osc.frequency.setValueAtTime(1200, now + 0.04);
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.exponentialRampToValueAtTime(990, now + 0.028);
 
-      gain.gain.setValueAtTime(0.15, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2400, now);
 
-      osc.connect(gain);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+
+      osc.connect(filter);
+      filter.connect(gain);
       gain.connect(this.sfxGain);
 
-      this._autoDisconnect(osc, gain);
+      this._autoDisconnect(osc, filter, gain);
       osc.start(now);
-      osc.stop(now + 0.1);
+      osc.stop(now + 0.07);
     } catch (e) {}
   }
 
@@ -1418,94 +1506,393 @@ class SoundEngine {
     this.playCardSelect();
   }
 
-  // Eklenti / Ekipman Takma Sesi
+  // Geri Dönüş / Modal Kapatma / Çıkış Sesi (Temiz İnen Çift Tonlu Mekanik Kilit)
+  playUiBack() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const freqs = [560, 380];
+      freqs.forEach((f, idx) => {
+        const st = now + idx * 0.038;
+        const osc = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, st);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.85, st + 0.055);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1600, st);
+        gain.gain.setValueAtTime(0.001, st);
+        gain.gain.linearRampToValueAtTime(0.09, st + 0.004);
+        gain.gain.exponentialRampToValueAtTime(0.001, st + 0.065);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.sfxGain);
+        this._autoDisconnect(osc, filter, gain);
+        osc.start(st);
+        osc.stop(st + 0.07);
+      });
+    } catch (e) {}
+  }
+
+  playExit() {
+    this.playUiBack();
+  }
+
+  playError() {
+    this.playDenied();
+  }
+
+  playButton() {
+    this.playCardSelect();
+  }
+
+  playModalOpen() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(680, now + 0.085);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1900, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.08, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      this._autoDisconnect(osc, filter, gain);
+      osc.start(now);
+      osc.stop(now + 0.10);
+    } catch (e) {}
+  }
+
+  playUpgrade() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((f, idx) => {
+        const st = now + idx * 0.045;
+        const osc = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, st);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(2600, st);
+        gain.gain.setValueAtTime(0.001, st);
+        gain.gain.linearRampToValueAtTime(0.095, st + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.001, st + 0.14);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.sfxGain);
+        this._autoDisconnect(osc, filter, gain);
+        osc.start(st);
+        osc.stop(st + 0.15);
+      });
+    } catch (e) {}
+  }
+
+  playJackpotWin() {
+    if (this.isMuted || !this.ctx) return;
+    if (typeof this.playJackpot === 'function') {
+      this.playJackpot();
+    } else {
+      this.playUpgrade();
+    }
+  }
+
+  // Duraklatma / Devam Etme Sesi (Zaman Dondurma / Açma Kayması)
+  playPause(isPaused = true) {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      if (isPaused) {
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(240, now + 0.11);
+      } else {
+        osc.frequency.setValueAtTime(280, now);
+        osc.frequency.exponentialRampToValueAtTime(620, now + 0.10);
+      }
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1800, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      this._autoDisconnect(osc, filter, gain);
+      osc.start(now);
+      osc.stop(now + 0.13);
+    } catch (e) {}
+  }
+
+  // Oyun Bitti / Gemi İmha Sesi (Sinematik Reaktör Güç Kesimi)
+  playGameOver() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      if (!this._acquireVoice(AUDIO_PRIORITY.BOSS_EVO, 0.9)) return;
+      this.duckMusic(-8, 0.85);
+      const now = this.ctx.currentTime;
+      const chord = [440, 392, 329.63, 220]; // Descending minor-7 power-down
+      chord.forEach((f, idx) => {
+        const st = now + idx * 0.11;
+        const osc = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f, st);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.72, st + 0.34);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1100, st);
+        filter.frequency.exponentialRampToValueAtTime(160, st + 0.34);
+        gain.gain.setValueAtTime(0.001, st);
+        gain.gain.linearRampToValueAtTime(0.09, st + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, st + 0.36);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.sfxGain);
+        this._autoDisconnect(osc, filter, gain);
+        osc.start(st);
+        osc.stop(st + 0.38);
+      });
+    } catch (e) {}
+  }
+
+  // Düşman Ateş Sesi (Hafif, Kulak Yormayan, Mesafeli Karşı Atış Bildirimi)
+  playEnemyShot(kind = 'light') {
+    if (this.isMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const minGap = kind === 'boss' ? 0.09 : 0.12;
+    if (this._lastEnemyShot && now - this._lastEnemyShot < minGap) return;
+    this._lastEnemyShot = now;
+    try {
+      if (!this._acquireVoice(AUDIO_PRIORITY.SHOT, 0.09)) return;
+      const jitter = 0.94 + Math.random() * 0.12;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+
+      if (kind === 'sniper') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(920 * jitter, now);
+        osc.frequency.exponentialRampToValueAtTime(220 * jitter, now + 0.095);
+        filter.frequency.setValueAtTime(1600, now);
+      } else if (kind === 'boss' || kind === 'heavy') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(340 * jitter, now);
+        osc.frequency.exponentialRampToValueAtTime(110 * jitter, now + 0.085);
+        filter.frequency.setValueAtTime(950, now);
+      } else {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(480 * jitter, now);
+        osc.frequency.exponentialRampToValueAtTime(190 * jitter, now + 0.055);
+        filter.frequency.setValueAtTime(1100, now);
+      }
+      filter.type = 'lowpass';
+
+      const dur = kind === 'light' ? 0.058 : 0.095;
+      const vol = kind === 'boss' ? 0.055 : (kind === 'sniper' ? 0.065 : 0.038);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      this._autoDisconnect(osc, filter, gain);
+      osc.start(now);
+      osc.stop(now + dur + 0.005);
+    } catch (e) {}
+  }
+
+  // Manyetik Aşırı Yük Tetikleme Sesi (Ortadan Kenarlara Genişleyen Vakum Nabzı)
+  playMagneticOverdrive() {
+    if (this.isMuted || !this.ctx) return;
+    try {
+      if (!this._acquireVoice(AUDIO_PRIORITY.EXPLOSION_GEM, 0.36)) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const harm = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      harm.type = 'triangle';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(660, now + 0.16);
+      osc.frequency.exponentialRampToValueAtTime(440, now + 0.32);
+      harm.frequency.setValueAtTime(330, now);
+      harm.frequency.exponentialRampToValueAtTime(990, now + 0.18);
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(900, now);
+      filter.Q.value = 1.2;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.14, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      osc.connect(filter);
+      harm.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      this._autoDisconnect(osc, filter, gain);
+      this._autoDisconnect(harm, filter);
+      osc.start(now);
+      harm.start(now);
+      osc.stop(now + 0.35);
+      harm.stop(now + 0.35);
+    } catch (e) {}
+  }
+
+  // Eklenti / Ekipman Takma Sesi (İki Aşamalı Mekanik Kilit + Kristal Onay)
   playEquip() {
     if (this.isMuted || !this.ctx) return;
     try {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'triangle';
       const now = this.ctx.currentTime;
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(1040, now + 0.08);
-      gain.gain.setValueAtTime(0.16, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      this._autoDisconnect(osc, gain);
-      osc.start(now);
-      osc.stop(now + 0.12);
+      [440, 659.25].forEach((freq, idx) => {
+        const st = now + idx * 0.045;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, st);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.12, st + 0.06);
+        gain.gain.setValueAtTime(0.001, st);
+        gain.gain.linearRampToValueAtTime(0.12, st + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.001, st + 0.09);
+        osc.connect(gain);
+        gain.connect(this.sfxGain);
+        this._autoDisconnect(osc, gain);
+        osc.start(st);
+        osc.stop(st + 0.095);
+      });
     } catch (e) {}
   }
 
-  // Yetersiz Bakiye / Reddetme Sesi
+  // Yetersiz Bakiye / Reddetme Sesi (Yumuşak Tok Çift Vuruş — Sert Sawtooth Yok)
   playDenied() {
     if (this.isMuted || !this.ctx) return;
     try {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
       const now = this.ctx.currentTime;
-      osc.frequency.setValueAtTime(220, now);
-      osc.frequency.linearRampToValueAtTime(140, now + 0.12);
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      this._autoDisconnect(osc, gain);
-      osc.start(now);
-      osc.stop(now + 0.14);
+      [185, 145].forEach((freq, idx) => {
+        const st = now + idx * 0.065;
+        const osc = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, st);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.78, st + 0.055);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(520, st);
+        gain.gain.setValueAtTime(0.001, st);
+        gain.gain.linearRampToValueAtTime(0.13, st + 0.004);
+        gain.gain.exponentialRampToValueAtTime(0.001, st + 0.065);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.sfxGain);
+        this._autoDisconnect(osc, filter, gain);
+        osc.start(st);
+        osc.stop(st + 0.07);
+      });
     } catch (e) {}
   }
 
-  // Oyuncunun Darbe Alma Sesi
+  // Oyuncunun Gövde Hasarı Alma Sesi (Tok Sub Darbe + Filtreli Metalik Çarpma + Müzik Duck)
   playPlayerHit() {
     if (this.isMuted || !this.ctx) return;
     try {
-      if (!this._acquireVoice(AUDIO_PRIORITY.PLAYER_HIT_CRIT, 0.16)) return;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'square';
-
+      if (!this._acquireVoice(AUDIO_PRIORITY.PLAYER_HIT_CRIT, 0.24)) return;
+      this.duckMusic(-5, 0.22);
       const now = this.ctx.currentTime;
-      osc.frequency.setValueAtTime(150, now);
-      osc.frequency.exponentialRampToValueAtTime(50, now + 0.15);
 
-      gain.gain.setValueAtTime(0.25, now);
-      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+      // 1. Derin Sub-Bas Darbe (Fiziksel çarpma hissi)
+      const sub = this.ctx.createOscillator();
+      const subGain = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(135, now);
+      sub.frequency.exponentialRampToValueAtTime(38, now + 0.19);
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(0.28, now + 0.005);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+      sub.connect(subGain);
+      subGain.connect(this.sfxGain);
+      this._autoDisconnect(sub, subGain);
+      sub.start(now);
+      sub.stop(now + 0.22);
 
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-
-      this._autoDisconnect(osc, gain);
-      osc.start(now);
-      osc.stop(now + 0.15);
+      // 2. Filtreli Gövde Çarpışma Gürültüsü (Sert kare dalga yerine gerçekçi metalik darbe)
+      if (this.sharedNoiseBuffer) {
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = this.sharedNoiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(520, now);
+        bp.frequency.exponentialRampToValueAtTime(160, now + 0.14);
+        bp.Q.value = 1.6;
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.001, now);
+        nGain.gain.linearRampToValueAtTime(0.18, now + 0.004);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        noise.connect(bp);
+        bp.connect(nGain);
+        nGain.connect(this.sfxGain);
+        this._autoDisconnect(noise, bp, nGain);
+        noise.start(now);
+        noise.stop(now + 0.17);
+      }
     } catch (e) {}
   }
 
-  // Boss Alarm Sesi
+  // Boss Alarm Sesi (Sinematik Çift Detune Uzay Savaş Borusu — Sert Cızırtılı Sawtooth Yok)
   playBossAlarm() {
     if (this.isMuted || !this.ctx) return;
     try {
-      if (!this._acquireVoice(AUDIO_PRIORITY.BOSS_EVO, 0.52)) return;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
-
+      if (!this._acquireVoice(AUDIO_PRIORITY.BOSS_EVO, 0.65)) return;
+      this.duckMusic(-4.5, 0.55);
       const now = this.ctx.currentTime;
-      osc.frequency.setValueAtTime(220, now);
-      osc.frequency.linearRampToValueAtTime(440, now + 0.25);
-      osc.frequency.linearRampToValueAtTime(220, now + 0.5);
+      const oscA = this.ctx.createOscillator();
+      const oscB = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
 
-      gain.gain.setValueAtTime(0.25, now);
-      gain.gain.linearRampToValueAtTime(0.01, now + 0.5);
+      oscA.type = 'sawtooth';
+      oscB.type = 'sawtooth';
+      oscA.frequency.setValueAtTime(110, now);
+      oscA.frequency.linearRampToValueAtTime(146.83, now + 0.28);
+      oscA.frequency.linearRampToValueAtTime(110, now + 0.58);
+      oscB.frequency.setValueAtTime(110.9, now);
+      oscB.frequency.linearRampToValueAtTime(147.8, now + 0.28);
+      oscB.frequency.linearRampToValueAtTime(110.6, now + 0.58);
 
-      osc.connect(gain);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(220, now);
+      filter.frequency.exponentialRampToValueAtTime(860, now + 0.26);
+      filter.frequency.exponentialRampToValueAtTime(200, now + 0.58);
+      filter.Q.value = 2.4;
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.16, now + 0.05);
+      gain.gain.setValueAtTime(0.15, now + 0.36);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+
+      oscA.connect(filter);
+      oscB.connect(filter);
+      filter.connect(gain);
       gain.connect(this.sfxGain);
 
-      this._autoDisconnect(osc, gain);
-      osc.start(now);
-      osc.stop(now + 0.5);
+      this._autoDisconnect(oscA, filter, gain);
+      this._autoDisconnect(oscB, filter);
+      oscA.start(now);
+      oscB.start(now);
+      oscA.stop(now + 0.63);
+      oscB.stop(now + 0.63);
     } catch (e) {}
   }
 
@@ -1516,21 +1903,20 @@ class SoundEngine {
     if (this.lastHitmarker && now - this.lastHitmarker < 0.042) return;
     this.lastHitmarker = now;
     try {
-      // Dinamik pitch varyasyonu (%±7) sayesinde arka arkaya çarpan mermiler kulak tırmalamaz
       const variance = 1 + (Math.random() - 0.5) * 0.14;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(540 * variance, now);
-      osc.frequency.exponentialRampToValueAtTime(140 * variance, now + 0.028);
+      osc.frequency.setValueAtTime(480 * variance, now);
+      osc.frequency.exponentialRampToValueAtTime(145 * variance, now + 0.026);
 
-      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.085, now + 0.002);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
 
-      // Üst frekans parazitini kesen analog filtre
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(950, now);
+      filter.frequency.setValueAtTime(920, now);
 
       osc.connect(filter);
       filter.connect(gain);
@@ -1538,31 +1924,32 @@ class SoundEngine {
 
       this._autoDisconnect(osc, gain, filter);
       osc.start(now);
-      osc.stop(now + 0.028);
+      osc.stop(now + 0.03);
     } catch (e) {}
   }
 
-  // Güçlendirme Toplama Sesi (Melodic Power-up Chime)
+  // Güçlendirme Toplama Sesi (Sıcak Harmonik Pentatonik Çan)
   playPowerup() {
     if (this.isMuted || !this.ctx) return;
     try {
       const now = this.ctx.currentTime;
       const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
       notes.forEach((freq, idx) => {
+        const st = now + idx * 0.038;
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.04);
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, st);
 
-        gain.gain.setValueAtTime(0.15, now + idx * 0.04);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.04 + 0.12);
+        gain.gain.setValueAtTime(0.001, st);
+        gain.gain.linearRampToValueAtTime(0.11, st + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.001, st + 0.14);
 
         osc.connect(gain);
         gain.connect(this.sfxGain);
-
         this._autoDisconnect(osc, gain);
-        osc.start(now + idx * 0.04);
-        osc.stop(now + idx * 0.04 + 0.12);
+        osc.start(st);
+        osc.stop(st + 0.15);
       });
     } catch (e) {}
   }
@@ -1714,37 +2101,6 @@ class SoundEngine {
       this._autoDisconnect(osc, gain);
       osc.start(now);
       osc.stop(now + 0.25);
-    } catch (e) {}
-  }
-
-  // Kritik Vuruş Çıtırtısı (Harmonik Kristal Çınlama - Tiz Çığlık Yerine Müzikal Ödül)
-  playCrit() {
-    if (this.isMuted || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    try {
-      const oscA = this.ctx.createOscillator();
-      const oscB = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      oscA.type = 'sine';
-      oscB.type = 'triangle';
-      oscA.frequency.setValueAtTime(880, now); // A5
-      oscA.frequency.exponentialRampToValueAtTime(440, now + 0.06);
-      oscB.frequency.setValueAtTime(1320, now); // E6
-      oscB.frequency.exponentialRampToValueAtTime(660, now + 0.06);
-
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-
-      oscA.connect(gain);
-      oscB.connect(gain);
-      gain.connect(this.sfxGain);
-
-      this._autoDisconnect(oscA, gain);
-      this._autoDisconnect(oscB, gain);
-      oscA.start(now);
-      oscB.start(now);
-      oscA.stop(now + 0.06);
-      oscB.stop(now + 0.06);
     } catch (e) {}
   }
 

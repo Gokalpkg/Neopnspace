@@ -250,92 +250,152 @@ export const PIXEL_BOSSES = {
 
 
 export const PIXEL_SHIPS = {
+  // Symmetric half-rows (index 0 = center column, mirrored left/right).
+  // Palette conventions: 1=dark hull, 2=primary neon/outline, 3=specular white, 4=cockpit/core, 5=mid armor, 6=thruster flame
   scout: {
-    p: 4.2,
+    p: 3.1,
     palette: {
-      1: '#1e293b',
+      1: '#0f172a',
       2: '#00f0ff',
       3: '#ffffff',
-      4: '#00e5ff',
-      5: '#38bdf8',
-      6: '#ff5500'
+      4: '#38bdf8',
+      5: '#1e3a5f',
+      6: '#ff6b00'
     },
     rows: [
-      [0, 6, 6, 0, 0],
-      [0, 2, 1, 2, 0],
-      [2, 1, 1, 2, 5],
-      [2, 1, 4, 1, 5],
-      [1, 3, 3, 2, 0],
-      [2, 3, 2, 0, 0],
-      [0, 2, 0, 0, 0]
+      [0, 6, 6, 0, 0, 0, 0],
+      [0, 2, 1, 2, 0, 0, 0],
+      [2, 5, 1, 5, 2, 0, 0],
+      [1, 5, 1, 1, 5, 2, 0],
+      [1, 4, 5, 1, 1, 5, 2],
+      [4, 3, 4, 5, 1, 2, 2],
+      [4, 3, 4, 2, 2, 0, 0],
+      [5, 4, 5, 2, 0, 0, 0],
+      [1, 2, 2, 0, 0, 0, 0],
+      [2, 3, 0, 0, 0, 0, 0],
+      [2, 0, 0, 0, 0, 0, 0]
     ]
   },
   cruiser: {
-    p: 5.0,
+    p: 3.4,
     palette: {
-      1: '#1e293b',
+      1: '#111827',
       2: '#ff0055',
       3: '#ffffff',
       4: '#ffbe0b',
-      5: '#475569',
-      6: '#ff3d00'
+      5: '#334155',
+      6: '#ff4500'
     },
     rows: [
-      [0, 6, 6, 0, 6, 0],
-      [0, 2, 5, 2, 5, 2],
-      [2, 1, 1, 1, 5, 2],
-      [5, 1, 4, 4, 1, 2],
-      [5, 1, 4, 4, 1, 2],
-      [1, 5, 1, 1, 5, 2],
-      [1, 3, 3, 1, 2, 0],
-      [2, 1, 1, 2, 0, 0],
-      [0, 2, 2, 0, 0, 0],
-      [0, 2, 0, 0, 0, 0]
+      [0, 6, 6, 0, 6, 6, 0, 0],
+      [0, 2, 5, 2, 2, 5, 2, 0],
+      [2, 5, 1, 5, 5, 1, 5, 2],
+      [5, 1, 1, 5, 1, 1, 5, 2],
+      [1, 4, 4, 1, 5, 1, 2, 2],
+      [4, 3, 4, 5, 1, 5, 2, 0],
+      [4, 3, 4, 1, 5, 2, 2, 0],
+      [5, 1, 5, 1, 2, 2, 0, 0],
+      [1, 5, 1, 2, 2, 0, 0, 0],
+      [2, 3, 2, 2, 0, 0, 0, 0],
+      [2, 2, 0, 0, 0, 0, 0, 0]
     ]
   },
   dive_bomber: {
-    p: 4.2,
+    p: 3.1,
     palette: {
-      1: '#2d1222',
+      1: '#240915',
       2: '#ff0055',
       3: '#ffffff',
       4: '#ffbe0b',
-      5: '#be123c',
-      6: '#ff3d00'
+      5: '#881337',
+      6: '#ff5500'
     },
     rows: [
-      [0, 6, 6, 0, 0],
-      [0, 2, 1, 2, 0],
-      [2, 1, 5, 1, 2],
-      [2, 5, 4, 5, 2],
-      [1, 5, 4, 2, 0],
-      [2, 1, 2, 0, 0],
-      [0, 3, 0, 0, 0]
+      [0, 6, 6, 0, 0, 0, 0],
+      [0, 2, 1, 2, 0, 0, 0],
+      [2, 5, 1, 5, 2, 0, 0],
+      [5, 1, 5, 1, 5, 2, 0],
+      [4, 3, 4, 5, 1, 5, 2],
+      [4, 4, 1, 2, 1, 5, 2],
+      [5, 1, 2, 0, 2, 2, 2],
+      [2, 5, 2, 0, 0, 2, 0],
+      [2, 3, 0, 0, 0, 0, 0],
+      [3, 2, 0, 0, 0, 0, 0],
+      [2, 0, 0, 0, 0, 0, 0]
+    ]
+  },
+  kamikaze: {
+    p: 3.0,
+    palette: {
+      1: '#2b0a0a',
+      2: '#ff1744',
+      3: '#ffffff',
+      4: '#ffbe0b',
+      5: '#b91c1c',
+      6: '#ffd700'
+    },
+    rows: [
+      [6, 6, 0, 0, 0, 0],
+      [2, 5, 2, 0, 0, 0],
+      [5, 1, 5, 2, 0, 0],
+      [4, 3, 1, 5, 2, 0],
+      [4, 4, 5, 1, 5, 2],
+      [5, 4, 1, 2, 2, 2],
+      [2, 5, 2, 0, 0, 2],
+      [2, 3, 0, 0, 0, 0],
+      [3, 2, 0, 0, 0, 0],
+      [2, 0, 0, 0, 0, 0]
     ]
   },
   escort_fighter: {
-    p: 3.8,
+    p: 3.0,
     palette: {
-      1: '#0f2942',
-      2: '#00f0ff',
+      1: '#0a1f36',
+      2: '#38bdf8',
       3: '#ffffff',
       4: '#05ffa1',
       5: '#0284c7',
-      6: '#38bdf8'
+      6: '#00f0ff'
     },
     rows: [
-      [0, 6, 6, 0],
-      [0, 2, 1, 2],
-      [2, 1, 4, 2],
-      [5, 4, 4, 2],
-      [1, 3, 2, 0],
-      [0, 2, 0, 0]
+      [0, 6, 6, 0, 0, 0],
+      [0, 2, 1, 2, 0, 0],
+      [2, 5, 1, 5, 2, 0],
+      [1, 4, 5, 1, 5, 2],
+      [4, 3, 4, 5, 2, 2],
+      [5, 4, 1, 2, 0, 0],
+      [2, 5, 2, 0, 0, 0],
+      [2, 3, 0, 0, 0, 0],
+      [2, 0, 0, 0, 0, 0]
+    ]
+  },
+  shield_vanguard: {
+    p: 3.4,
+    palette: {
+      1: '#0b192c',
+      2: '#38bdf8',
+      3: '#ffffff',
+      4: '#00f0ff',
+      5: '#1e40af',
+      6: '#0ea5e9'
+    },
+    rows: [
+      [0, 6, 6, 0, 6, 0, 0, 0],
+      [2, 5, 1, 5, 5, 2, 0, 0],
+      [5, 1, 1, 5, 1, 5, 2, 0],
+      [1, 4, 4, 1, 5, 1, 5, 2],
+      [4, 3, 4, 5, 1, 5, 4, 2],
+      [5, 4, 5, 1, 5, 4, 2, 2],
+      [2, 5, 4, 4, 4, 2, 2, 0],
+      [4, 3, 3, 4, 2, 2, 0, 0],
+      [2, 4, 4, 2, 0, 0, 0, 0],
+      [0, 2, 2, 0, 0, 0, 0, 0]
     ]
   },
   elite_scout: {
-    p: 4.8,
+    p: 3.5,
     palette: {
-      1: '#362408',
+      1: '#1f1608',
       2: '#ffbe0b',
       3: '#ffffff',
       4: '#00f0ff',
@@ -343,33 +403,172 @@ export const PIXEL_SHIPS = {
       6: '#ff5500'
     },
     rows: [
-      [0, 6, 6, 0, 6, 0],
-      [0, 2, 1, 2, 1, 2],
-      [2, 1, 5, 1, 5, 2],
-      [5, 1, 4, 4, 1, 3],
-      [1, 5, 4, 4, 2, 3],
-      [1, 3, 3, 1, 2, 0],
-      [2, 1, 1, 2, 0, 0],
-      [0, 2, 2, 0, 0, 0],
-      [0, 3, 0, 0, 0, 0]
+      [0, 6, 6, 0, 6, 0, 0, 0],
+      [0, 2, 1, 2, 2, 2, 0, 0],
+      [2, 5, 1, 5, 1, 5, 2, 0],
+      [5, 1, 5, 1, 5, 1, 5, 2],
+      [1, 4, 4, 5, 1, 5, 2, 2],
+      [4, 3, 4, 1, 5, 2, 3, 0],
+      [4, 3, 4, 5, 2, 2, 0, 0],
+      [5, 1, 5, 2, 0, 0, 0, 0],
+      [2, 5, 2, 0, 0, 0, 0, 0],
+      [2, 3, 0, 0, 0, 0, 0, 0],
+      [3, 0, 0, 0, 0, 0, 0, 0]
     ]
   },
   interceptor: {
-    p: 3.6,
+    p: 2.9,
     palette: {
-      1: '#0f172a',
+      1: '#0c192c',
       2: '#00f0ff',
       3: '#ffffff',
       4: '#38bdf8',
-      5: '#0284c7',
+      5: '#0369a1',
       6: '#ff0055'
     },
     rows: [
-      [0, 6, 6, 0],
-      [2, 1, 1, 2],
-      [2, 4, 3, 2],
-      [5, 1, 4, 2],
-      [0, 2, 3, 0]
+      [0, 6, 0, 0, 0, 0],
+      [2, 1, 2, 0, 0, 0],
+      [5, 4, 5, 2, 0, 0],
+      [4, 3, 4, 5, 2, 2],
+      [4, 3, 4, 1, 4, 3],
+      [5, 4, 5, 2, 2, 2],
+      [2, 1, 2, 0, 0, 0],
+      [0, 2, 0, 0, 0, 0]
+    ]
+  },
+  cargo_freighter: {
+    p: 3.3,
+    palette: {
+      1: '#1e1b4b',
+      2: '#ffd700',
+      3: '#ffffff',
+      4: '#00f0ff',
+      5: '#4338ca',
+      6: '#ff9500'
+    },
+    rows: [
+      [0, 6, 6, 0, 6, 0, 0],
+      [2, 5, 5, 2, 5, 2, 0],
+      [5, 1, 1, 5, 1, 5, 2],
+      [1, 2, 2, 1, 5, 1, 2],
+      [2, 4, 3, 2, 1, 5, 2],
+      [2, 3, 4, 2, 1, 5, 2],
+      [1, 2, 2, 1, 5, 1, 2],
+      [5, 1, 1, 5, 1, 5, 2],
+      [2, 5, 5, 2, 2, 2, 0],
+      [0, 2, 2, 0, 0, 0, 0]
+    ]
+  },
+  siphon_carrier: {
+    p: 3.4,
+    palette: {
+      1: '#1e1033',
+      2: '#a855f7',
+      3: '#ffffff',
+      4: '#e879f9',
+      5: '#581c87',
+      6: '#00f0ff'
+    },
+    rows: [
+      [0, 0, 6, 6, 0, 0, 0, 0],
+      [2, 2, 5, 5, 2, 0, 0, 0],
+      [5, 1, 1, 1, 5, 2, 0, 0],
+      [1, 5, 4, 1, 1, 5, 2, 0],
+      [4, 3, 4, 5, 1, 1, 5, 2],
+      [4, 3, 4, 5, 1, 1, 5, 2],
+      [1, 5, 4, 1, 1, 5, 2, 0],
+      [5, 1, 1, 1, 5, 2, 0, 0],
+      [2, 2, 5, 5, 2, 0, 0, 0],
+      [0, 0, 2, 2, 0, 0, 0, 0]
+    ]
+  },
+  prism_splitter: {
+    p: 3.0,
+    palette: {
+      1: '#082f49',
+      2: '#22d3ee',
+      3: '#ffffff',
+      4: '#ffbe0b',
+      5: '#0284c7',
+      6: '#67e8f9'
+    },
+    rows: [
+      [2, 0, 0, 0, 0, 0],
+      [3, 2, 0, 0, 0, 0],
+      [5, 1, 2, 0, 0, 0],
+      [1, 5, 1, 2, 0, 0],
+      [4, 3, 5, 1, 2, 0],
+      [4, 3, 5, 1, 2, 2],
+      [1, 5, 1, 2, 0, 0],
+      [5, 1, 2, 0, 0, 0],
+      [3, 2, 0, 0, 0, 0],
+      [2, 0, 0, 0, 0, 0]
+    ]
+  },
+  railgun_sniper: {
+    p: 2.9,
+    palette: {
+      1: '#260811',
+      2: '#ff1744',
+      3: '#ffffff',
+      4: '#ffbe0b',
+      5: '#7f1d1d',
+      6: '#ff5500'
+    },
+    rows: [
+      [0, 6, 0, 0, 0, 0],
+      [2, 5, 2, 0, 0, 0],
+      [5, 1, 5, 2, 0, 0],
+      [1, 4, 1, 5, 2, 0],
+      [4, 3, 1, 1, 5, 2],
+      [5, 1, 5, 2, 2, 0],
+      [2, 1, 2, 0, 0, 0],
+      [0, 2, 2, 0, 0, 0],
+      [0, 2, 3, 0, 0, 0],
+      [0, 2, 3, 0, 0, 0],
+      [0, 3, 0, 0, 0, 0]
+    ]
+  },
+  gravity_pulsar: {
+    p: 3.1,
+    palette: {
+      1: '#17153b',
+      2: '#818cf8',
+      3: '#ffffff',
+      4: '#f472b6',
+      5: '#4338ca',
+      6: '#c084fc'
+    },
+    rows: [
+      [2, 2, 2, 0, 0, 0],
+      [5, 1, 5, 2, 0, 0],
+      [1, 4, 1, 5, 2, 0],
+      [4, 3, 4, 1, 5, 2],
+      [4, 3, 4, 1, 5, 2],
+      [1, 4, 1, 5, 2, 0],
+      [5, 1, 5, 2, 0, 0],
+      [2, 2, 2, 0, 0, 0]
+    ]
+  },
+  cosmic_swarmer: {
+    p: 2.3,
+    palette: {
+      1: '#2d0618',
+      2: '#ff0077',
+      3: '#ffffff',
+      4: '#00f0ff',
+      5: '#9d174d',
+      6: '#ffbe0b'
+    },
+    rows: [
+      [6, 0, 0, 0, 0],
+      [2, 5, 2, 0, 0],
+      [5, 1, 5, 2, 2],
+      [4, 3, 1, 5, 2],
+      [2, 4, 2, 0, 0],
+      [2, 2, 0, 0, 0],
+      [3, 0, 0, 0, 0]
     ]
   }
 };
@@ -1814,7 +2013,7 @@ export class Enemy {
       return;
     }
 
-    // Fast-path for cosmic swarmers ("balık" / mini sürü - Sıfır gereksiz state değişimi, 60fps)
+    // Fast-path for cosmic swarmers (crisp 8-bit pixel mini-wasp drone, 60fps)
     if (this.isSwarmer || this.type === 'cosmic_swarmer') {
       ctx.save();
       ctx.translate(this.x, this.y);
@@ -1825,36 +2024,7 @@ export class Enemy {
       const targetBank = Math.max(-0.24, Math.min(0.24, moveX * 0.08));
       this.bankAngle = (this.bankAngle || 0) * 0.84 + targetBank * 0.16;
       ctx.rotate(this.bankAngle);
-
-      const flutter = Math.sin((this.time || 0) * 0.45) * 0.4;
-      const r = this.radius || 9;
-      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : 'rgba(255, 0, 119, 0.75)';
-      if (typeof ctx.ellipse === 'function') {
-        ctx.beginPath();
-        ctx.ellipse(-r * 0.7, 0, r * 0.65, Math.max(1, r * 0.35 + flutter * 2), -0.4, 0, Math.PI * 2);
-        ctx.ellipse(r * 0.7, 0, r * 0.65, Math.max(1, r * 0.35 - flutter * 2), 0.4, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.arc(-r * 0.7, 0, Math.max(1, r * 0.5), 0, Math.PI * 2);
-        ctx.arc(r * 0.7, 0, Math.max(1, r * 0.5), 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#ff1744';
-      ctx.beginPath();
-      ctx.moveTo(0, r * 1.1);
-      ctx.lineTo(r * 0.65, -r * 0.3);
-      ctx.lineTo(0, -r * 1.0);
-      ctx.lineTo(-r * 0.65, -r * 0.3);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#00f0ff';
-      ctx.beginPath();
-      ctx.arc(0, r * 0.2, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-
+      this.drawPixelShip(ctx, 'cosmic_swarmer');
       ctx.restore();
       return;
     }
@@ -1997,32 +2167,12 @@ export class Enemy {
     }
 
     if (this.type === 'kamikaze') {
-      const angle = this.charging ? Math.atan2(this.chargeVy, this.chargeVx) + Math.PI / 2 : Math.PI;
+      const angle = this.charging ? Math.atan2(this.chargeVy, this.chargeVx) - Math.PI / 2 : 0;
       ctx.rotate(angle);
-
-      const blink = Math.sin(Date.now() * 0.025) > 0;
-      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : (this.charging ? (blink ? '#ff0055' : '#ffbe0b') : '#ff0055');
       if (this.charging) {
-        drawCachedNeonGlow(ctx, 0, 0, this.radius * 0.9, '#ff0055', 0.6);
+        drawCachedNeonGlow(ctx, 0, 0, this.radius * 0.9, '#ff0055', 0.55);
       }
-
-      ctx.beginPath();
-      ctx.moveTo(0, -this.radius * 1.3);
-      ctx.lineTo(this.radius, this.radius);
-      ctx.lineTo(0, this.radius * 0.4);
-      ctx.lineTo(-this.radius, this.radius);
-      ctx.closePath();
-      ctx.fill();
-
-      if (this.charging) {
-        ctx.fillStyle = '#ffd700';
-        ctx.beginPath();
-        ctx.moveTo(-5, this.radius * 0.5);
-        ctx.lineTo(0, this.radius * 1.6 + Math.random() * 6);
-        ctx.lineTo(5, this.radius * 0.5);
-        ctx.closePath();
-        ctx.fill();
-      }
+      this.drawPixelShip(ctx, 'kamikaze');
       ctx.restore();
       return;
     }
@@ -2258,36 +2408,8 @@ export class Enemy {
         ctx.fill();
       }
     } else if (this.type === 'cargo_freighter') {
-      // Zırhlı Kozmik Kargo Taşıyıcı
-      ctx.fillStyle = '#1e1b4b';
-      ctx.strokeStyle = '#ffd700';
-      ctx.lineWidth = 2.4;
-
-      ctx.beginPath();
-      ctx.moveTo(0, this.radius);
-      ctx.lineTo(-this.radius * 0.9, this.radius * 0.4);
-      ctx.lineTo(-this.radius * 0.9, -this.radius * 0.5);
-      ctx.lineTo(0, -this.radius);
-      ctx.lineTo(this.radius * 0.9, -this.radius * 0.5);
-      ctx.lineTo(this.radius * 0.9, this.radius * 0.4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      const cargoPulse = 0.5 + Math.sin((this.y || 0) * 0.1) * 0.5;
-      ctx.fillStyle = `rgba(255, 215, 0, ${0.4 + cargoPulse * 0.6})`;
-      ctx.fillRect(-this.radius * 0.45, -this.radius * 0.35, this.radius * 0.9, this.radius * 0.7);
-
-      // 8-bit Retro Pixel Kargo Sandığı
-      ctx.fillStyle = '#ffbe0b';
-      ctx.fillRect(-5, -4, 10, 8);
-      ctx.fillStyle = '#030816';
-      ctx.fillRect(-3, -2, 6, 4);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-1, -2, 2, 4);
-      ctx.fillRect(-3, -1, 6, 2);
-      ctx.fillStyle = '#00f0ff';
-      ctx.fillRect(-1, -1, 2, 2);
+      // 8-bit Retro Piksel Zırhlı Kozmik Kargo Taşıyıcı
+      this.drawPixelShip(ctx, 'cargo_freighter');
     } else if (this.type === 'scout') {
       // 8-bit Retro Piksel Avcı Gemi
       this.drawPixelShip(ctx, 'scout');
@@ -2295,16 +2417,18 @@ export class Enemy {
       // 8-bit Retro Piksel Zırhlı Kruvazör
       this.drawPixelShip(ctx, 'cruiser');
     } else if (this.type === 'shield_vanguard') {
-      this.drawPixelShip(ctx, 'cruiser');
-      // Ön Koruyucu Mavi Neon Kuvvet Kalkanı (Frontal Energy Forcefield)
+      this.drawPixelShip(ctx, 'shield_vanguard');
+      // Ön Koruyucu Piksel Mavi Neon Kuvvet Kalkanı (Stepped Pixel Energy Forcefield)
       const shieldPulse = 0.65 + Math.sin(Date.now() * 0.008) * 0.35;
       ctx.save();
-      ctx.strokeStyle = `rgba(56, 189, 248, ${shieldPulse})`;
-      ctx.lineWidth = 3.5;
-      drawCachedNeonGlow(ctx, 0, 4, this.radius * 1.25, '#00f0ff', 0.55);
-      ctx.beginPath();
-      ctx.arc(0, 4, this.radius * 1.35, Math.PI * 0.15, Math.PI * 0.85);
-      ctx.stroke();
+      drawCachedNeonGlow(ctx, 0, 4, this.radius * 1.2, '#00f0ff', 0.45);
+      ctx.fillStyle = `rgba(56, 189, 248, ${shieldPulse})`;
+      const sr = this.radius * 1.15;
+      for (let i = -3; i <= 3; i++) {
+        const bx = i * 5;
+        const by = sr - Math.abs(i) * 1.6;
+        ctx.fillRect(bx - 2, by, 4, 3);
+      }
       ctx.restore();
     } else if (this.type === 'tether_drone') {
       this.drawPixelShip(ctx, 'interceptor');
@@ -2312,14 +2436,11 @@ export class Enemy {
       const sparkPulse = 0.6 + Math.sin(Date.now() * 0.015) * 0.4;
       ctx.save();
       ctx.strokeStyle = `rgba(0, 240, 255, ${sparkPulse})`;
-      ctx.lineWidth = 2.2;
-      drawCachedNeonGlow(ctx, 0, 0, this.radius * 1.1, '#00f0ff', 0.5);
-      ctx.beginPath();
-      ctx.arc(0, 0, this.radius * 1.15, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.lineWidth = 2.0;
+      drawCachedNeonGlow(ctx, 0, 0, this.radius * 1.05, '#00f0ff', 0.45);
       ctx.fillStyle = '#00f0ff';
-      ctx.fillRect(-this.radius * 0.85, -2, 4, 4);
-      ctx.fillRect(this.radius * 0.85 - 4, -2, 4, 4);
+      ctx.fillRect(-this.radius * 0.9, -2, 4, 4);
+      ctx.fillRect(this.radius * 0.9 - 4, -2, 4, 4);
       ctx.restore();
     } else if (this.isBoss) {
       this.drawPixelArtBoss(ctx);
@@ -2340,55 +2461,21 @@ export class Enemy {
         ctx.stroke();
       }
     } else if (this.type === 'siphon_carrier') {
-      // Suru Tasiyici & Kalkan Baglayici (Mor Hexagonal Tasiyici)
-      const r = this.radius || 24;
-      const pulse = 0.6 + Math.sin((this.aliveTime || 0) * 0.14) * 0.4;
-      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#1e1033';
-      ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : '#a855f7';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      for (let h = 0; h < 6; h++) {
-        const ang = (h * Math.PI) / 3;
-        const px = Math.cos(ang) * r;
-        const py = Math.sin(ang) * (r * 0.85);
-        if (h === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Hangar core
-      ctx.fillStyle = `rgba(232, 121, 249, ${pulse})`;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.36, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#00f0ff';
+      // 8-bit Retro Piksel Suru Tasiyici & Kalkan Baglayici
+      this.drawPixelShip(ctx, 'siphon_carrier');
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.55)';
       ctx.lineWidth = 1.6;
+      if (ctx.setLineDash) ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      ctx.arc(0, 0, r * 1.18, 0, Math.PI * 2);
+      ctx.arc(0, 0, (this.radius || 24) * 1.18, 0, Math.PI * 2);
       ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
     } else if (this.type === 'prism_splitter') {
-      // Graze Besleyen Prizma Avcisi (Donen Camgobegi Elmas)
-      const r = this.radius || 16;
+      // 8-bit Retro Piksel Graze Besleyen Prizma Avcisi
       ctx.rotate(this.prismPhase || 0);
-      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#082f49';
-      ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : '#22d3ee';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(0, -r * 1.12);
-      ctx.lineTo(r * 1.0, 0);
-      ctx.lineTo(0, r * 1.12);
-      ctx.lineTo(-r * 1.0, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ffbe0b';
-      ctx.beginPath();
-      ctx.arc(0, 0, 4, 0, Math.PI * 2);
-      ctx.fill();
+      this.drawPixelShip(ctx, 'prism_splitter');
     } else if (this.type === 'railgun_sniper') {
-      // Telgrafli Keskin Nisanci
-      const r = this.radius || 15;
+      // 8-bit Retro Piksel Telgrafli Keskin Nisanci
       if (this.sniperState === 'aim' && this.sniperTelegraphTimer > 0) {
         const prog = 1 - Math.max(0, this.sniperTelegraphTimer / (this.sniperTelegraphFrames || 84));
         const aim = this.sniperAimAngle !== undefined ? this.sniperAimAngle : Math.PI / 2;
@@ -2403,23 +2490,16 @@ export class Enemy {
         if (ctx.setLineDash) ctx.setLineDash([]);
         ctx.restore();
       }
-      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#260811';
-      ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : '#ff1744';
-      ctx.lineWidth = 2.0;
-      ctx.beginPath();
-      ctx.moveTo(0, r * 1.25);
-      ctx.lineTo(r * 0.72, -r * 0.45);
-      ctx.lineTo(0, -r * 0.95);
-      ctx.lineTo(-r * 0.72, -r * 0.45);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, r * 0.25, 3, 0, Math.PI * 2);
-      ctx.fill();
+      if (this.sniperAimAngle !== undefined && this.sniperState === 'aim') {
+        ctx.save();
+        ctx.rotate(this.sniperAimAngle - Math.PI / 2);
+        this.drawPixelShip(ctx, 'railgun_sniper');
+        ctx.restore();
+      } else {
+        this.drawPixelShip(ctx, 'railgun_sniper');
+      }
     } else if (this.type === 'gravity_pulsar') {
-      // Cekim / Itim Nabiz Dronu
+      // 8-bit Retro Piksel Cekim / Itim Nabiz Dronu
       const r = this.radius || 19;
       const isPull = this.pulsarMode === 'pull';
       const pCol = isPull ? '#818cf8' : '#f472b6';
@@ -2437,18 +2517,7 @@ export class Enemy {
         if (ctx.setLineDash) ctx.setLineDash([]);
         ctx.restore();
       }
-      ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : '#17153b';
-      ctx.strokeStyle = this.hitFlash > 0 ? '#ffffff' : pCol;
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
-      ctx.stroke();
+      this.drawPixelShip(ctx, 'gravity_pulsar');
     } else if (this.type === 'elite_scout') {
       // 8-bit Retro Piksel Altın Elit Avcı
       const pulse = 0.5 + Math.sin(this.time * 0.1) * 0.5;
@@ -2483,181 +2552,51 @@ export class Enemy {
 
   
   drawPixelShip(ctx, spriteKey) {
+    const sprite = PIXEL_SHIPS[spriteKey] || PIXEL_SHIPS.scout;
+    const rows = sprite.rows;
+    const h = rows.length;
+    const halfCols = rows[0] ? rows[0].length : 6;
     const r = this.radius || 18;
+    // Scale crisp pixel size proportionally to radius while keeping integer-like crisp blocks
+    const targetSpan = r * 2.15;
+    const p = Math.max(1.8, Math.min(sprite.p * 1.25, targetSpan / Math.max(h, halfCols * 2 - 1)));
     const isHit = this.hitFlash > 0;
-    const primary = isHit ? '#ffffff' : (this.color || '#00f0ff');
-    const tNow = (this.aliveTime || 0) * 0.25;
-    const thrusterLen = r * (0.48 + Math.sin(tNow) * 0.16);
+    const flicker = ((this.aliveTime || 0) >> 2) & 1;
+    const offsetY = -(h * p) / 2;
 
     ctx.save();
+    for (let y = 0; y < h; y++) {
+      const row = rows[y];
+      const py = offsetY + y * p;
+      for (let x = 0; x < row.length; x++) {
+        const val = row[x];
+        if (val === 0) continue;
 
-    // 1. Arka İkiz Motor Plazma Alevleri (Gemi aşağı baktığı için motorlar üst/arka kısımdadır)
-    if (!isHit) {
-      const thrustCol = spriteKey === 'elite_scout' ? '#ff9500' : (spriteKey === 'dive_bomber' ? '#ff0055' : '#00f0ff');
-      const engineOffset = spriteKey === 'cruiser' ? r * 0.42 : r * 0.28;
-      for (const side of [-1, 1]) {
-        ctx.fillStyle = thrustCol;
-        ctx.globalAlpha = 0.78;
-        ctx.beginPath();
-        ctx.moveTo(side * engineOffset - 3.2, -r * 0.62);
-        ctx.lineTo(side * engineOffset, -r * 0.62 - thrusterLen);
-        ctx.lineTo(side * engineOffset + 3.2, -r * 0.62);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.globalAlpha = 0.9;
-        ctx.beginPath();
-        ctx.moveTo(side * engineOffset - 1.4, -r * 0.62);
-        ctx.lineTo(side * engineOffset, -r * 0.62 - thrusterLen * 0.52);
-        ctx.lineTo(side * engineOffset + 1.4, -r * 0.62);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1.0;
-    }
+        let col;
+        if (isHit) {
+          col = val === 6 ? '#ffbe0b' : '#ffffff';
+        } else if (val === 6) {
+          // Animated crisp pixel thruster flame
+          col = flicker ? '#ffffff' : (sprite.palette[6] || '#ff6b00');
+        } else if (val === 2 && this.color && spriteKey === 'scout') {
+          col = this.color;
+        } else if (val === 2 && spriteKey === 'gravity_pulsar') {
+          col = this.pulsarMode === 'pull' ? '#818cf8' : '#f472b6';
+        } else if (val === 4 && spriteKey === 'kamikaze' && this.charging) {
+          col = flicker ? '#ffffff' : '#ffbe0b';
+        } else {
+          col = sprite.palette[val] || '#00f0ff';
+        }
 
-    // 2. Yüksek Detaylı Metalik Bilimkurgu Gövdeler (Özellikle Altın/Sarı Elit Avcı ve Tüm Dronlar)
-    if (spriteKey === 'elite_scout') {
-      // Altın Zırhlı Elit Önleyici (Sarı Sahte Piksel Yerine Gerçekçi Zırhlı Kanat & Obsidyen Gövde)
-      ctx.fillStyle = isHit ? '#ffffff' : '#1f1608';
-      ctx.strokeStyle = isHit ? '#ffffff' : '#ffbe0b';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, r * 1.08);
-      ctx.lineTo(r * 0.42, r * 0.35);
-      ctx.lineTo(r * 1.08, -r * 0.22);
-      ctx.lineTo(r * 0.88, -r * 0.72);
-      ctx.lineTo(r * 0.32, -r * 0.48);
-      ctx.lineTo(0, -r * 0.78);
-      ctx.lineTo(-r * 0.32, -r * 0.48);
-      ctx.lineTo(-r * 0.88, -r * 0.72);
-      ctx.lineTo(-r * 1.08, -r * 0.22);
-      ctx.lineTo(-r * 0.42, r * 0.35);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      if (!isHit) {
-        // Altın zırh plakaları
-        ctx.fillStyle = '#d97706';
-        ctx.beginPath();
-        ctx.moveTo(0, r * 0.78);
-        ctx.lineTo(r * 0.68, -r * 0.25);
-        ctx.lineTo(r * 0.32, -r * 0.38);
-        ctx.lineTo(0, r * 0.15);
-        ctx.lineTo(-r * 0.32, -r * 0.38);
-        ctx.lineTo(-r * 0.68, -r * 0.25);
-        ctx.closePath();
-        ctx.fill();
-
-        // Parlayan Siber-Cam Kokpit
-        ctx.fillStyle = '#00f0ff';
-        ctx.beginPath();
-        ctx.ellipse(0, r * 0.16, r * 0.18, r * 0.32, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(-1.5, r * 0.02, 3, r * 0.18);
-
-        // Kanat ucu enerji nodları
-        ctx.fillStyle = '#ff5500';
-        ctx.fillRect(-r * 0.96, -r * 0.34, 3.5, 5);
-        ctx.fillRect(r * 0.96 - 3.5, -r * 0.34, 3.5, 5);
-      }
-    } else if (spriteKey === 'cruiser') {
-      // Ağır Zırhlı Kruvazör
-      ctx.fillStyle = isHit ? '#ffffff' : '#12182b';
-      ctx.strokeStyle = primary;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, r * 1.05);
-      ctx.lineTo(r * 0.55, r * 0.55);
-      ctx.lineTo(r * 0.98, 0);
-      ctx.lineTo(r * 0.82, -r * 0.75);
-      ctx.lineTo(r * 0.35, -r * 0.62);
-      ctx.lineTo(-r * 0.35, -r * 0.62);
-      ctx.lineTo(-r * 0.82, -r * 0.75);
-      ctx.lineTo(-r * 0.98, 0);
-      ctx.lineTo(-r * 0.55, r * 0.55);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      if (!isHit) {
-        ctx.fillStyle = primary;
-        ctx.globalAlpha = 0.28;
-        ctx.fillRect(-r * 0.45, -r * 0.45, r * 0.9, r * 0.85);
-        ctx.globalAlpha = 1.0;
-        ctx.fillStyle = '#38bdf8';
-        ctx.beginPath();
-        ctx.moveTo(0, r * 0.55);
-        ctx.lineTo(r * 0.22, r * 0.05);
-        ctx.lineTo(-r * 0.22, r * 0.05);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(-2, r * 0.15, 4, r * 0.22);
-      }
-    } else if (spriteKey === 'dive_bomber') {
-      // İleri Açılı Ok-Kanat Kamikaze / Dalış Bombacısı
-      ctx.fillStyle = isHit ? '#ffffff' : '#240b18';
-      ctx.strokeStyle = isHit ? '#ffffff' : '#ff0055';
-      ctx.lineWidth = 1.9;
-      ctx.beginPath();
-      ctx.moveTo(0, r * 1.12);
-      ctx.lineTo(r * 0.35, r * 0.1);
-      ctx.lineTo(r * 0.95, r * 0.42);
-      ctx.lineTo(r * 0.65, -r * 0.68);
-      ctx.lineTo(0, -r * 0.42);
-      ctx.lineTo(-r * 0.65, -r * 0.68);
-      ctx.lineTo(-r * 0.95, r * 0.42);
-      ctx.lineTo(-r * 0.35, r * 0.1);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      if (!isHit) {
-        ctx.fillStyle = '#ffbe0b';
-        ctx.beginPath();
-        ctx.arc(0, r * 0.22, r * 0.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(0, r * 0.22, r * 0.09, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else {
-      // Keskin Hatlı Avcı / Dron (scout, escort_fighter, interceptor)
-      ctx.fillStyle = isHit ? '#ffffff' : '#0f172a';
-      ctx.strokeStyle = primary;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(0, r * 1.05);
-      ctx.lineTo(r * 0.42, r * 0.2);
-      ctx.lineTo(r * 0.95, -r * 0.35);
-      ctx.lineTo(r * 0.55, -r * 0.72);
-      ctx.lineTo(0, -r * 0.45);
-      ctx.lineTo(-r * 0.55, -r * 0.72);
-      ctx.lineTo(-r * 0.95, -r * 0.35);
-      ctx.lineTo(-r * 0.42, r * 0.2);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      if (!isHit) {
-        ctx.fillStyle = primary;
-        ctx.globalAlpha = 0.32;
-        ctx.beginPath();
-        ctx.moveTo(0, r * 0.75);
-        ctx.lineTo(r * 0.55, -r * 0.25);
-        ctx.lineTo(-r * 0.55, -r * 0.25);
-        ctx.closePath();
-        ctx.fill();
-        ctx.globalAlpha = 1.0;
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.ellipse(0, r * 0.18, r * 0.14, r * 0.26, 0, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillStyle = col;
+        if (x === 0) {
+          ctx.fillRect(-p * 0.5, py, p + 0.35, p + 0.35);
+        } else {
+          ctx.fillRect(x * p - p * 0.5, py, p + 0.35, p + 0.35);
+          ctx.fillRect(-x * p - p * 0.5, py, p + 0.35, p + 0.35);
+        }
       }
     }
-
     ctx.restore();
   }
 

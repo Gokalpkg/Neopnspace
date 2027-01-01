@@ -605,198 +605,207 @@ export function getAugmentSlotPixelSvg(slotKey, color = '#00f0ff', size = 32) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. LEVEL-UP & ARCHIVE CODEX SPRITES (16x16 Crisp Pixel Art)
+// 5. LEVEL-UP, RELIC & ARCHIVE CODEX SPRITES (16x16 High-Craft Shaded Pixel Art)
 // ---------------------------------------------------------------------------
 const PIXEL_UPGRADES = {
+  // Twin-barrel neon plasma cannon
   laser: {
     color: '#00f0ff',
     rows: [
       '....W......W....',
       '...WCW....WCW...',
-      '...WCW....WCW...',
-      '...CCC....CCC...',
-      '...CDC....CDC...',
-      '...CDC....CDC...',
-      '...CDCCCCCCDC...',
-      '...CDCCWWCCDC...',
-      '...CDCCWWCCDC...',
-      '...CDCCCCCCDC...',
-      '...CDC....CDC...',
-      '...CDC....CDC...',
-      '...CCC....CCC...',
-      '....D......D....',
-      '................',
+      '...BCB....BCB...',
+      '...BCB....BCB...',
+      '..BBCB....BCBB..',
+      '..BDOB....BODB..',
+      '..BDOCBBBBOCDB..',
+      '..BDOCWWWWOCDB..',
+      '..BDOCWCCWOCDB..',
+      '..BDOCCCCCCODB..',
+      '...BDOOOOOODB...',
+      '...BDDDDDDDDB...',
+      '....BB.OO.BB....',
+      '.......YY.......',
+      '.......W........',
       '................'
     ],
-    palette: { C: '#00f0ff', D: '#072442', W: '#ffffff' }
+    palette: { C: '#00f0ff', B: '#0284c7', O: '#1e3a5f', D: '#091428', W: '#ffffff', Y: '#ffbe0b' }
   },
+  // Overclocked twin lightning bolt (Aşırı Yükleme / Fire Rate)
   fireRate: {
     color: '#ffbe0b',
     rows: [
-      '........YY......',
-      '.......YWW......',
-      '......YWW.......',
-      '.....YWWY.......',
-      '....YWWYY.......',
-      '...YWWYYYYYY....',
-      '...WWWWWWWWY....',
-      '.......YYWWY....',
-      '......YYWWY.....',
-      '.....YYWWY......',
-      '....YYWWY.......',
-      '.....WWY........',
-      '....YYY.........',
-      '...YY...........',
-      '................',
+      '........OYY.....',
+      '.......OYYW.....',
+      '......OYYW......',
+      '.....OYYWO......',
+      '....OYYWYO......',
+      '...OYYWYYYYO....',
+      '..OYYWWWWWWYO...',
+      '..OOYYYYYYWYO...',
+      '.......OYWWYO...',
+      '......OYWWYO....',
+      '.....OYWWYO.....',
+      '....OYWWYO......',
+      '...OYWYYO.......',
+      '...OYYYO........',
+      '...OO...........',
       '................'
     ],
-    palette: { Y: '#ffbe0b', W: '#ffffff' }
+    palette: { Y: '#ffbe0b', O: '#d97706', W: '#ffffff' }
   },
+  // Sleek homing warhead missile
   missiles: {
     color: '#ff5500',
     rows: [
       '.......RR.......',
-      '......RRRR......',
-      '......RWW R.....'.replace(/ /g, 'R'),
-      '.....WWWWWW.....',
-      '.....WWDDWW.....',
-      '.....WWDDWW.....',
-      '....OWWWWWWO....',
-      '...OOWWWWWWO....',
-      '..OOOWWWWWWO....',
-      '..OO.WWWWWW.OO..',
+      '......RWRR......',
+      '.....RRWWRR.....',
+      '.....RWWWWB.....',
+      '.....BWWSSB.....',
+      '.....BWWSSB.....',
+      '....OBWWSSBO....',
+      '...OOBWWSSBOO...',
+      '..OOOBWWSSBOOO..',
+      '..OO.BBBBBB.OO..',
       '.....OYYYYO.....',
-      '......OYYO......',
-      '.......WW.......',
+      '.....ROWWOR.....',
+      '......ROOR......',
       '.......YY.......',
-      '................',
+      '.......W........',
       '................'
     ],
-    palette: { R: '#ff0055', O: '#ff5500', Y: '#ffd700', W: '#e2e8f0', D: '#334155' }
+    palette: { R: '#ff0055', O: '#ff5500', Y: '#ffd700', W: '#f1f5f9', S: '#94a3b8', B: '#334155' }
   },
+  // High-voltage Tesla coil tower with crackling electric arcs
   tesla: {
     color: '#38bdf8',
     rows: [
       '..C..........C..',
-      '...CC......CC...',
-      '....C..CC..C....',
-      '.....CCWWCC.....',
-      '....CCWWWWCC....',
-      '...CCWWCCWWCC...',
-      '..CCWWCCCCWWCC..',
-      '..CCWWCCCCWWCC..',
-      '...CCWWCCWWCC...',
-      '....CCWWWWCC....',
-      '.....CCWWCC.....',
-      '....C..CC..C....',
-      '...CC......CC...',
-      '..C..........C..',
-      '................',
+      '...CC..WW..CC...',
+      '....C.WCCW.C....',
+      '.....WCWWCW.....',
+      '..C..WCCCCW..C..',
+      '...CC.BBBB.CC...',
+      '....C.BWWB.C....',
+      '......BCCB......',
+      '.....BBCCBB.....',
+      '.....BWWWWB.....',
+      '.....BBBBBB.....',
+      '....BBDDDDDB....',
+      '...BBDCCCCDBB...',
+      '...BBBBBBBBBB...',
+      '....DDDDDDDD....',
       '................'
     ],
-    palette: { C: '#00f0ff', W: '#ffffff' }
+    palette: { C: '#00f0ff', B: '#0284c7', D: '#0c1b33', W: '#ffffff' }
   },
+  // Sleek twin-wing emerald combat drone
   drones: {
     color: '#05ffa1',
     rows: [
       '.......GG.......',
-      '......GDDG......',
-      '.....GDDDDG.....',
-      '..GG.GDDDDG.GG..',
-      '.GDDGGWWWWGGDDG.',
-      '.GDDGGWGGWGGDDG.',
-      '.GDDGGWGGWGGDDG.',
-      '.GDDGGWWWWGGDDG.',
-      '..GG.GDDDDG.GG..',
-      '.....GDDDDG.....',
-      '......GDDG......',
-      '.......GG.......',
-      '................',
+      '......GWWG......',
+      '.....GGDDGG.....',
+      '..GG.GDGGDG.GG..',
+      '.GDGGDDWWDDGGDG.',
+      '.GDGDDWCCWDDGDG.',
+      '.GDGDDWCCWDDGDG.',
+      '.GDGGDDWWDDGGDG.',
+      '..GG.GDGGDG.GG..',
+      '.....GGDDGG.....',
+      '....GG.GG.GG....',
+      '....C......C....',
+      '....W......W....',
       '................',
       '................',
       '................'
     ],
-    palette: { G: '#05ffa1', D: '#06261d', W: '#ffffff' }
+    palette: { G: '#05ffa1', C: '#00f0ff', D: '#06261d', W: '#ffffff' }
   },
+  // Concentric crimson EMP shockwave pulse
   emp: {
     color: '#ff0055',
     rows: [
-      '.......RR.......',
-      '....RRR..RRR....',
-      '..RR........RR..',
-      '.R....RRRR....R.',
-      '.R..RRWWWWWR..R.',
-      'R..RWW....WWR..R',
-      'R..RW..RR..WR..R',
-      'R..RW..WW..WR..R',
-      'R..RW..RR..WR..R',
-      'R..RWW....WWR..R',
-      '.R..RRWWWWWR..R.',
-      '.R....RRRR....R.',
-      '..RR........RR..',
-      '....RRR..RRR....',
-      '.......RR.......',
+      '.....RRRRRR.....',
+      '...RR......RR...',
+      '..R...OOOO...R..',
+      '.R..OO....OO..R.',
+      '.R.O..RWWWR.O.R.',
+      'R..O.RWDDWR.O..R',
+      'R.O..WDWWDW..O.R',
+      'R.O..WDWWDW..O.R',
+      'R..O.RWDDWR.O..R',
+      '.R.O..RWWWR.O.R.',
+      '.R..OO....OO..R.',
+      '..R...OOOO...R..',
+      '...RR......RR...',
+      '.....RRRRRR.....',
+      '................',
       '................'
     ],
-    palette: { R: '#ff0055', W: '#ffffff' }
+    palette: { R: '#ff0055', O: '#fb7185', D: '#3b0718', W: '#ffffff' }
   },
+  // Faceted hexagonal energy shield crest
   shield: {
     color: '#00f0ff',
     rows: [
-      '.....CCCCCC.....',
-      '...CCDDDDDDCC...',
-      '..CDDDDDDDDDDC..',
-      '..CDDDCCCCDDDC..',
-      '..CDDCWWWWCDDC..',
-      '..CDDCWCCWCDDC..',
-      '..CDDCWCCWCDDC..',
-      '..CDDCWWWWCDDC..',
-      '..CDDDCCCCDDDC..',
-      '...CDDDDDDDDC...',
-      '....CCDDDDCC....',
-      '.....CCDDCC.....',
+      '....CCCCCCCC....',
+      '..CCBBBBBBBBCC..',
+      '.CBDDDDDDDDDDBC.',
+      '.CBDWWCCCCCCDBC.',
+      '.CBDWBBBBBBBCBC.',
+      '.CBDWBCCCCBBCBC.',
+      '.CBDWBCWWCBBCBC.',
+      '.CBDWBCWWCBBCBC.',
+      '..CBWBCCCCBBBC..',
+      '..CBWBBBBBBBBC..',
+      '...CBDDDDDDDC...',
+      '....CCBBBBCC....',
+      '.....CCBBCC.....',
       '......CCCC......',
       '.......CC.......',
-      '................',
       '................'
     ],
-    palette: { C: '#00f0ff', D: '#071c33', W: '#ffffff' }
+    palette: { C: '#00f0ff', B: '#0284c7', D: '#071c33', W: '#ffffff' }
   },
+  // Kuantum Çekici: Crisp U-Shaped Quantum Horseshoe Magnet (Red N / Cyan S poles + violet spark)
   magnet: {
     color: '#a855f7',
     rows: [
-      '....W......W....',
-      '..RRR......CCC..',
+      '......W..W......',
+      '..RRR..PP..CCC..',
       '..RWR......CWC..',
       '..RRR......CCC..',
-      '..PPP......PPP..',
-      '..PPP......PPP..',
-      '..PPP......PPP..',
-      '..PPP......PPP..',
-      '..PPPP....PPPP..',
-      '...PPPPPPPPPP...',
-      '....PPPPPPPP....',
-      '.....PPPPPP.....',
-      '................',
+      '..SSS......SSS..',
+      '..SDS......SDS..',
+      '..SDS......SDS..',
+      '..SDS......SDS..',
+      '..SDSS....SSDS..',
+      '...SDSSSSSSDS...',
+      '...SDDDDDDDDS...',
+      '....SSSSSSSS....',
+      '.....SSSSSS.....',
       '................',
       '................',
       '................'
     ],
-    palette: { P: '#a855f7', R: '#ff0055', C: '#00f0ff', W: '#ffffff' }
+    palette: { R: '#ff1744', C: '#00f0ff', S: '#94a3b8', D: '#334155', P: '#c084fc', W: '#ffffff' }
   },
+  // Armored emerald hull heart / nanite repair core
   hull: {
     color: '#10b981',
     rows: [
       '................',
-      '...GG......GG...',
-      '..GGGG....GGGG..',
-      '.GGWWGG..GGGGGG.',
-      '.GGWWGGGGGGGGGG.',
-      '.GGGGGGGGGGGGGG.',
-      '.GGGGGGGGGGGGGG.',
-      '..GGGGGGGGGGGG..',
-      '...GGGGGGGGGG...',
-      '....GGGGGGGG....',
+      '...GGG....GGG...',
+      '..GWWGG..GGGGG..',
+      '.GWGGGGGGGGGGGG.',
+      '.GWGGGGWWGGGGGG.',
+      '.GGGGGGWWGGGGGG.',
+      '.GGGGWWWWWWGGGG.',
+      '..GGGWWWWWWGGG..',
+      '...GGGGWWGGGG...',
+      '....GGGWWGGG....',
       '.....GGGGGG.....',
       '......GGGG......',
       '.......GG.......',
@@ -804,74 +813,78 @@ const PIXEL_UPGRADES = {
       '................',
       '................'
     ],
-    palette: { G: '#10b981', W: '#a7f3d0' }
+    palette: { G: '#10b981', W: '#ecfdf5' }
   },
+  // Escort wingman fighter formation
   wingman: {
     color: '#38bdf8',
     rows: [
-      '.......C........',
-      '......CWC.......',
+      '.......W........',
+      '......WCW.......',
       '.....CCWCC......',
-      '..C..CDWDC..C...',
-      '.CWC.CDCDC.CWC..',
-      '.CDCCCDDDCCCDC..',
-      '.CDDDCCWCCDDDC..',
-      '..CC.CDCDC.CC...',
+      '..C..CBWBC..C...',
+      '.CWC.CBDBC.CWC..',
+      '.CBCCBDDDCCBBC..',
+      '.CBBBCWWWCBBBC..',
+      '.CC..CBDBC..CC..',
       '.....CC.CC......',
-      '.....O...O......',
-      '.....W...W......',
+      '....OO...OO.....',
+      '....YY...YY.....',
       '................',
       '................',
       '................',
       '................',
       '................'
     ],
-    palette: { C: '#38bdf8', D: '#0c1f3a', W: '#ffffff', O: '#00f0ff' }
+    palette: { C: '#38bdf8', B: '#0284c7', D: '#0c1f3a', W: '#ffffff', O: '#ff6b00', Y: '#ffbe0b' }
   },
+  // Razor-toothed crimson plasma circular saw
   plasmaSaw: {
     color: '#f43f5e',
     rows: [
       '.......RR.......',
-      '...R...RR...R...',
+      '...R...RRR..R...',
       '..RRR.RRRR.RRR..',
-      '...RRRRRRRRRR...',
-      '....RRWWWWRR....',
-      '..RRRWWDDWWRRR..',
-      '.RRRRWDWWDWRRRR.',
-      '.RRRRWDWWDWRRRR.',
-      '..RRRWWDDWWRRR..',
-      '....RRWWWWRR....',
-      '...RRRRRRRRRR...',
+      '...RRRRWWRRRR...',
+      '..RRRWDDDDWRRR..',
+      '.RRRWDDWWDDWRRR.',
+      'RRRRWDWSSWDWRRRR',
+      'RRRRWDWSSWDWRRRR',
+      '.RRRWDDWWDDWRRR.',
+      '..RRRWDDDDWRRR..',
+      '...RRRRWWRRRR...',
       '..RRR.RRRR.RRR..',
-      '...R...RR...R...',
+      '...R..RRR...R...',
       '.......RR.......',
       '................',
       '................'
     ],
-    palette: { R: '#f43f5e', W: '#ffffff', D: '#260814' }
+    palette: { R: '#f43f5e', W: '#ffffff', D: '#260814', S: '#ffbe0b' }
   },
+  // Spiked proximity naval/space mine with glowing red trigger
   proximityMines: {
     color: '#f97316',
     rows: [
       '.......O........',
       '..O....O....O...',
-      '...O..OOO..O....',
-      '....OODDDDOO....',
-      '...OODDRRDDOO...',
-      '..OODDRWWRDDOO..',
-      'OOOODDRWWRDDOOOO',
-      '..OODDRWWRDDOO..',
-      '...OODDRRDDOO...',
-      '....OODDDDOO....',
-      '...O..OOO..O....',
+      '...O..SSS..O....',
+      '....SSDDDSS.....',
+      '...SDDRRRDDS....',
+      '..SDDRWWWRDDS...',
+      'OOSDDRWWRWDDSOO.',
+      '..SDDRWWWRDDS...',
+      '...SDDRRRDDS....',
+      '....SSDDDSS.....',
+      '...O..SSS..O....',
       '..O....O....O...',
       '.......O........',
       '................',
       '................',
       '................'
     ],
-    palette: { O: '#f97316', R: '#ff0055', D: '#1f150a', W: '#ffffff' }
+    palette: { O: '#f97316', S: '#64748b', R: '#ff0055', D: '#1e293b', W: '#ffffff' }
   },
+  // Focused solar thermal beam emitter
   thermalBeam: {
     color: '#fb923c',
     rows: [
@@ -880,100 +893,104 @@ const PIXEL_UPGRADES = {
       '.....OYWWYO.....',
       '.....OYWWYO.....',
       '.....OYWWYO.....',
-      '.....OYWWYO.....',
-      '.....OYWWYO.....',
       '....OOYWWYOO....',
-      '...OORYWWYROO...',
+      '....ORYWWYRO....',
       '...ORRYWWYRRO...',
-      '...OORYWWYROO...',
-      '....OOYWWYOO....',
+      '..OORRYWWYRROO..',
+      '..ORRRYWWYRRRO..',
+      '...OOOYWWYOOO...',
       '.....OYYYYO.....',
       '......OYYO......',
+      '.......YY.......',
       '................',
       '................'
     ],
     palette: { O: '#ff5500', Y: '#ffd700', R: '#ff0055', W: '#ffffff' }
   },
+  // Faceted six-point crystalline cryo snowflake shard
   cryoShards: {
     color: '#67e8f9',
     rows: [
       '.......W........',
       '......WCW.......',
       '..W...CCC...W...',
-      '...C..CCC..C....',
+      '...C..CBC..C....',
       '....CCWWWCC.....',
-      '....CWWCWWC.....',
-      '..CCCWCCCWCCC...',
+      '....CWWBWWC.....',
+      '..CCCWBWBWCCC...',
       'WWCCCCWWWCCCCWW.',
-      '..CCCWCCCWCCC...',
-      '....CWWCWWC.....',
+      '..CCCWBWBWCCC...',
+      '....CWWBWWC.....',
       '....CCWWWCC.....',
-      '...C..CCC..C....',
+      '...C..CBC..C....',
       '..W...CCC...W...',
       '......WCW.......',
       '.......W........',
       '................'
     ],
-    palette: { C: '#38bdf8', W: '#ecfeff' }
+    palette: { C: '#38bdf8', B: '#0284c7', W: '#ecfeff' }
   },
+  // Glowing golden nuclear power core (hexagon reactor, NOT a plain box!)
   power_core: {
     color: '#ffbe0b',
     rows: [
-      '....YYYYYYYY....',
-      '...YDDDDDDDDY...',
-      '..YDDYYYYYYDDY..',
-      '..YDYWWWWWWYDY..',
-      '..YDYWYYYYWYDY..',
-      '..YDYWYWWYWYDY..',
-      '..YDYWYWWYWYDY..',
-      '..YDYWYYYYWYDY..',
-      '..YDYWWWWWWYDY..',
-      '..YDDYYYYYYDDY..',
-      '...YDDDDDDDDY...',
-      '....YYYYYYYY....',
-      '................',
-      '................',
+      '.....YYYYYY.....',
+      '...YYOOOOOOYY...',
+      '..YODDDDDDDDOY..',
+      '.YODDYYYYYYDDOY.',
+      '.YODYWWWWWWYDOY.',
+      'YODYYWYYYYWYYDOY',
+      'YODYWYYWWYYWYDOY',
+      'YODYWYYWWYYWYDOY',
+      'YODYYWYYYYWYYDOY',
+      '.YODYWWWWWWYDOY.',
+      '.YODDYYYYYYDDOY.',
+      '..YODDDDDDDDOY..',
+      '...YYOOOOOOYY...',
+      '.....YYYYYY.....',
       '................',
       '................'
     ],
-    palette: { Y: '#ffbe0b', D: '#1c1507', W: '#ffffff' }
+    palette: { Y: '#ffbe0b', O: '#d97706', D: '#1c1507', W: '#ffffff' }
   },
+  // Cryo-vented hourglass / turbine cooldown module (NOT a plain box!)
   cooldown_cooler: {
     color: '#38bdf8',
     rows: [
-      '....CCCCCCCC....',
-      '..CCDDDDDDDDCC..',
-      '..CDDDWWWWDDDC..',
-      '..CDDWCCCCWDDC..',
-      '..CDDWCDDCWDDC..',
-      '..CDDWCDDCWDDC..',
-      '..CDDWCCCCWDDC..',
-      '..CDDDWWWWDDDC..',
+      '..CCCCCCCCCCCC..',
       '..CDDDDDDDDDDC..',
-      '...CCDDDDDDCC...',
-      '....CCCCCCCC....',
-      '......C..C......',
-      '.....WW..WW.....',
+      '...CCWWCCWWCC...',
+      '....CCWWWWCC....',
+      '.....CCWWCC.....',
+      '......CWWC......',
+      '.......WW.......',
+      '......CWWC......',
+      '.....CCWWCC.....',
+      '....CCWWWWCC....',
+      '...CCWWCCWWCC...',
+      '..CDDDDDDDDDDC..',
+      '..CCCCCCCCCCCC..',
       '................',
       '................',
       '................'
     ],
     palette: { C: '#38bdf8', D: '#081b33', W: '#ffffff' }
   },
+  // Shimmering crystal shrapnel cluster
   crystal_shrapnel: {
     color: '#bf5af2',
     rows: [
-      '.......P........',
-      '..P...PPP...P...',
-      '...P.PPWPP.P....',
-      '....PPWWWPP.....',
-      '...PPWWWWWPP....',
-      '..PPWWCCCWWPP...',
-      '..PPWCCCCCWPP...',
-      '...PPCCCCCPP....',
-      '....PPCCCPP.....',
-      '...P.PPCPP.P....',
-      '..P...PPP...P...',
+      '.......W........',
+      '..P...PWP...C...',
+      '...P.PPWPP.C....',
+      '....PPWWWCC.....',
+      '...PPWWWWWCC....',
+      '..PPWWCCCWWCC...',
+      '..PPWCCCCCWCC...',
+      '...PPCCCCCCC....',
+      '....PPCCCCC.....',
+      '...P.PPCCC.C....',
+      '..P...PPP...C...',
       '.......P........',
       '................',
       '................',
@@ -981,6 +998,449 @@ const PIXEL_UPGRADES = {
       '................'
     ],
     palette: { P: '#bf5af2', C: '#00f0ff', W: '#ffffff' }
+  },
+  // === DEDICATED COSMIC RELIC SPRITES (ALL 20 UNIQUE!) ===
+  // Manyetik Aşırı Yük: Radial Electromagnetic Vortex Burst + Lightning Core (ZERO horseshoe!)
+  magnetic_overdrive: {
+    color: '#c084fc',
+    rows: [
+      '....PP....CC....',
+      '..PP..W..W..CC..',
+      '.P..CCYYYYCC..C.',
+      '.P.C..YWWY..C.C.',
+      'P..C.YWYYWY.C..C',
+      '..PC.YWWWWY.CP..',
+      '.W.C.YYWWYY.C.W.',
+      '....PPWWWWPP....',
+      '....PPWWWWPP....',
+      '.W.C.YYWWYY.C.W.',
+      '..PC.YWWWWY.CP..',
+      'C..C.YWYYWY.C..P',
+      '.C.C..YWWY..C.P.',
+      '.C..CCYYYYCC..P.',
+      '..CC..W..W..PP..',
+      '....CC....PP....'
+    ],
+    palette: { P: '#c084fc', C: '#00f0ff', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  // Astral Harvester: Golden Crescent Scythe + Emerald Star Crystal
+  astral_harvester: {
+    color: '#05ffa1',
+    rows: [
+      '.....YYYYYY.....',
+      '...YYWWWWWWYY...',
+      '..YYWW....YYYO..',
+      '.YYW....G...OO..',
+      '.YW....GWG......',
+      'YYW...GWWWG.....',
+      'YY....GWWWG.....',
+      'YY.....GWG......',
+      'YYW.....G.......',
+      '.YW.............',
+      '.YYW.........O..',
+      '..YYWW.....YYO..',
+      '...YYWWWWWWYY...',
+      '.....YYYYYY.....',
+      '................',
+      '................'
+    ],
+    palette: { Y: '#ffd700', O: '#d97706', G: '#05ffa1', W: '#ffffff' }
+  },
+  reactive_overload: {
+    color: '#00f0ff',
+    rows: [
+      '.......CC.......',
+      '..C...CWWC...C..',
+      '...C.CWYYWC.C...',
+      '....CWYWWYWC....',
+      '..CCWYYWWYYWCC..',
+      '.CWWYYWWWWYYWWC.',
+      'CCWYYWWWWWWYYWCC',
+      'CCWYYWWWWWWYYWCC',
+      '.CWWYYWWWWYYWWC.',
+      '..CCWYYWWYYWCC..',
+      '....CWYWWYWC....',
+      '...C.CWYYWC.C...',
+      '..C...CWWC...C..',
+      '.......CC.......',
+      '................',
+      '................'
+    ],
+    palette: { C: '#00f0ff', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  quantum_mirror: {
+    color: '#bf5af2',
+    rows: [
+      '.......PP.......',
+      '......PWWP......',
+      '.....PWCCWP.....',
+      '....PWCWWCWP....',
+      '...PWCWPPWCWP...',
+      '..PWCWPWWPWCWP..',
+      '.PWCWPWWWWPWCWP.',
+      'PWCWPWWWWWWPWCWP',
+      '.PWCWPWWWWPWCWP.',
+      '..PWCWPWWPWCWP..',
+      '...PWCWPPWCWP...',
+      '....PWCWWCWP....',
+      '.....PWCCWP.....',
+      '......PWWP......',
+      '.......PP.......',
+      '................'
+    ],
+    palette: { P: '#bf5af2', C: '#00f0ff', W: '#ffffff' }
+  },
+  graze_mines: {
+    color: '#ffbe0b',
+    rows: [
+      '.......Y........',
+      '..Y....Y....Y...',
+      '...Y..YYY..Y....',
+      '....YYDDDYY.....',
+      '...YDDRRRDDY....',
+      '..YDDRWWWRDDY...',
+      'YYYDDRWWRWDDYYY.',
+      '..YDDRWWWRDDY...',
+      '...YDDRRRDDY....',
+      '....YYDDDYY.....',
+      '...Y..YYY..Y....',
+      '..Y....Y....Y...',
+      '.......Y........',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { Y: '#ffbe0b', R: '#ff0055', D: '#1f150a', W: '#ffffff' }
+  },
+  glass_annihilator: {
+    color: '#ff0055',
+    rows: [
+      '............RR..',
+      '...........RWR..',
+      '..........RWWR..',
+      '.........RWWCR..',
+      '........RWWCR...',
+      '.......RWWCR....',
+      '......RWWCR.....',
+      '.....RWWCR......',
+      '..RR.RWCR.......',
+      '...RRRCR........',
+      '....RRR.........',
+      '...RRYRR........',
+      '..RYY..RR.......',
+      '.RYY............',
+      '................',
+      '................'
+    ],
+    palette: { R: '#ff0055', C: '#00f0ff', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  chrono_drift: {
+    color: '#38bdf8',
+    rows: [
+      '....CCCCCCCC....',
+      '..CCDDDDDDDDCC..',
+      '.CDDDWWCCWWDDDC.',
+      '.CDDWCCYYCCWDDC.',
+      'CDDWCCCYYCCCWDDC',
+      'CDDWCCCYYCCCWDDC',
+      'CDDWCCCWWYYYWDDC',
+      'CDDWCCCWWYYYWDDC',
+      'CDDWCCCCCCCCWDDC',
+      '.CDDWCCCCCCWDDC.',
+      '.CDDDWWWWWWDDDC.',
+      '..CCDDDDDDDDCC..',
+      '....CCCCCCCC....',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { C: '#38bdf8', Y: '#ffbe0b', D: '#071c33', W: '#ffffff' }
+  },
+  plasma_leech: {
+    color: '#05ffa1',
+    rows: [
+      '.......GG.......',
+      '......GWWG......',
+      '.....GWWWWG.....',
+      '....GWWGGWWG....',
+      '...GWWGGGGWWG...',
+      '..GWWGGWWGGWWG..',
+      '..GWGGWWWWGGWG..',
+      '..GWGWWGGWWGWG..',
+      '..GWGWWGGWWGWG..',
+      '..GWGGWWWWGGWG..',
+      '...GWWGGGGWWG...',
+      '....GWWWWWWG....',
+      '.....GGGGGG.....',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { G: '#05ffa1', W: '#ffffff' }
+  },
+  orbital_familiar: {
+    color: '#ffd700',
+    rows: [
+      '.......YY.......',
+      '....YYY..YYY....',
+      '..YY........YY..',
+      '.Y.....CC.....Y.',
+      '.Y....CWWC....Y.',
+      'Y....CWYYWC....Y',
+      'Y....CWYYWC....Y',
+      'Y.....CWWC.....Y',
+      '.Y.....CC.....Y.',
+      '.Y............Y.',
+      '..YY........YY..',
+      '....YYY..YYY....',
+      '.......YY.......',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { Y: '#ffd700', C: '#00f0ff', W: '#ffffff' }
+  },
+  chain_lightning: {
+    color: '#00f0ff',
+    rows: [
+      '....CC....CC....',
+      '...CWW...CWW....',
+      '..CWW...CWW.....',
+      '.CWWCCC.CWWCC...',
+      '.WWWWWC.WWWWWC..',
+      '....WWC....WWC..',
+      '...WWC....WWC...',
+      '..WWC....WWC....',
+      '.WWC....WWC.....',
+      '.CC.....CC......',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { C: '#00f0ff', W: '#ffffff' }
+  },
+  void_singularity: {
+    color: '#a855f7',
+    rows: [
+      '....PPPPPPPP....',
+      '..PP........PP..',
+      '.P..CCCCCCCC..P.',
+      '.P.CCDDDDDDCC.P.',
+      'P..CDDDDDDDDC..P',
+      'P.CCDDWWWWDDCC.P',
+      'P.CDDWDDDDWDDC.P',
+      'P.CDDWDDDDWDDC.P',
+      'P.CCDDWWWWDDCC.P',
+      'P..CDDDDDDDDC..P',
+      '.P.CCDDDDDDCC.P.',
+      '.P..CCCCCCCC..P.',
+      '..PP........PP..',
+      '....PPPPPPPP....',
+      '................',
+      '................'
+    ],
+    palette: { P: '#a855f7', C: '#00f0ff', D: '#05020d', W: '#ffffff' }
+  },
+  supercharged_dash: {
+    color: '#ff5500',
+    rows: [
+      '................',
+      '........OO......',
+      '.......OYYO.....',
+      '..OOOOOYYWYO....',
+      '.OYYYYYWWWWWYO..',
+      'OYYYYWWWWWWWWYO.',
+      'OYYYYWWWWWWWWYO.',
+      '.OYYYYYWWWWWYO..',
+      '..OOOOOYYWYO....',
+      '.......OYYO.....',
+      '........OO......',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { O: '#ff5500', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  berserker_core: {
+    color: '#ff0055',
+    rows: [
+      '....RRRRRRRR....',
+      '..RRDDDDDDDDRR..',
+      '.RRDDDDDDDDDDRR.',
+      '.RDDWWDDDDWWDDR.',
+      '.RDDWWDDDDWWDDR.',
+      '.RDDDDDDDDDDDDR.',
+      '..RDDDDWWDDDDR..',
+      '..RRDDDDDDDDRR..',
+      '...RRDRRDRRRR...',
+      '...RRDRRDRRRR...',
+      '....RRRRRRRR....',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { R: '#ff0055', D: '#1f050e', W: '#ffbe0b' }
+  },
+  titan_bulkhead: {
+    color: '#94a3b8',
+    rows: [
+      '..SSSSSSSSSSSS..',
+      '.SDDDDDDDDDDDDS.',
+      '.SDWSSSSSSSSWDS.',
+      '.SDSDDDDDDDDSDS.',
+      '.SDSDWCCCCWDSDS.',
+      '.SDSDWCCCCWDSDS.',
+      '.SDSDDDDDDDDSDS.',
+      '.SDWSSSSSSSSWDS.',
+      '..SDDDDDDDDDDS..',
+      '...SSSSSSSSSS...',
+      '....SDDDDDDS....',
+      '.....SSSSSS.....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { S: '#94a3b8', D: '#1e293b', C: '#00f0ff', W: '#ffffff' }
+  },
+  photon_accelerator: {
+    color: '#ffbe0b',
+    rows: [
+      '................',
+      '.....YY...YY....',
+      '....YWW..YWW....',
+      '...YWWY.YWWY....',
+      '..YWWYY.YWWYY...',
+      '.YWWYYYYYWWYYY..',
+      '.WWWWWWWWWWWWWY.',
+      '..YWWYYYYYWWYY..',
+      '...YWWY.YWWY....',
+      '....YWW..YWW....',
+      '.....YY...YY....',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { Y: '#ffbe0b', W: '#ffffff' }
+  },
+  frostbite_shards: {
+    color: '#38bdf8',
+    rows: [
+      '.......W........',
+      '......WCW.......',
+      '.....WCCCW......',
+      '..W..WCCCW..W...',
+      '.WCW.WCCCW.WCW..',
+      '..CC.WCCCW.CC...',
+      '...CCWWWWWCC....',
+      '....CWWWWWCC....',
+      '.....CWWWC......',
+      '......CWC.......',
+      '.......C........',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { C: '#38bdf8', W: '#ecfeff' }
+  },
+  cosmic_catalyst: {
+    color: '#00f0ff',
+    rows: [
+      '.....CCCCCC.....',
+      '.....CWWWWC.....',
+      '......CCCC......',
+      '......CWWC......',
+      '.....CCWWCC.....',
+      '....CCPPPPCC....',
+      '...CCPPWWPPCC...',
+      '..CCPPWWWWPPCC..',
+      '..CCPPWWWWPPCC..',
+      '..CCPPPPPPPPCC..',
+      '...CCCCCCCCCC...',
+      '....CCCCCCCC....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { C: '#00f0ff', P: '#c084fc', W: '#ffffff' }
+  },
+  nano_repair: {
+    color: '#10b981',
+    rows: [
+      '.....GGGGGG.....',
+      '....GDDDDDDG....',
+      '....GDWWWWGG....',
+      '....GDWWWWGG....',
+      '.GGGGDWWWWGGGGG.',
+      'GDDDDWWWWWWDDDDG',
+      'GDWWWWWWWWWWWWDG',
+      'GDWWWWWWWWWWWWDG',
+      'GDDDDWWWWWWDDDDG',
+      '.GGGGDWWWWGGGGG.',
+      '....GDWWWWGG....',
+      '....GDWWWWGG....',
+      '....GDDDDDDG....',
+      '.....GGGGGG.....',
+      '................',
+      '................'
+    ],
+    palette: { G: '#10b981', D: '#06261d', W: '#ffffff' }
+  },
+  hyper_thrusters: {
+    color: '#00f0ff',
+    rows: [
+      '....CC....CC....',
+      '...CWWC..CWWC...',
+      '...CDDC..CDDC...',
+      '...CDDC..CDDC...',
+      '..CCDDCCCCDDCC..',
+      '..CDDDDDDDDDDC..',
+      '...CCDDCCDDCC...',
+      '....OO....OO....',
+      '...OYYO..OYYO...',
+      '...OWWO..OWWO...',
+      '....YY....YY....',
+      '....W......W....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { C: '#00f0ff', D: '#0c1b33', O: '#ff5500', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  solar_flair: {
+    color: '#ff3d00',
+    rows: [
+      '.......R........',
+      '..R....O....R...',
+      '...O..OYY..O....',
+      '....OYYYYYO.....',
+      '...OYYWWWYYO....',
+      '..OYYWWWWWYYO...',
+      '.RYYWWWWWWWYYR..',
+      'ROYYWWWWWWWYYOR.',
+      '.RYYWWWWWWWYYR..',
+      '..OYYWWWWWYYO...',
+      '...OYYWWWYYO....',
+      '....OYYYYYO.....',
+      '...O..YYO..O....',
+      '..R....O....R...',
+      '.......R........',
+      '................'
+    ],
+    palette: { R: '#ff0055', O: '#ff5500', Y: '#ffd700', W: '#ffffff' }
   },
   // Evolutions (distinct legendary pixel art!)
   evo_vortex: {
@@ -1202,6 +1662,116 @@ const PIXEL_UPGRADES = {
       '................'
     ],
     palette: { P: '#bf5af2', D: '#130826', W: '#ffffff' }
+  },
+  corrupted_overdrive: {
+    color: '#ff0055',
+    rows: [
+      '.....RRRRRR.....',
+      '...RRDDDDDDRR...',
+      '..RDRRWWWRRDR...',
+      '.RDRWYYYYYWRDR..',
+      '.RDWYYRRRYYWDR..',
+      'RDRWYRWWWRYWDR..',
+      'RDWYRRWWWRRYWDR.',
+      'RDWYRRWWWRRYWDR.',
+      'RDRWYRWWWRYWDR..',
+      '.RDWYYRRRYYWDR..',
+      '.RDRWYYYYYWRDR..',
+      '..RDRRWWWRRDR...',
+      '...RRDDDDDDRR...',
+      '....R..RR..R....',
+      '...R...RR...R...',
+      '................'
+    ],
+    palette: { R: '#ff0055', D: '#2a0512', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  corrupted_glass_cannon: {
+    color: '#ff0055',
+    rows: [
+      '..........CCCC..',
+      '.........CCWWCC.',
+      '........CCRRWCC.',
+      '.......CCRRRCC..',
+      '......CCRRRCC...',
+      '.....CCRRRCC....',
+      '....CCWWRCC.....',
+      '...CCWWCCC......',
+      '..DDRRCCC.......',
+      '.DDRRRR.........',
+      'DDRR.RRR........',
+      'DRR...RR........',
+      'RR....R.........',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { R: '#ff0055', C: '#38bdf8', D: '#1f0713', W: '#ffffff' }
+  },
+  corrupted_hyper_magnet: {
+    color: '#ff0055',
+    rows: [
+      '..PPPP....RRRR..',
+      '.PWWWWP..RWWWWR.',
+      '.PDDDDP..RDDDDR.',
+      '..PPPP....RRRR..',
+      '...P..YYYY..R...',
+      '..P..YWWWWY..R..',
+      '..P..YWPPWY..R..',
+      '..P..YWRRWY..R..',
+      '...P..YYYY..R...',
+      '....PP....RR....',
+      '.....PP..RR.....',
+      '......PPPP......',
+      '.....PDDDDP.....',
+      '......PPPP......',
+      '................',
+      '................'
+    ],
+    palette: { P: '#c084fc', R: '#ff0055', Y: '#ffbe0b', D: '#1b0724', W: '#ffffff' }
+  },
+  repair: {
+    color: '#05ffa1',
+    rows: [
+      '................',
+      '.....GGGGGG.....',
+      '....GWWWWWWG....',
+      '....GWGGGGWG....',
+      '....GWGGGGWG....',
+      '.GGGGWGGGGWGGGG.',
+      'GWWWWGGGGGGWWWWG',
+      'GWGGGGWWWWGGGGWG',
+      'GWGGGGWWWWGGGGWG',
+      'GWWWWGGGGGGWWWWG',
+      '.GGGGWGGGGWGGGG.',
+      '....GWGGGGWG....',
+      '....GWGGGGWG....',
+      '....GWWWWWWG....',
+      '.....GGGGGG.....',
+      '................'
+    ],
+    palette: { G: '#05ffa1', W: '#ffffff' }
+  },
+  bonus_crystals: {
+    color: '#00f0ff',
+    rows: [
+      '.......CC.......',
+      '......CWWC......',
+      '.....CWWWWC.....',
+      '....CCWWWWCC....',
+      '...CCWWBBWWCC...',
+      '..CCWWBBBBWWCC..',
+      '.CCWWBBBBBBWWCC.',
+      '..CCWWBBBBWWCC..',
+      '...CCWWBBWWCC...',
+      '....CCWWWWCC....',
+      '.....CCWWCC.....',
+      '......CCCC......',
+      '.......CC.......',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { C: '#00f0ff', B: '#0284c7', W: '#ffffff' }
   }
 };
 
@@ -1240,8 +1810,9 @@ const UPGRADE_ALIASES = {
   lb_might: 'power_core',
   lb_firerate: 'fireRate',
   lb_area: 'emp',
-  lb_heal: 'hull',
-  lb_crystals: 'crystal_shrapnel'
+  lb_heal: 'repair',
+  lb_hull_repair: 'repair',
+  lb_crystals: 'bonus_crystals'
 };
 
 export function getUpgradePixelSvg(id) {
@@ -1562,5 +2133,633 @@ export function getUiPixelIconSvg(name, options = {}) {
     className: options.className || 'pixel-icon pixel-sprite-svg',
     bg: options.bg || 'none',
     border: options.border || 'none'
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 7. HIGH-CRAFT 16x16 BADGE & MINI ICON LIBRARY (REPLACES CRUDE 12x12 ICONS)
+// ---------------------------------------------------------------------------
+const PIXEL_BADGE_ICONS = {
+  crystal: {
+    rows: [
+      '.......CC.......',
+      '......CWWC......',
+      '.....CWCCWC.....',
+      '....CWCCCCWC....',
+      '...CWWCCCCBWC...',
+      '..CWWCCCCCCBBC..',
+      '.CWWCCCCCCCCBBC.',
+      '.CCCCCCCCCCBBBC.',
+      '..CCCCCCCCBBBC..',
+      '...CCCCCCBBBC...',
+      '....CCCCBBBC....',
+      '.....CCBBBC.....',
+      '......CBBB......',
+      '.......BB.......',
+      '................',
+      '................'
+    ],
+    palette: { C: '#00f0ff', B: '#0284c7', W: '#ffffff' }
+  },
+  energy: {
+    rows: [
+      '........YY......',
+      '.......YWW......',
+      '......YWW.......',
+      '.....YWWY.......',
+      '....YWWYY.......',
+      '...YWWYYYYY.....',
+      '..YWWWWWWWWY....',
+      '.......YYWWY....',
+      '......YYWWY.....',
+      '.....YYWWY......',
+      '....YYWWY.......',
+      '....YWWY........',
+      '...YYY..........',
+      '...Y............',
+      '................',
+      '................'
+    ],
+    palette: { Y: '#ffbe0b', W: '#ffffff' }
+  },
+  overload: {
+    rows: [
+      '.......OO.......',
+      '......OYYO......',
+      '.....OYYWYO.....',
+      '..R..OYWWYO..R..',
+      '.RO..OYYYYO..OR.',
+      'ROO.OYYWWYYO.OOR',
+      '.RO.OYYWWYYO.OR.',
+      '..R..OYYYYO..R..',
+      '.....OYWWYO.....',
+      '......OYYO......',
+      '.......OO.......',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { R: '#ff0055', O: '#ff5500', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  target: {
+    rows: [
+      '.......RR.......',
+      '.......RR.......',
+      '....RRRRRRRR....',
+      '...RR......RR...',
+      '..R...RRRR...R..',
+      '..R..R....R..R..',
+      '..R..R.WW.R..R..',
+      'RRRR.R.WW.R.RRRR',
+      'RRRR.R.WW.R.RRRR',
+      '..R..R.WW.R..R..',
+      '..R..R....R..R..',
+      '..R...RRRR...R..',
+      '...RR......RR...',
+      '....RRRRRRRR....',
+      '.......RR.......',
+      '.......RR.......'
+    ],
+    palette: { R: '#ff0055', W: '#ffffff' }
+  },
+  speed: {
+    rows: [
+      '................',
+      '........GG......',
+      '.......GWWG.....',
+      '..GGGGGWWWG.....',
+      '.GGGGWWWWWWG....',
+      '....GWWWWWWWG...',
+      '..GGGWWWWWWWWG..',
+      '.GGGGWWWWWWWWWG.',
+      '....GWWWWWWWG...',
+      '..GGGGGWWWG.....',
+      '.......GWWG.....',
+      '........GG......',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { G: '#05ffa1', W: '#ffffff' }
+  },
+  dice: {
+    rows: [
+      '..BBBBBBBBBBBB..',
+      '.BDDDDDDDDDDDDB.',
+      '.BDWWDDDDDDWWDB.',
+      '.BDWWDDDDDDWWDB.',
+      '.BDDDDDDDDDDDDB.',
+      '.BDDDDDRRDDDDDB.',
+      '.BDDDDDRRDDDDDB.',
+      '.BDDDDDDDDDDDDB.',
+      '.BDCCDDDDDDCCDB.',
+      '.BDCCDDDDDDCCDB.',
+      '.BDDDDDDDDDDDDB.',
+      '..BBBBBBBBBBBB..',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { B: '#6366f1', D: '#1e1b4b', C: '#00f0ff', R: '#ff0055', W: '#ffffff' }
+  },
+  fire: {
+    rows: [
+      '.......R........',
+      '......RRR.......',
+      '.....RRORR......',
+      '....RROOORR.....',
+      '...RROOYOORR....',
+      '..RROOYYYOORR...',
+      '..ROOYYWYYOOR...',
+      '..ROOYYWYYOOR...',
+      '..ROOYYYYYOOR...',
+      '...ROOYYYOOR....',
+      '....ROOOOOR.....',
+      '.....RRRRR......',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { R: '#ff1744', O: '#ff6b00', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  skull: {
+    rows: [
+      '....RRRRRRRR....',
+      '..RRWWWWWWWWRR..',
+      '.RWWWWWWWWWWWWR.',
+      '.RWWDDWWWWDDWWR.',
+      '.RWWDDWWWWDDWWR.',
+      '.RWWWWWWWWWWWWR.',
+      '..RWWWWDDWWWWR..',
+      '..RRWWWWWWWWRR..',
+      '...RRWRRWRRRR...',
+      '...RRWRRWRRRR...',
+      '....RRRRRRRR....',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { R: '#ff0055', W: '#f8fafc', D: '#090d1a' }
+  },
+  bomb: {
+    rows: [
+      '.........YYW....',
+      '........YYWW....',
+      '.......OO.......',
+      '.....SSSSSS.....',
+      '....SDDDDDDS....',
+      '...SDWDDDDDDS...',
+      '..SDWWDDDDDDDS..',
+      '..SDWDDDDDDDDS..',
+      '..SDDDDDDDDDDS..',
+      '..SDDDDDDDDDDS..',
+      '...SDDDDDDDDS...',
+      '....SDDDDDDS....',
+      '.....SSSSSS.....',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { S: '#64748b', D: '#0f172a', O: '#ff5500', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  gift: {
+    rows: [
+      '....YY....YY....',
+      '...YWWY..YWWY...',
+      '....YYYYYYYY....',
+      '.RRRRRRYYRRRRRR.',
+      '.RWWWWRYYRWWWWR.',
+      '.RRRRRRYYRRRRRR.',
+      '..RDDDRYYRDDDR..',
+      '..RDDDRYYRDDDR..',
+      '..RYYYYYYYYYYR..',
+      '..RDDDRYYRDDDR..',
+      '..RDDDRYYRDDDR..',
+      '..RDDDRYYRDDDR..',
+      '..RRRRRRRRRRRR..',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { R: '#f43f5e', D: '#881337', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  crown: {
+    rows: [
+      '................',
+      '................',
+      '..Y....YY....Y..',
+      '..YY..YWWY..YY..',
+      '..YYY.YWWY.YYY..',
+      '..YYYYYYYYYYYY..',
+      '..YOOYWWWWYOOY..',
+      '..YYYYYYYYYYYY..',
+      '..YROYYYYYYORY..',
+      '..YYYYYYYYYYYY..',
+      '...OOOOOOOOOO...',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { Y: '#ffd700', O: '#d97706', R: '#ff0055', W: '#ffffff' }
+  },
+  sword: {
+    rows: [
+      '............CC..',
+      '...........CWC..',
+      '..........CWWC..',
+      '.........CWWC...',
+      '........CWWC....',
+      '.......CWWC.....',
+      '......CWWC......',
+      '.....CWWC.......',
+      '..RR.CWC........',
+      '...RRRC.........',
+      '....RRR.........',
+      '...RRYRR........',
+      '..RYY..RR.......',
+      '.RYY............',
+      '................',
+      '................'
+    ],
+    palette: { C: '#00f0ff', W: '#ffffff', R: '#f43f5e', Y: '#ffbe0b' }
+  },
+  ship: {
+    rows: [
+      '.......W........',
+      '......WCW.......',
+      '.....CCWCC......',
+      '....CCDWDC......',
+      '...CCDDWDDCC....',
+      '..CCDDWWWDDCC...',
+      '.CCDDDWCCWDDCC..',
+      '.CDCCDDDDDCCDC..',
+      '.CC..CDCDC..CC..',
+      '.....CC.CC......',
+      '....OO...OO.....',
+      '....YY...YY.....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { C: '#00f0ff', D: '#0c1f3a', W: '#ffffff', O: '#ff5500', Y: '#ffbe0b' }
+  },
+  pilot: {
+    rows: [
+      '....CCCCCCCC....',
+      '...CDDDDDDDDC...',
+      '..CDDDDDDDDDDC..',
+      '..CDWWWWWWWWDC..',
+      '..CDWBBBBBBWDC..',
+      '..CDWBBBBBBWDC..',
+      '..CDWWWWWWWWDC..',
+      '...CDDDDDDDDC...',
+      '....CCCCCCCC....',
+      '...CCDDDDDDCC...',
+      '..CDDDDDDDDDDC..',
+      '..CCCCCCCCCCCC..',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { C: '#38bdf8', B: '#0284c7', D: '#0c1b33', W: '#ffffff' }
+  },
+  freeze: {
+    rows: [
+      '.......W........',
+      '......WCW.......',
+      '..W...CCC...W...',
+      '...C..CCC..C....',
+      '....CCWWWCC.....',
+      '....CWWCWWC.....',
+      '..CCCWCCCWCCC...',
+      'WWCCCCWWWCCCCWW.',
+      '..CCCWCCCWCCC...',
+      '....CWWCWWC.....',
+      '....CCWWWCC.....',
+      '...C..CCC..C....',
+      '..W...CCC...W...',
+      '......WCW.......',
+      '.......W........',
+      '................'
+    ],
+    palette: { C: '#38bdf8', W: '#ecfeff' }
+  },
+  lock: {
+    rows: [
+      '.....RRRRRR.....',
+      '....R......R....',
+      '...R........R...',
+      '...R........R...',
+      '...R........R...',
+      '..RRRRRRRRRRRR..',
+      '..RDDDDDDDDDDR..',
+      '..RDDDRRRRDDDR..',
+      '..RDDDRWWRDDDR..',
+      '..RDDDRRRRDDDR..',
+      '..RDDDDWWDDDDR..',
+      '..RDDDDWWDDDDR..',
+      '..RRRRRRRRRRRR..',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { R: '#ff4d4d', D: '#1f0810', W: '#ffffff' }
+  },
+  check: {
+    rows: [
+      '................',
+      '................',
+      '............GG..',
+      '...........GWG..',
+      '..........GWWG..',
+      '.........GWWG...',
+      '..GG....GWWG....',
+      '.GWWG..GWWG.....',
+      '..GWWGGWWG......',
+      '...GWWWWG.......',
+      '....GWWG........',
+      '.....GG.........',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { G: '#05ffa1', W: '#ffffff' }
+  },
+  coin: {
+    rows: [
+      '....YYYYYYYY....',
+      '...YOOOOOOOOY...',
+      '..YOYYYYYYYYOY..',
+      '..YOYWWWWWWYOY..',
+      '..YOYWYYYYWYOY..',
+      '..YOYWYWWYWYOY..',
+      '..YOYWYWWYWYOY..',
+      '..YOYWYWWYWYOY..',
+      '..YOYWYYYYWYOY..',
+      '..YOYWWWWWWYOY..',
+      '..YOYYYYYYYYOY..',
+      '...YOOOOOOOOY...',
+      '....YYYYYYYY....',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { Y: '#ffd700', O: '#d97706', W: '#ffffff' }
+  },
+  trophy: {
+    rows: [
+      '...YYYYYYYYYY...',
+      '.YYYWWWWWWWWYYY.',
+      '.YOYWWWWWWWWYOY.',
+      '.YOYOYYYYYYOYOY.',
+      '.YOYOYYYYYYOYOY.',
+      '..YYOYYYYYYOYY..',
+      '...YYYYYYYYYY...',
+      '....YYYYYYYY....',
+      '......YYYY......',
+      '......YYYY......',
+      '.....YYYYYY.....',
+      '....YYYYYYYY....',
+      '...OOOOOOOOOO...',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { Y: '#ffd700', O: '#d97706', W: '#ffffff' }
+  },
+  chart: {
+    rows: [
+      '................',
+      '..........YY....',
+      '..........YW....',
+      '..........YY....',
+      '......GG..YY....',
+      '......GW..YY....',
+      '......GG..YY....',
+      '..CC..GG..YY....',
+      '..CW..GG..YY....',
+      '..CC..GG..YY....',
+      '..CC..GG..YY....',
+      '.SSSSSSSSSSSSSS.',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { C: '#00f0ff', G: '#05ffa1', Y: '#ffd700', S: '#64748b', W: '#ffffff' }
+  },
+  medal_gold: {
+    rows: [
+      '.....BBBBBB.....',
+      '.....BWWWWB.....',
+      '......BBBB......',
+      '....YYYYYYYY....',
+      '...YOOOOOOOOY...',
+      '..YOYYYYYYYYOY..',
+      '..YOYWWYYWWYOY..',
+      '..YOYWYYYYWYOY..',
+      '..YOYWWYYWWYOY..',
+      '..YOYYYYYYYYOY..',
+      '...YOOOOOOOOY...',
+      '....YYYYYYYY....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { B: '#3b82f6', Y: '#ffd700', O: '#d97706', W: '#ffffff' }
+  },
+  medal_silver: {
+    rows: [
+      '.....BBBBBB.....',
+      '.....BWWWWB.....',
+      '......BBBB......',
+      '....SSSSSSSS....',
+      '...SDDDDDDDDS...',
+      '..SDSSSSSSSSDS..',
+      '..SDSWWSSWWSDS..',
+      '..SDSWSSSSWSDS..',
+      '..SDSWWSSWWSDS..',
+      '..SDSSSSSSSSDS..',
+      '...SDDDDDDDDS...',
+      '....SSSSSSSS....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { B: '#3b82f6', S: '#cbd5e1', D: '#64748b', W: '#ffffff' }
+  },
+  medal_bronze: {
+    rows: [
+      '.....BBBBBB.....',
+      '.....BWWWWB.....',
+      '......BBBB......',
+      '....OOOOOOOO....',
+      '...ODDDDDDDDO...',
+      '..ODOOOOOOOODO..',
+      '..ODOWWOOWWODO..',
+      '..ODOWOOOOWODO..',
+      '..ODOWWOOWWODO..',
+      '..ODOOOOOOOODO..',
+      '...ODDDDDDDDO...',
+      '....OOOOOOOO....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { B: '#3b82f6', O: '#cd7f32', D: '#7c2d12', W: '#ffffff' }
+  },
+  rocket: {
+    rows: [
+      '.......RR.......',
+      '......RWWC......',
+      '.....RWWWWC.....',
+      '.....RCCCCR.....',
+      '....RCWWWWCR....',
+      '....RCCBBCCR....',
+      '....RCCCCCC.....',
+      '...RRCCCCCCRR...',
+      '..RRRCCCCCCRRR..',
+      '..RR.RCCCCR.RR..',
+      '.....RR..RR.....',
+      '.....YY..YY.....',
+      '....YYYYYYYY....',
+      '.....YYWWYY.....',
+      '......YYYY......',
+      '.......YY.......'
+    ],
+    palette: { R: '#ff0055', C: '#00f0ff', B: '#0284c7', Y: '#ffbe0b', W: '#ffffff' }
+  },
+  sparkles: {
+    rows: [
+      '.......YY.......',
+      '.......YY.......',
+      '......YWWY......',
+      '.....YWWWWY.....',
+      '..YY..YWWY..CC..',
+      '.YWWY..YY..CWWC.',
+      '..YY........CC..',
+      '........YY......',
+      '.......YWWY.....',
+      '......YWWWWY....',
+      '.....YWWYYWWY...',
+      '......YWWWWY....',
+      '.......YWWY.....',
+      '........YY......',
+      '................',
+      '................'
+    ],
+    palette: { Y: '#ffbe0b', C: '#00f0ff', W: '#ffffff' }
+  },
+  magma: {
+    rows: [
+      '.......OO.......',
+      '......OOOO......',
+      '.....OYYYYO.....',
+      '....OYYWWYYO....',
+      '...OOYWWWWYOO...',
+      '..RROYYWWYYORR..',
+      '..RROOYYYYOORR..',
+      '.RRDDROOOORDDRR.',
+      '.RRDDRRRRRRDDRR.',
+      '..RRDDRRRRDDRR..',
+      '...RRDDDDDDRR...',
+      '....RRRRRRRR....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { R: '#ff1744', O: '#ff6b00', Y: '#ffbe0b', D: '#3b0a0a', W: '#ffffff' }
+  },
+  quantum: {
+    rows: [
+      '.....CCCCCC.....',
+      '...CC......CC...',
+      '..C...PPPP...C..',
+      '.C...PWWWWP...C.',
+      '.C..PWCCCCWP..C.',
+      'C...WCCWWCCW...C',
+      'C...WCCWWCCW...C',
+      '.C..PWCCCCWP..C.',
+      '.C...PWWWWP...C.',
+      '..C...PPPP...C..',
+      '...CC......CC...',
+      '.....CCCCCC.....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { C: '#00f0ff', P: '#c084fc', W: '#ffffff' }
+  },
+  toxic: {
+    rows: [
+      '.....GGGGGG.....',
+      '....GWWWWWWG....',
+      '....GDDDDDDG....',
+      '.....GGGGGG.....',
+      '....GGDDDDGG....',
+      '...GGDGGGGDGG...',
+      '..GGDGWWWWGDGG..',
+      '..GGDGGGGGGDGG..',
+      '..GGDGGWWGGDGG..',
+      '..GGDGGGGGGDGG..',
+      '...GGDDDDDDGG...',
+      '....GGGGGGGG....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { G: '#05ffa1', D: '#063320', W: '#ffffff' }
+  },
+  void: {
+    rows: [
+      '....PPPPPPPP....',
+      '..PPDDDDDDDDPP..',
+      '.PPDDPPPPPDDPP..',
+      '.PDDPDDDDDDPDDP.',
+      'PDDPDDWWWWDDPDDP',
+      'PDDPDDWDDWDDPDDP',
+      'PDDPDDWDDWDDPDDP',
+      'PDDPDDWWWWDDPDDP',
+      '.PDDPDDDDDDPDDP.',
+      '.PPDDPPPPPDDPP..',
+      '..PPDDDDDDDDPP..',
+      '....PPPPPPPP....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ],
+    palette: { P: '#a855f7', D: '#0f051d', W: '#e879f9' }
+  }
+};
+
+export function getBadgePixelSvg(name, sizeClass = 'sm') {
+  const def = PIXEL_UPGRADES[name] || PIXEL_BADGE_ICONS[name] || null;
+  if (!def) return '';
+  const sizeMap = { xs: 12, sm: 15, md: 20, lg: 28 };
+  const px = sizeMap[sizeClass] || 15;
+  return renderPixelGridSvg(def.rows, def.palette, {
+    size: px,
+    className: `pixel-icon pixel-icon-${sizeClass}`,
+    bg: 'none',
+    border: 'none'
   });
 }
