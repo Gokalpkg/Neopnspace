@@ -1,10 +1,16 @@
 /* === NEON SPACE SURVIVOR STYLES === */
-@import "@fontsource/outfit/400.css";
-@import "@fontsource/outfit/600.css";
-@import "@fontsource/outfit/700.css";
-@import "@fontsource/outfit/800.css";
-@import "@fontsource/rajdhani/600.css";
-@import "@fontsource/rajdhani/700.css";
+@import "@fontsource/outfit/latin-400.css";
+@import "@fontsource/outfit/latin-ext-400.css";
+@import "@fontsource/outfit/latin-600.css";
+@import "@fontsource/outfit/latin-ext-600.css";
+@import "@fontsource/outfit/latin-700.css";
+@import "@fontsource/outfit/latin-ext-700.css";
+@import "@fontsource/outfit/latin-800.css";
+@import "@fontsource/outfit/latin-ext-800.css";
+@import "@fontsource/rajdhani/latin-600.css";
+@import "@fontsource/rajdhani/latin-ext-600.css";
+@import "@fontsource/rajdhani/latin-700.css";
+@import "@fontsource/rajdhani/latin-ext-700.css";
 :root {
   /* === 5 ANAYASAL 60-30-10 KİLİTLİ RENK PALETİ === */
   --bg-deep-space: #070b19;          /* %60 Derin Uzay Zemin (Asla saf #000000 değil) */

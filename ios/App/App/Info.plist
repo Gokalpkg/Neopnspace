@@ -64,8 +64,9 @@
 	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- TODO(App Store Release): Replace Google official iOS test App ID with your live iOS AdMob App ID (never reuse Android App ID) -->
 	<key>GADApplicationIdentifier</key>
-	<string>ca-app-pub-9694275729123906~6102595607</string>
+	<string>ca-app-pub-3940256099942544~1458002511</string>
 	<key>GADDelayAppMeasurementInit</key>
 	<true/>
 	<key>NSUserTrackingUsageDescription</key>

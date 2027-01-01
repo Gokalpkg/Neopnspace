@@ -11,31 +11,73 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == uid;
     }
 
-    // Helper function for validating leaderboard submissions and pilot profile updates
-    function isValidLeaderboardEntry(uid) {
+    function isValidCountry(val) {
+      return (val is string && val.size() >= 2 && val.size() <= 8)
+        || (val is map && val.keys().size() <= 4);
+    }
+
+    function isValidTimestampOrMs(val) {
+      return (val is number && val >= 1700000000000 && val <= 4102444800000)
+        || val is timestamp;
+    }
+
+    // Strict validation for Storm (Endless) Leaderboard entries
+    function isValidStormEntry(uid) {
       let data = request.resource.data;
-      return (!('uid' in data) || data.uid == uid)
+      return data.keys().hasOnly([
+          'uid', 'name', 'ship', 'score', 'level', 'stars', 'country',
+          'seasonId', 'updatedAt', 'pilot', 'waves'
+        ])
+        && (!('uid' in data) || data.uid == uid)
         && (!('name' in data) || (data.name is string && data.name.size() > 0 && data.name.size() <= 40))
-        && (!('ship' in data) || (data.ship is string && data.ship.size() <= 60))
-        && (!('score' in data) || (data.score is number && data.score >= 0 && data.score <= 50000000))
-        && (!('level' in data) || (data.level is number && data.level >= 0 && data.level <= 500))
-        && (!('stars' in data) || (data.stars is number && data.stars >= 0 && data.stars <= 1500))
-        && (!('country' in data) || data.country is map || data.country is string)
-        && (!('updatedAt' in data) || data.updatedAt is number || data.updatedAt is timestamp)
-        && data.keys().size() <= 20;
+        && (!('ship' in data) || (data.ship is string && data.ship.size() > 0 && data.ship.size() <= 40))
+        && (!('pilot' in data) || (data.pilot is string && data.pilot.size() <= 40))
+        && (!('seasonId' in data) || (data.seasonId is string && data.seasonId.size() <= 16))
+        && ('score' in data && data.score is number && data.score >= 0 && data.score <= 25000000)
+        && (!('level' in data) || (data.level is number && data.level >= 1 && data.level <= 250))
+        && (!('waves' in data) || (data.waves is number && data.waves >= 0 && data.waves <= 500))
+        && (!('stars' in data) || (data.stars is number && data.stars >= 0 && data.stars <= 114))
+        && (!('country' in data) || isValidCountry(data.country))
+        && (!('updatedAt' in data) || isValidTimestampOrMs(data.updatedAt));
+    }
+
+    // Strict validation for 38-Chapter Campaign Leaderboard entries
+    function isValidCampaignEntry(uid) {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'uid', 'name', 'ship', 'score', 'level', 'stars', 'country',
+          'seasonId', 'updatedAt', 'pilot'
+        ])
+        && (!('uid' in data) || data.uid == uid)
+        && (!('name' in data) || (data.name is string && data.name.size() > 0 && data.name.size() <= 40))
+        && (!('ship' in data) || (data.ship is string && data.ship.size() > 0 && data.ship.size() <= 40))
+        && (!('pilot' in data) || (data.pilot is string && data.pilot.size() <= 40))
+        && (!('seasonId' in data) || (data.seasonId is string && data.seasonId.size() <= 16))
+        && (!('score' in data) || (data.score is number && data.score >= 0 && data.score <= 500000))
+        && (!('level' in data) || (data.level is number && data.level >= 1 && data.level <= 38))
+        && (!('stars' in data) || (data.stars is number && data.stars >= 0 && data.stars <= 114))
+        && (!('country' in data) || isValidCountry(data.country))
+        && (!('updatedAt' in data) || isValidTimestampOrMs(data.updatedAt));
     }
 
     // 1. Storm Leaderboard (Infinite Survival Mode High Scores & Callsigns)
     match /leaderboard_storm/{uid} {
       allow read: if true;
-      allow create, update: if isOwner(uid) && isValidLeaderboardEntry(uid);
+      allow create: if isOwner(uid) && isValidStormEntry(uid);
+      allow update: if isOwner(uid)
+        && isValidStormEntry(uid)
+        && (!('score' in resource.data) || request.resource.data.score >= resource.data.score);
       allow delete: if isOwner(uid); // Supports player reset & GDPR data deletion
     }
 
-    // 2. Campaign Leaderboard (Sector/Level Progress & Stars)
+    // 2. Campaign Leaderboard (38-Chapter Sector/Level Progress & Stars)
     match /leaderboard_campaign/{uid} {
       allow read: if true;
-      allow create, update: if isOwner(uid) && isValidLeaderboardEntry(uid);
+      allow create: if isOwner(uid) && isValidCampaignEntry(uid);
+      allow update: if isOwner(uid)
+        && isValidCampaignEntry(uid)
+        && (!('level' in resource.data) || !('level' in request.resource.data) || request.resource.data.level >= resource.data.level)
+        && (!('stars' in resource.data) || !('stars' in request.resource.data) || request.resource.data.stars >= resource.data.stars);
       allow delete: if isOwner(uid); // Supports player reset & GDPR data deletion
     }
 
@@ -44,10 +86,10 @@ service cloud.firestore {
       allow get: if isOwner(uid);
       allow list: if false; // Prevents scraping/enumerating player saves
       allow create, update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['uid', 'saveData', 'updatedAt', 'version', 'linkedProviders'])
         && (!('uid' in request.resource.data) || request.resource.data.uid == uid)
         && (!('saveData' in request.resource.data) || (request.resource.data.saveData is string && request.resource.data.saveData.size() <= 1048576) || request.resource.data.saveData is map)
-        && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt is number || request.resource.data.updatedAt is timestamp)
-        && request.resource.data.keys().size() <= 10;
+        && (!('updatedAt' in request.resource.data) || isValidTimestampOrMs(request.resource.data.updatedAt));
       allow delete: if isOwner(uid); // Supports GDPR data deletion
     }
 
@@ -57,29 +99,43 @@ service cloud.firestore {
       allow write: if false; // Only manageable via Firebase Console
     }
 
-    // 5. Pilot Referral Codes & Viral Challenges
+    // 5. Pilot Referral Codes & Anti-Abuse Viral Challenges
     match /pilot_codes/{code} {
-      allow read: if true;
+      allow read: if isSignedIn();
       allow create: if isSignedIn()
+        && code.size() >= 4 && code.size() <= 24
+        && request.resource.data.keys().hasOnly(['uid', 'code', 'name', 'createdAt', 'updatedAt'])
         && ('uid' in request.resource.data)
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.keys().size() <= 10;
+        && request.resource.data.uid == request.auth.uid;
       allow update: if isSignedIn()
         && resource.data.uid == request.auth.uid
         && request.resource.data.uid == resource.data.uid
-        && request.resource.data.keys().size() <= 10;
+        && request.resource.data.keys().hasOnly(['uid', 'code', 'name', 'createdAt', 'updatedAt']);
       allow delete: if false;
     }
 
     match /referrals/{refId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.keys().size() <= 10;
+      // Only referrer or invitee may read their own referral record
+      allow read: if isSignedIn()
+        && (resource.data.referrerUid == request.auth.uid || resource.data.inviteeUid == request.auth.uid);
+      // Invitee can create a single referral record pointing to a DIFFERENT referrer (blocks self-referral)
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['referrerUid', 'inviteeUid', 'code', 'createdAt'])
+        && request.resource.data.inviteeUid == request.auth.uid
+        && request.resource.data.referrerUid is string
+        && request.resource.data.referrerUid.size() > 0
+        && request.resource.data.referrerUid != request.auth.uid
+        && request.resource.data.code is string
+        && request.resource.data.code.size() >= 4
+        && request.resource.data.code.size() <= 24
+        && (!('createdAt' in request.resource.data) || isValidTimestampOrMs(request.resource.data.createdAt));
       allow update, delete: if false;
     }
 
-    // 6. Generic Player Statistics / Metadata
+    // 6. Generic Player Statistics / Metadata (owner-private read/write)
     match /players/{uid} {
-      allow read: if true;
+      allow get: if isOwner(uid);
+      allow list: if false;
       allow create, update: if isOwner(uid)
         && (!('uid' in request.resource.data) || request.resource.data.uid == uid)
         && request.resource.data.keys().size() <= 25;

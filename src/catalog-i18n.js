@@ -1,4 +1,4 @@
-const LANGS = ['en-GB', 'tr-TR', 'fr-FR', 'fr-CA', 'de-DE', 'zh-HK', 'zh-CN', 'zh-TW', 'ja-JP'];
+const LANGS = ['en-GB', 'tr-TR', 'fr-FR', 'fr-CA', 'de-DE', 'zh-HK', 'zh-CN', 'zh-TW', 'ja-JP', 'es-ES', 'pt-BR', 'ko-KR', 'ru-RU'];
 
 function row(en, tr, fr, de, zh, zht, ja) {
   return {
@@ -1269,5 +1269,81 @@ const RAW = {
 export const CATALOG = {};
 for (const lang of LANGS) CATALOG[lang] = {};
 for (const [key, pack] of Object.entries(RAW)) {
-  for (const lang of LANGS) CATALOG[lang][key] = pack[lang];
+  for (const lang of LANGS) CATALOG[lang][key] = pack[lang] || pack['en-GB'];
+}
+
+
+const GLOBAL_CATALOG_OVERRIDES = {
+  'es-ES': {
+    workshop_filter_all: 'TODOS LOS SISTEMAS',
+    workshop_filter_combat: 'COMBATE',
+    workshop_filter_defense: 'ESCUDO Y CASCO',
+    workshop_filter_utility: 'UTILIDAD Y ECONOMIA',
+    workshop_filter_overclock: 'OVERCLOCK CUANTICO',
+    hangar_referral: 'CODIGO INVITACION',
+    referral_section_title: 'CANJEAR CODIGO PILOTO',
+    referral_btn_redeem: 'CANJEAR (+500 CR)',
+    stat_compare_equipped: 'NAVE EQUIPADA',
+    stat_compare_higher: 'MAYOR',
+    stat_compare_lower: 'MENOR',
+    stat_compare_equal: 'IGUAL',
+    tech_overclock_damage_name: 'OVERCLOCK DE DANO',
+    tech_overclock_hp_name: 'OVERCLOCK DE CASCO',
+    tech_overclock_crystal_name: 'OVERCLOCK DE CRISTALES'
+  },
+  'pt-BR': {
+    workshop_filter_all: 'TODOS OS SISTEMAS',
+    workshop_filter_combat: 'COMBATE',
+    workshop_filter_defense: 'ESCUDO E CASCO',
+    workshop_filter_utility: 'UTILIDADE E ECONOMIA',
+    workshop_filter_overclock: 'OVERCLOCK QUANTICO',
+    hangar_referral: 'CODIGO CONVITE',
+    referral_section_title: 'RESGATAR CODIGO PILOTO',
+    referral_btn_redeem: 'RESGATAR (+500 CR)',
+    stat_compare_equipped: 'NAVE EQUIPADA',
+    stat_compare_higher: 'MAIOR',
+    stat_compare_lower: 'MENOR',
+    stat_compare_equal: 'IGUAL',
+    tech_overclock_damage_name: 'OVERCLOCK DE DANO',
+    tech_overclock_hp_name: 'OVERCLOCK DE CASCO',
+    tech_overclock_crystal_name: 'OVERCLOCK DE CRISTAIS'
+  },
+  'ko-KR': {
+    workshop_filter_all: '전체 시스템',
+    workshop_filter_combat: '전투 기술',
+    workshop_filter_defense: '실드 및 선체',
+    workshop_filter_utility: '유틸리티 및 경제',
+    workshop_filter_overclock: '양자 오버클럭',
+    hangar_referral: '초대 코드',
+    referral_section_title: '파일럿 코드 입력',
+    referral_btn_redeem: '교환 (+500 CR)',
+    stat_compare_equipped: '장착 함선',
+    stat_compare_higher: '높음',
+    stat_compare_lower: '낮음',
+    stat_compare_equal: '동일',
+    tech_overclock_damage_name: '양자 화력 오버클럭',
+    tech_overclock_hp_name: '양자 선체 오버클럭',
+    tech_overclock_crystal_name: '양자 크리스탈 오버클럭'
+  },
+  'ru-RU': {
+    workshop_filter_all: 'ВСЕ СИСТЕМЫ',
+    workshop_filter_combat: 'БОЕВЫЕ ТЕХНОЛОГИИ',
+    workshop_filter_defense: 'ЩИТ И КОРПУС',
+    workshop_filter_utility: 'ЭКОНОМИКА',
+    workshop_filter_overclock: 'КВАНТОВЫЙ РАЗГОН',
+    hangar_referral: 'КОД ПРИГЛАШЕНИЯ',
+    referral_section_title: 'АКТИВИРОВАТЬ КОД ПИЛОТА',
+    referral_btn_redeem: 'ПОЛУЧИТЬ (+500 CR)',
+    stat_compare_equipped: 'ТЕКУЩИЙ КОРАБЛЬ',
+    stat_compare_higher: 'ВЫШЕ',
+    stat_compare_lower: 'НИЖЕ',
+    stat_compare_equal: 'РАВНО',
+    tech_overclock_damage_name: 'РАЗГОН УРОНА',
+    tech_overclock_hp_name: 'РАЗГОН КОРПУСА',
+    tech_overclock_crystal_name: 'РАЗГОН КРИСТАЛЛОВ'
+  }
+};
+
+for (const [lang, dict] of Object.entries(GLOBAL_CATALOG_OVERRIDES)) {
+  if (CATALOG[lang]) Object.assign(CATALOG[lang], dict);
 }

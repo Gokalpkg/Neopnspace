@@ -2,6 +2,7 @@
 import { t } from './i18n.js';
 import { gemPool, swarmerPool, enemyProjectilePool } from './pool-manager.js';
 import { ENEMY_BASE_HP, BOSS_ROSTER_HP, BOSS_COMBAT_TUNING } from './balance.js';
+import { BOSS_SIGNATURE_MECHANICS } from './campaign-director.js';
 import { drawCachedNeonGlow } from './particles.js';
 
 export const BOSS_ROSTER = {
@@ -1355,6 +1356,49 @@ export class Enemy {
         this.color = info.enragedColor;
       }
 
+      // 3. Faz (Desperation / Signature Overdrive) Kontrolü (<= %30 Can Barı)
+      const sigCfg = BOSS_SIGNATURE_MECHANICS[this.type] || BOSS_SIGNATURE_MECHANICS.boss_vanguard;
+      this.signatureMechanic = sigCfg.mechanic;
+      if (this.phase === 2 && this.hp <= this.maxHp * (sigCfg.phase3Threshold || 0.30)) {
+        this.phase = 3;
+        this.tempoMultiplier = 1.65;
+        this.justEnteredPhase3 = true;
+      }
+
+      // Boss İmza Mekaniği (Telegraph -> Active -> Cooldown — adil kaçış penceresiyle)
+      if (this.phase >= 2 && this.y >= (this.type === 'boss_apex' ? 105 : 92)) {
+        this.signatureCooldown = (this.signatureCooldown !== undefined ? this.signatureCooldown : Math.round(sigCfg.cooldownFrames * 0.5)) - dt;
+        if (this.signatureTelegraphTimer > 0) {
+          this.signatureTelegraphTimer = Math.max(0, this.signatureTelegraphTimer - dt);
+          if (this.signatureTelegraphTimer === 0) {
+            this.signatureActiveTimer = this.phase === 3 ? 110 : 80;
+            this.justTriggeredSignature = sigCfg.mechanic;
+          }
+        } else if (this.signatureActiveTimer > 0) {
+          this.signatureActiveTimer = Math.max(0, this.signatureActiveTimer - dt);
+          if (sigCfg.mechanic === 'shield_pylons') {
+            this.shieldArcAngle = ((this.shieldArcAngle || 0) + 0.045 * dt) % (Math.PI * 2);
+            this.gravityPullStrength = 0;
+          } else if (sigCfg.mechanic === 'gravity_well_pull') {
+            this.gravityPullStrength = this.phase >= 3 ? 1.55 : 1.15;
+          } else if (sigCfg.mechanic === 'laser_sweep_telegraph') {
+            this.laserSweepAngle = Math.sin((this.bossAttackTick || 0) * 1.4) * 0.42;
+            this.gravityPullStrength = 0;
+          } else if (sigCfg.mechanic === 'chrono_echo_burst') {
+            this.chronoEchoPulse = (this.chronoEchoPulse || 0) + dt;
+            this.gravityPullStrength = 0;
+          }
+        } else {
+          this.gravityPullStrength = 0;
+          if (this.signatureCooldown <= 0) {
+            this.signatureTelegraphTimer = sigCfg.telegraphFrames || 55;
+            this.signatureCooldown = Math.round((sigCfg.cooldownFrames || 260) * (this.phase >= 3 ? 0.78 : 1.0));
+          }
+        }
+      } else {
+        this.gravityPullStrength = 0;
+      }
+
       const isLaserLocked = (this.laserActiveTimer > 0) || (this.laserChargeTimer > 0 && this.laserChargeTimer <= bossCfg.laserLockFrames);
 
       // Boss ekranın üst yarısında süzülür (Lazer kilitlenmesinde ve ateşlemesinde pozisyon sabitlenir -> dürüst kaçış koridoru!)
@@ -1362,9 +1406,10 @@ export class Enemy {
       if (this.y < targetHoverY) {
         this.y += Math.max(0.85, this.speedY * 2.2) * dt;
       } else if (!this.chargeRushActive && !isLaserLocked) {
-        this.bossAttackTick = (this.bossAttackTick || 0) + (this.phase === 2 ? 0.028 : 0.020) * dt;
+        const tickRate = this.phase >= 3 ? 0.033 : (this.phase === 2 ? 0.028 : 0.020);
+        this.bossAttackTick = (this.bossAttackTick || 0) + tickRate * dt;
         const verticalWave = Math.sin(this.bossAttackTick) * 16 + Math.cos(this.bossAttackTick * 1.5) * 8;
-        const phaseSwoop = this.phase === 2 ? Math.max(0, Math.sin(this.bossAttackTick * 0.65)) * 20 : 0;
+        const phaseSwoop = this.phase >= 2 ? Math.max(0, Math.sin(this.bossAttackTick * 0.65)) * (this.phase >= 3 ? 24 : 20) : 0;
         this.y = targetHoverY + verticalWave + phaseSwoop;
       }
 
@@ -1385,8 +1430,8 @@ export class Enemy {
       const isLaserBusyNow = (this.laserChargeTimer > 0 || this.laserActiveTimer > 0);
       const bossEnteredArena = this.y >= targetHoverY - 25;
 
-      // === FAZ 2 ÖZEL SALDIRILAR (KARŞILIKLI DIŞLAMALI — ASLA LAZER / DÜZ VURUŞLA ÜST ÜSTE BİNMEZ) ===
-      if (this.phase === 2 && bossEnteredArena) {
+      // === FAZ 2+ ÖZEL SALDIRILAR (KARŞILIKLI DIŞLAMALI — ASLA LAZER / DÜZ VURUŞLA ÜST ÜSTE BİNMEZ) ===
+      if (this.phase >= 2 && bossEnteredArena) {
         // 1. Ekran Ortası Şarj Hücumu (Mid-Screen Charging Rush)
         if (!this.chargeRushActive && !isLaserBusyNow && (this.bossRecoveryTimer || 0) <= 0) {
           this.chargeRushTimer = (this.chargeRushTimer || 0) + dt;
@@ -1489,7 +1534,7 @@ export class Enemy {
             : (Math.PI / 2);
           this.laserAimAngle = initAng;
           this.laserTargetX = this.x + Math.cos(initAng) * 750;
-          this.laserCooldown = this.phase === 2 ? bossCfg.laserCooldownPhase2 : bossCfg.laserCooldownPhase1;
+          this.laserCooldown = this.phase >= 2 ? bossCfg.laserCooldownPhase2 : bossCfg.laserCooldownPhase1;
           this.justStartedLaserCharge = true;
         }
       }
@@ -1502,13 +1547,13 @@ export class Enemy {
       }
       if (!bossSpecialBusy && this.shootTimer <= 0 && Array.isArray(enemyProjectiles)) {
         const baseAngle = Math.atan2(playerY - this.y, playerX - this.x);
-        this.spiralAngle = (this.spiralAngle || 0) + (this.phase === 2 ? 0.34 : 0.22);
+        this.spiralAngle = (this.spiralAngle || 0) + (this.phase >= 2 ? 0.34 : 0.22);
         this.bossPatternToggle = ((this.bossPatternToggle || 0) + 1) % 2;
         const p1Spd = bossCfg.bulletSpeedPhase1;
         const p2Spd = bossCfg.bulletSpeedPhase2;
 
         if (this.type === 'boss_vanguard') {
-          if (this.phase === 2) {
+          if (this.phase >= 2) {
             this.shootTimer = 64;
             if (this.bossPatternToggle === 0) {
               // Geniş aralıklı 4'lü yavaş spiral halka
@@ -1533,7 +1578,7 @@ export class Enemy {
             }
           }
         } else if (this.type === 'boss_dreadnought' || this.type === 'boss') {
-          if (this.phase === 2) {
+          if (this.phase >= 2) {
             this.shootTimer = 62;
             if (this.bossPatternToggle === 0) {
               this.spiralAngle += 0.32;
@@ -1559,7 +1604,7 @@ export class Enemy {
             }
           }
         } else if (this.type === 'boss_nebula') {
-          if (this.phase === 2) {
+          if (this.phase >= 2) {
             this.shootTimer = 60;
             if (this.bossPatternToggle === 0) {
               this.spiralAngle += 0.38;
@@ -1585,7 +1630,7 @@ export class Enemy {
             }
           }
         } else if (this.type === 'boss_titan') {
-          if (this.phase === 2) {
+          if (this.phase >= 2) {
             this.shootTimer = 58;
             if (this.bossPatternToggle === 0) {
               for (let s = 0; s < 6; s++) {
@@ -1610,7 +1655,7 @@ export class Enemy {
             }
           }
         } else if (this.type === 'boss_chrono') {
-          if (this.phase === 2) {
+          if (this.phase >= 2) {
             this.shootTimer = 56;
             if (this.bossPatternToggle === 0) {
               this.spiralAngle += 0.42;
@@ -1636,7 +1681,7 @@ export class Enemy {
             }
           }
         } else if (this.type === 'boss_apex') {
-          if (this.phase === 2) {
+          if (this.phase >= 2) {
             this.shootTimer = 54;
             if (this.bossPatternToggle === 0) {
               this.spiralAngle += 0.36;
@@ -2602,7 +2647,8 @@ export class Enemy {
 
   drawPixelArtBoss(ctx) {
     const info = Enemy.getBossInfo(this.type);
-    const isEnraged = this.phase === 2;
+    const isEnraged = this.phase >= 2;
+    const isPhase3 = this.phase >= 3;
     const bossType = (this.type === 'boss') ? 'boss_dreadnought' : this.type;
     const sprite = PIXEL_BOSSES[bossType] || PIXEL_BOSSES.boss_dreadnought;
     const p = sprite.p;
@@ -2710,7 +2756,57 @@ export class Enemy {
       ctx.stroke();
     }
 
-    // 3. Öfke Modu (Phase 2) Elektrik Kıvılcımları & Kırmızı/Neon Öfke Aurası
+    // 2B. Boss İmza Mekaniği Telegraf & Aktif Efekt Çizimi (Faz 2 & Faz 3)
+    if (this.signatureTelegraphTimer > 0) {
+      const pulse = 0.45 + 0.45 * Math.sin(Date.now() * 0.025);
+      ctx.save();
+      ctx.strokeStyle = isPhase3 ? `rgba(255, 23, 68, ${pulse})` : `rgba(255, 190, 11, ${pulse})`;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius * 1.45, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    } else if (this.signatureActiveTimer > 0) {
+      ctx.save();
+      if (this.signatureMechanic === 'shield_pylons') {
+        const ang = this.shieldArcAngle || 0;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius * 1.38, ang, ang + Math.PI * 0.65);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius * 1.38, ang + Math.PI, ang + Math.PI * 1.65);
+        ctx.stroke();
+      } else if (this.signatureMechanic === 'gravity_well_pull') {
+        const rPulse = this.radius * (1.2 + ((Date.now() % 600) / 600) * 1.1);
+        ctx.strokeStyle = 'rgba(192, 132, 252, 0.65)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, rPulse, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (this.signatureMechanic === 'laser_sweep_telegraph') {
+        const sweepAng = (Math.PI / 2) + (this.laserSweepAngle || 0);
+        ctx.strokeStyle = 'rgba(255, 23, 68, 0.72)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, this.radius * 0.5);
+        ctx.lineTo(Math.cos(sweepAng) * 420, Math.sin(sweepAng) * 420);
+        ctx.stroke();
+      } else if (this.signatureMechanic === 'chrono_echo_burst') {
+        const echoR = this.radius * 1.15 + ((this.chronoEchoPulse || 0) % 40) * 3.5;
+        ctx.strokeStyle = 'rgba(255, 190, 11, 0.6)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, echoR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 3. Öfke Modu (Phase 2/3) Elektrik Kıvılcımları & Kırmızı/Neon Öfke Aurası
     if (isEnraged) {
       ctx.save();
       const ragePulse = 0.45 + Math.sin(Date.now() * 0.012) * 0.25;

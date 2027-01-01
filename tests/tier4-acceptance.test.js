@@ -70,13 +70,13 @@ export async function runTier4Tests() {
   });
 
   // --------------------------------------------------------------------------
-  // T4.3: 9 Supported Languages Definition Integrity
+  // T4.3: 13 Supported Languages Definition Integrity (9 base + es-ES, pt-BR, ko-KR, ru-RU)
   // --------------------------------------------------------------------------
-  test('T4.3: 9 Supported languages defined in SUPPORTED_LANGUAGES', () => {
+  test('T4.3: 13 Supported languages defined in SUPPORTED_LANGUAGES', () => {
     assert.ok(Array.isArray(SUPPORTED_LANGUAGES), 'SUPPORTED_LANGUAGES must be an array');
-    assert.equal(SUPPORTED_LANGUAGES.length, 9, 'Exactly 9 languages must be supported');
+    assert.equal(SUPPORTED_LANGUAGES.length, 13, 'Exactly 13 languages must be supported');
 
-    const expectedCodes = ['en-GB', 'tr-TR', 'fr-FR', 'fr-CA', 'de-DE', 'zh-HK', 'zh-CN', 'zh-TW', 'ja-JP'];
+    const expectedCodes = ['en-GB', 'tr-TR', 'fr-FR', 'fr-CA', 'de-DE', 'zh-HK', 'zh-CN', 'zh-TW', 'ja-JP', 'es-ES', 'pt-BR', 'ko-KR', 'ru-RU'];
     const actualCodes = SUPPORTED_LANGUAGES.map(l => l.code);
 
     for (const code of expectedCodes) {

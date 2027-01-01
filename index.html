@@ -169,14 +169,8 @@
 
 
 
-      <!-- Aktif Nihai Güç & Pilot Yetenek Butonları -->
+      <!-- Aktif Nihai Güç Butonu (Pilot yeteneği acil durum refleksi ve klavye ile otomatik tetiklenir) -->
       <div id="ultimate-btn-container" class="ultimate-btn-container hidden">
-        <button id="btn-ability" class="btn-ability" aria-label="Pilot Yeteneği" title="Pilot Yeteneği" style="display: none !important;">
-          <div class="ability-glow-ring"></div>
-          <div class="ability-icon" id="ability-icon"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 12 12"><path d="M6 0L2 7h3v5h2V7h3L6 0z" fill="#00f0ff"/></svg></div>
-          <span class="ability-label" id="ability-label" data-i18n="pilot_vega_ability">CHRONO DASH</span>
-          <div id="ability-cooldown-fill" class="ability-cooldown-fill"></div>
-        </button>
         <button id="btn-ultimate" class="btn-ultimate" aria-label="Nihai Güç" title="Nihai Güç">
           <div class="ultimate-glow-ring"></div>
           <div class="ultimate-icon"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 12 12"><path d="M7 0L2 6h4l-1 6 5-6H6l1-6z" fill="#00f0ff"/></svg></div>
@@ -228,6 +222,10 @@
             <span class="crystal-icon"><svg class="pixel-icon pixel-icon-md" viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="4" y="1" width="4" height="2" fill="#00f0ff"/><rect x="2" y="3" width="8" height="2" fill="#00f0ff"/><rect x="1" y="5" width="10" height="2" fill="#00f0ff"/><rect x="2" y="7" width="8" height="2" fill="#00f0ff"/><rect x="3" y="9" width="6" height="1" fill="#00f0ff"/><rect x="5" y="10" width="2" height="2" fill="#00f0ff"/><rect x="4" y="3" width="3" height="3" fill="#ffffff"/></svg></span>
             <strong id="total-crystals-display">0</strong>
             <span class="plus-mini">+</span>
+          </div>
+          <div class="crystals-pill clickable-pill" id="btn-menu-nova-gems" title="Nova Gems" style="border-color: rgba(192, 132, 252, 0.55); background: rgba(192, 132, 252, 0.12);">
+            <span class="crystal-icon"><svg class="pixel-icon pixel-icon-sm" viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="4" y="1" width="4" height="2" fill="#c084fc"/><rect x="2" y="3" width="8" height="3" fill="#c084fc"/><rect x="3" y="6" width="6" height="3" fill="#a855f7"/><rect x="5" y="9" width="2" height="2" fill="#f0abfc"/><rect x="4" y="3" width="2" height="2" fill="#ffffff"/></svg></span>
+            <strong id="nova-gems-display" style="color:#e9d5ff;">0</strong>
           </div>
           <button id="btn-settings-menu" class="sound-icon-btn menu-header-btn" title="Ayarlar" aria-label="Ayarlar" data-i18n-title="btn_settings_title">
             <svg class="pixel-icon pixel-icon-md" viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="6" y="1" width="4" height="2" fill="#00f0ff"/><rect x="6" y="13" width="4" height="2" fill="#00f0ff"/><rect x="1" y="6" width="2" height="4" fill="#00f0ff"/><rect x="13" y="6" width="2" height="4" fill="#00f0ff"/><rect x="3" y="3" width="2" height="2" fill="#00f0ff"/><rect x="11" y="3" width="2" height="2" fill="#00f0ff"/><rect x="3" y="11" width="2" height="2" fill="#00f0ff"/><rect x="11" y="11" width="2" height="2" fill="#00f0ff"/><rect x="4" y="4" width="8" height="8" fill="#00f0ff"/><rect x="6" y="6" width="4" height="4" fill="#071428"/><rect x="7" y="7" width="2" height="2" fill="#ffffff"/></svg>
@@ -598,6 +596,35 @@
           </button>
         </div>
 
+        <!-- 4B. Sezon Bileti, Aylık VIP & Bölüm Büyüme Fonu -->
+        <div id="monetization-hub-section" style="margin-top: 10px; padding: 10px; border: 1px solid rgba(192, 132, 252, 0.35); border-radius: 6px; background: rgba(15, 23, 42, 0.72); display: flex; flex-direction: column; gap: 8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:0.78rem; font-weight:800; color:#e9d5ff; letter-spacing:0.6px;" data-i18n="monetization_hub_title">PREMIUM PASS &amp; VAULT</span>
+            <span id="settings-nova-gems-val" style="font-size:0.74rem; font-weight:800; color:#c084fc;">0 NG</span>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+            <button id="btn-buy-season-pass" type="button" class="neon-badge-btn" style="padding:7px 8px; font-size:0.72rem; font-weight:800; border-color:#c084fc; color:#e9d5ff; cursor:pointer;" data-i18n="season_pass_btn">SEASON PASS</button>
+            <button id="btn-claim-season-pass" type="button" class="neon-badge-btn" style="padding:7px 8px; font-size:0.72rem; font-weight:800; border-color:#05ffa1; color:#05ffa1; cursor:pointer;" data-i18n="season_pass_claim">CLAIM PASS</button>
+            <button id="btn-buy-monthly-vip" type="button" class="neon-badge-btn" style="padding:7px 8px; font-size:0.72rem; font-weight:800; border-color:#ffbe0b; color:#ffbe0b; cursor:pointer;" data-i18n="monthly_vip_btn">MONTHLY VIP</button>
+            <button id="btn-claim-vip-daily" type="button" class="neon-badge-btn" style="padding:7px 8px; font-size:0.72rem; font-weight:800; border-color:#38bdf8; color:#38bdf8; cursor:pointer;" data-i18n="monthly_vip_claim">VIP DAILY</button>
+            <button id="btn-buy-growth-fund" type="button" class="neon-badge-btn" style="padding:7px 8px; font-size:0.72rem; font-weight:800; border-color:#f97316; color:#fdba74; cursor:pointer;" data-i18n="growth_fund_btn">GROWTH FUND</button>
+            <button id="btn-claim-growth-fund" type="button" class="neon-badge-btn" style="padding:7px 8px; font-size:0.72rem; font-weight:800; border-color:#22c55e; color:#86efac; cursor:pointer;" data-i18n="growth_fund_claim">CLAIM FUND</button>
+          </div>
+          <div id="monetization-status-line" style="font-size:0.68rem; color:#94a3b8; text-align:left;"></div>
+        </div>
+
+        <!-- 4C. Hesap Bağlama (Google / Apple Sign-In) -->
+        <div id="account-linking-section" style="margin-top: 10px; padding: 10px; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; background: rgba(15, 23, 42, 0.72); display: flex; flex-direction: column; gap: 6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:0.78rem; font-weight:800; color:#38bdf8; letter-spacing:0.6px;" data-i18n="account_link_title">ACCOUNT &amp; CLOUD SYNC</span>
+            <span id="account-link-status-badge" style="font-size:0.68rem; font-weight:800; color:#94a3b8;" data-i18n="account_status_guest">GUEST</span>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+            <button id="btn-link-google" type="button" class="neon-badge-btn" style="padding:7px 8px; font-size:0.72rem; font-weight:800; border-color:#38bdf8; color:#e0f2fe; cursor:pointer;" data-i18n="account_link_google">LINK GOOGLE</button>
+            <button id="btn-link-apple" type="button" class="neon-badge-btn" style="padding:7px 8px; font-size:0.72rem; font-weight:800; border-color:#cbd5e1; color:#f8fafc; cursor:pointer;" data-i18n="account_link_apple">LINK APPLE</button>
+          </div>
+        </div>
+
         <!-- 5. Gizlilik & Reklam Tercihleri (GDPR) -->
         <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 6px;">
           <button id="btn-settings-gdpr" type="button" class="neon-badge-btn" style="width: 100%; padding: 6px; font-size: 0.72rem; text-align: center; border-radius: 4px; cursor: pointer; color: #38bdf8; display: inline-flex; align-items: center; justify-content: center; gap: 6px;" data-i18n="settings_ad_privacy">
@@ -606,7 +633,7 @@
           </button>
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <button id="btn-settings-privacy" type="button" class="privacy-link" style="padding: 4px 0;" data-i18n="settings_privacy">Gizlilik Politikası</button>
-            <span style="font-size: 0.75rem; color: #64748b;">v1.8.45</span>
+            <span style="font-size: 0.75rem; color: #64748b;">v1.8.47</span>
           </div>
         </div>
 
@@ -1524,6 +1551,15 @@
               </div>
             </div>
 
+            <!-- Sadeleştirilmiş Tek Dokunuş Önerilen Kalıcı Güçlendirme Çubuğu -->
+            <div id="workshop-quick-upgrade-bar" style="display:none; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; margin:6px 0 8px; border-radius:6px; border:1px solid rgba(0, 240, 255, 0.4); background:rgba(0, 240, 255, 0.08);">
+              <div style="display:flex; flex-direction:column; gap:2px; min-width:0;">
+                <span style="font-size:0.65rem; font-weight:800; color:#00f0ff; letter-spacing:0.6px;" data-i18n="workshop_recommended">RECOMMENDED UPGRADE</span>
+                <span id="workshop-quick-upgrade-label" style="font-size:0.78rem; font-weight:700; color:#f8fafc; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></span>
+              </div>
+              <button id="btn-workshop-quick-upgrade" type="button" class="neon-badge-btn" style="padding:6px 10px; font-size:0.72rem; font-weight:900; border-color:#05ffa1; color:#05ffa1; white-space:nowrap; cursor:pointer;" data-i18n="workshop_quick_btn">UPGRADE</button>
+            </div>
+
             <!-- Atölye Güç Matrisi Telemetri HUD'ı (Sade tasarım için gizli, DOM uyumu korunur) -->
             <div id="workshop-matrix-hud" class="workshop-matrix-hud hidden"></div>
 
@@ -2098,34 +2134,69 @@
     </div>
   </div>
 
-  <!-- Google AdMob Ödüllü Reklam & Uyumlaştırma (Mediation) Entegrasyonu -->
+  <!-- Google AdMob Ödüllü Reklam & Uyumlaştırma (Mediation) Entegrasyonu — Platform Bazlı (Android / iOS) -->
   <script>
-    window.ADMOB_CONFIG = {
-      appId: 'ca-app-pub-9694275729123906~6102595607',
-
-      // Kaunos Games AdMob Mediation Waterfall (Şelale) Grupları:
-      mediationGroupRewarded: 'default',
-      mediationGroupInterstitial: 'default',
-
-      // === 1. COMBAT REWARDED VIDEO WATERFALL (High Floor -> All Prices Fallback) ===
-      combatHighId: 'ca-app-pub-9694275729123906/1049934033', // NS_RV_Combat_High (Google optimized High floor)
-      combatCoreId: 'ca-app-pub-9694275729123906/8537221018', // NS_RV_Combat_Core (Google optimised All prices)
-
-      // === 2. ECONOMY & MENU REWARDED VIDEO ===
-      economyMenuId: 'ca-app-pub-9694275729123906/5911057677', // NS_RV_Economy_Menu (Google optimised All prices)
-
-      // === 3. STANDARD INTERSTITIAL (Natural Post-Run Transition Only) ===
-      postRunInterstitialId: 'ca-app-pub-9694275729123906/3799899658', // NS_INT_PostRun_Break (Medium floor, 1 impr / 3 min cap)
-
-      // Backwards-compatible aliases (exclusively mapped to the 4 policy-compliant units)
-      reviveHighId: 'ca-app-pub-9694275729123906/1049934033',
-      reviveLowId: 'ca-app-pub-9694275729123906/8537221018',
-      reviveAdUnitId: 'ca-app-pub-9694275729123906/1049934033',
-      chestAdUnitId: 'ca-app-pub-9694275729123906/1049934033',
-      goldAdUnitId: 'ca-app-pub-9694275729123906/5911057677',
-      interstitialNormalId: 'ca-app-pub-9694275729123906/3799899658',
-      interstitialFallbackId: 'ca-app-pub-9694275729123906/3799899658'
+    window.ADMOB_CONFIG_BY_PLATFORM = {
+      android: {
+        platform: 'android',
+        configured: true,
+        isTesting: false,
+        appId: 'ca-app-pub-9694275729123906~6102595607',
+        mediationGroupRewarded: 'default',
+        mediationGroupInterstitial: 'default',
+        // === 1. COMBAT REWARDED VIDEO WATERFALL (High Floor -> All Prices Fallback) ===
+        combatHighId: 'ca-app-pub-9694275729123906/1049934033', // NS_RV_Combat_High (Google optimized High floor)
+        combatCoreId: 'ca-app-pub-9694275729123906/8537221018', // NS_RV_Combat_Core (Google optimised All prices)
+        // === 2. ECONOMY & MENU REWARDED VIDEO ===
+        economyMenuId: 'ca-app-pub-9694275729123906/5911057677', // NS_RV_Economy_Menu (Google optimised All prices)
+        // === 3. STANDARD INTERSTITIAL (Natural Post-Run Transition Only) ===
+        postRunInterstitialId: 'ca-app-pub-9694275729123906/3799899658', // NS_INT_PostRun_Break (Medium floor, 1 impr / 3 min cap)
+        reviveHighId: 'ca-app-pub-9694275729123906/1049934033',
+        reviveLowId: 'ca-app-pub-9694275729123906/8537221018',
+        reviveAdUnitId: 'ca-app-pub-9694275729123906/1049934033',
+        chestAdUnitId: 'ca-app-pub-9694275729123906/1049934033',
+        goldAdUnitId: 'ca-app-pub-9694275729123906/5911057677',
+        interstitialNormalId: 'ca-app-pub-9694275729123906/3799899658',
+        interstitialFallbackId: 'ca-app-pub-9694275729123906/3799899658'
+      },
+      ios: {
+        platform: 'ios',
+        // IMPORTANT: Distinct iOS placeholder/test unit IDs (Google official iOS test IDs).
+        // Replace with dedicated live iOS AdMob App ID & Ad Unit IDs and set configured: true before App Store release.
+        configured: false,
+        isTesting: true,
+        appId: 'ca-app-pub-3940256099942544~1458002511',
+        mediationGroupRewarded: 'default',
+        mediationGroupInterstitial: 'default',
+        combatHighId: 'ca-app-pub-3940256099942544/1712485313',
+        combatCoreId: 'ca-app-pub-3940256099942544/1712485313',
+        economyMenuId: 'ca-app-pub-3940256099942544/1712485313',
+        postRunInterstitialId: 'ca-app-pub-3940256099942544/4411468910',
+        reviveHighId: 'ca-app-pub-3940256099942544/1712485313',
+        reviveLowId: 'ca-app-pub-3940256099942544/1712485313',
+        reviveAdUnitId: 'ca-app-pub-3940256099942544/1712485313',
+        chestAdUnitId: 'ca-app-pub-3940256099942544/1712485313',
+        goldAdUnitId: 'ca-app-pub-3940256099942544/1712485313',
+        interstitialNormalId: 'ca-app-pub-3940256099942544/4411468910',
+        interstitialFallbackId: 'ca-app-pub-3940256099942544/4411468910'
+      }
     };
+
+    window.resolveAdMobPlatform = function resolveAdMobPlatform() {
+      try {
+        if (window.Capacitor && typeof window.Capacitor.getPlatform === 'function') {
+          const p = window.Capacitor.getPlatform();
+          if (p === 'ios') return 'ios';
+          if (p === 'android') return 'android';
+        }
+        if (typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent || '')) {
+          return 'ios';
+        }
+      } catch (e) {}
+      return 'android';
+    };
+
+    window.ADMOB_CONFIG = window.ADMOB_CONFIG_BY_PLATFORM[window.resolveAdMobPlatform()] || window.ADMOB_CONFIG_BY_PLATFORM.android;
 
     const COMBAT_PLACEMENTS = new Set(['revive', 'chest_all', 'levelup_reroll', 'pause_repair', 'combat']);
     const INTERSTITIAL_COOLDOWN_MS = 150000; // 150s minimum cooldown between ads and post-run break
@@ -2534,10 +2605,11 @@
       }
 
       let preparePromise = null;
+      const useTesting = Boolean(window.ADMOB_CONFIG && window.ADMOB_CONFIG.isTesting);
       if (isInterstitial && AdMob.prepareInterstitial) {
-        preparePromise = AdMob.prepareInterstitial({ adId: unitId, isTesting: false });
+        preparePromise = AdMob.prepareInterstitial({ adId: unitId, isTesting: useTesting });
       } else if (!isInterstitial && AdMob.prepareRewardVideoAd) {
-        preparePromise = AdMob.prepareRewardVideoAd({ adId: unitId, isTesting: false });
+        preparePromise = AdMob.prepareRewardVideoAd({ adId: unitId, isTesting: useTesting });
       }
       if (!preparePromise) return false;
 

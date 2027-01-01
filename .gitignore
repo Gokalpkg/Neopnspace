@@ -35,3 +35,5 @@ DerivedData/
 *.xcarchive
 *.ipa
 ios_screenshots/
+
+.archive_aab/

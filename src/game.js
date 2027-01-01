@@ -21,6 +21,11 @@ import { initLeaderboard, submitScoreToFirestore, fetchTopScoresFromFirestore, u
 import { getUpgradePixelSvg, getDronePixelSvg, getTrailPixelSvg, getBoosterPixelSvg, getAugmentSlotPixelSvg, getUiPixelIconSvg, getBadgePixelSvg } from './pixel-art.js';
 import { NativePurchases, PURCHASE_TYPE } from '@capgo/native-purchases';
 import { checkAppUpdate, showUpdateModal } from './update-checker.js';
+import { BillingManager, getNovaGems, addNovaGems, spendNovaGems, GROWTH_FUND_MILESTONES, SEASON_PASS_TIERS } from './monetization.js';
+import { getChapterTacticalProfile, ChapterObjectiveTracker, FORMATION_PATTERNS } from './campaign-director.js';
+import { getLinkedAccountState, linkGoogleAccount, linkAppleAccount } from './account-auth.js';
+
+export { BillingManager };
 
 if (typeof window !== 'undefined') {
   window.BalanceConfig = {
@@ -85,320 +90,9 @@ export function openKaunosAppUrl(targetUri, fallbackUrl, gameInstance) {
   }
 }
 
-// === GOOGLE PLAY IAP & BILLING BRIDGE (NO-ADS + STARTER PACK) ===
-export class BillingManager {
-  constructor(gameInstance = null) {
-    this.game = gameInstance;
-    this.products = {
-      neon_no_ads: {
-        id: 'neon_no_ads',
-        type: 'NON_CONSUMABLE',
-        crystalBonusMult: 1.20
-      },
-      neon_starter_pack: {
-        id: 'neon_starter_pack',
-        type: 'NON_CONSUMABLE',
-        crystals: 1500,
-        reviveTokens: 3,
-        grantsNoAds: true,
-        oneTime: true
-      }
-    };
-    this.lastPurchaseResult = null;
-    this.lastNativeCall = null;
-    this._purchaseInFlight = null;
-  }
-
-  getNativeBridge() {
-    if (typeof window === 'undefined') return null;
-    if (window.PlayBilling) return { type: 'PlayBilling', api: window.PlayBilling };
-    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativePurchases) {
-      return { type: 'NativePurchases', api: window.Capacitor.Plugins.NativePurchases };
-    }
-    if (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform() && NativePurchases) {
-      return { type: 'NativePurchases', api: NativePurchases };
-    }
-    if (window.CdvPurchase && window.CdvPurchase.store) {
-      return { type: 'CdvPurchase', api: window.CdvPurchase.store };
-    }
-    return null;
-  }
-
-  isNoAdsActive() {
-    return localStorage.getItem('neon_no_ads') === 'true';
-  }
-
-  isStarterPackPurchased() {
-    return localStorage.getItem('neon_starter_pack_purchased') === 'true';
-  }
-
-  getCrystalBonusMultiplier() {
-    return this.isNoAdsActive() ? 1.20 : 1.0;
-  }
-
-  isBillingAvailable() {
-    return !!this.getNativeBridge();
-  }
-
-  async purchase(productId) {
-    if (this._purchaseInFlight) {
-      return { success: false, inFlight: true, error: 'purchase_in_flight', productId };
-    }
-    if (sounds && sounds.playCardSelect) sounds.playCardSelect();
-
-    if (productId === 'neon_starter_pack' && this.isStarterPackPurchased()) {
-      if (this.game && typeof this.game.showToast === 'function') {
-        this.game.showToast(t('toast_starter_pack_already_owned'), '#ffbe0b');
-      }
-      const res = { success: false, alreadyOwned: true, productId: 'neon_starter_pack' };
-      this.lastPurchaseResult = res;
-      return res;
-    }
-
-    if (productId === 'neon_no_ads' && this.isNoAdsActive()) {
-      if (this.game && typeof this.game.showToast === 'function') {
-        this.game.showToast(t('toast_no_ads_success'), '#05ffa1');
-      }
-      const res = { success: true, alreadyActive: true, productId: 'neon_no_ads', crystalBonusMult: 1.20 };
-      this.lastPurchaseResult = res;
-      return res;
-    }
-
-    const bridge = this.getNativeBridge();
-    if (!bridge || !bridge.api) {
-      // Google Play Payments Policy compliance: never fulfill paid SKUs without a verified native billing bridge
-      if (this.game && typeof this.game.showToast === 'function') {
-        this.game.showToast(t('toast_billing_unavailable'), '#ffbe0b');
-      }
-      const res = { success: false, unavailable: true, error: 'billing_unavailable', productId };
-      this.lastPurchaseResult = res;
-      return res;
-    }
-
-    this._purchaseInFlight = productId;
-    this.lastNativeCall = { bridge: bridge.type, method: 'purchase', productId };
-    try {
-      let nativeRes = null;
-      if (typeof bridge.api.purchaseProduct === 'function') {
-        nativeRes = await bridge.api.purchaseProduct({
-          productIdentifier: productId,
-          productId,
-          productType: (typeof PURCHASE_TYPE !== 'undefined' && PURCHASE_TYPE.INAPP) ? PURCHASE_TYPE.INAPP : 'inapp',
-          isConsumable: false
-        });
-      } else if (typeof bridge.api.purchase === 'function') {
-        nativeRes = await bridge.api.purchase(productId);
-      } else if (typeof bridge.api.order === 'function') {
-        nativeRes = await bridge.api.order(productId);
-      } else {
-        const res = { success: false, unavailable: true, error: 'billing_method_missing', productId };
-        this.lastPurchaseResult = res;
-        return res;
-      }
-
-      const isVerified = !!(
-        nativeRes &&
-        nativeRes.success !== false &&
-        !nativeRes.cancelled &&
-        !nativeRes.error &&
-        (
-          nativeRes.success === true ||
-          nativeRes.transactionId ||
-          nativeRes.purchaseToken ||
-          nativeRes.orderId ||
-          nativeRes.receipt
-        )
-      );
-
-      if (!isVerified) {
-        const res = {
-          success: false,
-          cancelled: !!(nativeRes && nativeRes.cancelled),
-          error: (nativeRes && nativeRes.error) || 'purchase_not_verified',
-          productId
-        };
-        this.lastPurchaseResult = res;
-        return res;
-      }
-
-      return this.fulfillProduct(productId);
-    } catch (e) {
-      console.warn('[BillingManager] Native bridge purchase call error:', e);
-      const msg = (e && e.message) || 'billing_error';
-      const cancelled = /cancel/i.test(msg);
-      const res = { success: false, cancelled, error: msg, productId };
-      this.lastPurchaseResult = res;
-      return res;
-    } finally {
-      this._purchaseInFlight = null;
-    }
-  }
-
-  _applyNoAdsCrystalBonusOnce(wasAlreadyNoAds) {
-    if (!this.game || !this.game.player) return;
-    if (wasAlreadyNoAds || this.game.player._noAdsCrystalBonusApplied) return;
-    this.game.player.crystalMultiplier = Number(((this.game.player.crystalMultiplier || 1.0) * 1.20).toFixed(4));
-    this.game.player._noAdsCrystalBonusApplied = true;
-  }
-
-  fulfillProduct(productId) {
-    if (productId === 'neon_no_ads') {
-      const wasAlreadyNoAds = this.isNoAdsActive();
-      localStorage.setItem('neon_no_ads_purchased', 'true');
-      localStorage.setItem('neon_no_ads', 'true');
-      try {
-        analytics.logNoAdsPurchased();
-      } catch (e) {}
-      if (this.game) {
-        if (this.game.updateNoAdsUI) this.game.updateNoAdsUI();
-        this._applyNoAdsCrystalBonusOnce(wasAlreadyNoAds);
-        if (this.game.showToast) {
-          this.game.showToast(t('toast_no_ads_success'), '#05ffa1');
-        }
-      }
-      if (sounds && sounds.playPowerup) sounds.playPowerup();
-      if (vibrate && vibrate.success) vibrate.success();
-      const res = {
-        success: true,
-        productId: 'neon_no_ads',
-        noAds: true,
-        crystalBonusMult: 1.20
-      };
-      this.lastPurchaseResult = res;
-      return res;
-    }
-
-    if (productId === 'neon_starter_pack') {
-      if (this.isStarterPackPurchased()) {
-        const res = { success: false, alreadyOwned: true, productId: 'neon_starter_pack' };
-        this.lastPurchaseResult = res;
-        return res;
-      }
-
-      const wasAlreadyNoAds = this.isNoAdsActive();
-      const crystalsGranted = 1500;
-      const revivesGranted = 3;
-      localStorage.setItem('neon_starter_pack_purchased', 'true');
-      localStorage.setItem('neon_no_ads_purchased', 'true');
-      localStorage.setItem('neon_no_ads', 'true');
-
-      const prevRevives = parseInt(localStorage.getItem('neon_bonus_revives') || '0', 10);
-      const nextRevives = prevRevives + revivesGranted;
-      localStorage.setItem('neon_bonus_revives', nextRevives.toString());
-
-      if (this.game) {
-        this.game.totalCrystals = (this.game.totalCrystals || 0) + crystalsGranted;
-        localStorage.setItem('neon_total_crystals', this.game.totalCrystals.toString());
-        if (this.game.pilotStats) {
-          this.game.pilotStats.lifetimeCrystals = (this.game.pilotStats.lifetimeCrystals || 0) + crystalsGranted;
-          if (this.game.savePilotStats) this.game.savePilotStats();
-        }
-        this._applyNoAdsCrystalBonusOnce(wasAlreadyNoAds);
-        if (this.game.updateCrystalsDisplay) this.game.updateCrystalsDisplay();
-        if (this.game.updateNoAdsUI) this.game.updateNoAdsUI();
-        if (this.game.updateStarterPackUI) this.game.updateStarterPackUI();
-        if (this.game.showToast) {
-          this.game.showToast(t('toast_starter_pack_success'), '#ffd700');
-        }
-      } else {
-        const curCrystals = parseInt(localStorage.getItem('neon_total_crystals') || '0', 10) + crystalsGranted;
-        localStorage.setItem('neon_total_crystals', curCrystals.toString());
-      }
-
-      try {
-        analytics.logNoAdsPurchased();
-      } catch (e) {}
-      if (sounds && sounds.playLevelUp) sounds.playLevelUp();
-      if (vibrate && vibrate.success) vibrate.success();
-
-      const res = {
-        success: true,
-        productId: 'neon_starter_pack',
-        crystalsGranted,
-        revivesGranted,
-        noAds: true,
-        crystalBonusMult: 1.20
-      };
-      this.lastPurchaseResult = res;
-      return res;
-    }
-
-    return { success: false, productId };
-  }
-
-  async restorePurchases() {
-    if (sounds && sounds.playCardSelect) sounds.playCardSelect();
-    const bridge = this.getNativeBridge();
-    let nativeRestoredNoAds = false;
-    let nativeRestoredStarter = false;
-
-    if (bridge && bridge.api) {
-      this.lastNativeCall = { bridge: bridge.type, method: 'restorePurchases' };
-      try {
-        let nativeResult = null;
-        if (typeof bridge.api.getPurchases === 'function') {
-          nativeResult = await bridge.api.getPurchases({
-            productType: (typeof PURCHASE_TYPE !== 'undefined' && PURCHASE_TYPE.INAPP) ? PURCHASE_TYPE.INAPP : 'inapp'
-          });
-        } else if (typeof bridge.api.restorePurchases === 'function') {
-          nativeResult = await bridge.api.restorePurchases();
-        }
-        const list = Array.isArray(nativeResult)
-          ? nativeResult
-          : (nativeResult && (nativeResult.purchases || nativeResult.transactions || nativeResult.products)) || [];
-        if (Array.isArray(list)) {
-          for (const item of list) {
-            const sku = typeof item === 'string' ? item : (item && (item.productIdentifier || item.productId || item.sku || item.id));
-            if (sku === 'neon_no_ads') nativeRestoredNoAds = true;
-            if (sku === 'neon_starter_pack') {
-              nativeRestoredStarter = true;
-              nativeRestoredNoAds = true;
-            }
-          }
-        } else if (nativeResult && nativeResult.restored) {
-          if (nativeResult.noAds) nativeRestoredNoAds = true;
-          if (nativeResult.starterPack) {
-            nativeRestoredStarter = true;
-            nativeRestoredNoAds = true;
-          }
-        }
-      } catch (e) {
-        console.warn('[BillingManager] Native restorePurchases error:', e);
-      }
-    }
-
-    const wasAlreadyNoAds = this.isNoAdsActive();
-    const hasStarter = nativeRestoredStarter || localStorage.getItem('neon_starter_pack_purchased') === 'true';
-    const hasNoAds = nativeRestoredNoAds || hasStarter || localStorage.getItem('neon_no_ads_purchased') === 'true';
-
-    if (hasStarter) {
-      localStorage.setItem('neon_starter_pack_purchased', 'true');
-    }
-
-    if (hasNoAds) {
-      localStorage.setItem('neon_no_ads_purchased', 'true');
-      localStorage.setItem('neon_no_ads', 'true');
-      if (this.game) {
-        this._applyNoAdsCrystalBonusOnce(wasAlreadyNoAds);
-        if (this.game.updateNoAdsUI) this.game.updateNoAdsUI();
-        if (this.game.updateStarterPackUI) this.game.updateStarterPackUI();
-        if (this.game.showToast) this.game.showToast(t('toast_restore_success'), '#05ffa1');
-      }
-      if (vibrate && vibrate.success) vibrate.success();
-      return { restored: true, noAds: true, starterPack: hasStarter };
-    }
-
-    if (this.game && this.game.showToast) {
-      this.game.showToast(t('toast_restore_not_found'), '#ff5500');
-    }
-    if (vibrate && vibrate.medium) vibrate.medium();
-    return { restored: false, noAds: false, starterPack: false };
-  }
-}
-
-if (typeof window !== 'undefined') {
-  window.BillingManager = BillingManager;
-}
+// === GOOGLE PLAY / APP STORE IAP & MONETIZATION (Modularized in src/monetization.js) ===
+// BillingManager, Dual Currency (Nova Gems), Season Pass, Monthly VIP, and Growth Fund
+// are imported from ./monetization.js and re-exported above.
 
 
 // DOM Elemanları
@@ -504,10 +198,6 @@ const ultimateBtnContainer = document.getElementById('ultimate-btn-container');
 const btnUltimate = document.getElementById('btn-ultimate');
 const ultimateChargeFill = document.getElementById('ultimate-charge-fill');
 const ultimateLabel = document.getElementById('ultimate-label');
-const btnAbility = document.getElementById('btn-ability');
-const abilityCooldownFill = document.getElementById('ability-cooldown-fill');
-const abilityLabel = document.getElementById('ability-label');
-const abilityIcon = document.getElementById('ability-icon');
 
 
 const miniQuestCard = document.getElementById('mini-quest-card');
@@ -1758,7 +1448,7 @@ class Game {
 
     const isHudButtonTarget = (target) => {
       if (!target || !target.closest) return false;
-      return Boolean(target.closest('#btn-ultimate, #btn-ability, #btn-pilot-skill, #btn-pause, .hud-action-btn'));
+      return Boolean(target.closest('#btn-ultimate, #btn-pilot-skill, #btn-pause, .hud-action-btn'));
     };
 
     const handleDragStart = (pointerId, clientX, clientY, target = null) => {
@@ -2901,16 +2591,6 @@ class Game {
         this.triggerUltimate();
       };
       btnUltimate.addEventListener('pointerdown', handleUlt);
-    }
-
-    // Aktif Pilot Yeteneği Buton Dinleyicisi (Tekil ve anında tetikleme)
-    if (btnAbility) {
-      const handleAbi = (e) => {
-        if (e.cancelable) e.preventDefault();
-        e.stopPropagation();
-        this.triggerPilotAbility();
-      };
-      btnAbility.addEventListener('pointerdown', handleAbi);
     }
 
 
@@ -5181,6 +4861,12 @@ class Game {
       }
     }
     if (hangarCrystalsVal && !isGameplayTick) hangarCrystalsVal.textContent = displayText;
+    const novaGems = getNovaGems();
+    this.novaGems = novaGems;
+    const novaEl = document.getElementById('nova-gems-display');
+    if (novaEl) novaEl.textContent = novaGems.toLocaleString();
+    const settingsNovaEl = document.getElementById('settings-nova-gems-val');
+    if (settingsNovaEl) settingsNovaEl.textContent = `${novaGems.toLocaleString()} NG`;
     if (!isGameplayTick) {
       this.updateTechBadge();
       this.updateAugmentsBadge();
@@ -7452,6 +7138,7 @@ class Game {
   }
 
   renderTechUpgrades() {
+    this.updateWorkshopQuickUpgradeBar();
     const btnCodexShortcut = document.getElementById('btn-open-codex-from-tech');
     if (btnCodexShortcut && !btnCodexShortcut._boundCodexShortcut) {
       btnCodexShortcut._boundCodexShortcut = true;
@@ -8195,24 +7882,238 @@ class Game {
     updateSettingsToggles();
     updateNoAdsUI();
     updateStarterPackUI();
+    this.initMonetizationAndAccountUI();
+  }
+
+  updateWorkshopQuickUpgradeBar() {
+    const bar = document.getElementById('workshop-quick-upgrade-bar');
+    const labelEl = document.getElementById('workshop-quick-upgrade-label');
+    const btnEl = document.getElementById('btn-workshop-quick-upgrade');
+    if (!bar || !labelEl || !btnEl) return;
+
+    const catalog = this.getTechCatalog ? this.getTechCatalog() : [];
+    let best = null;
+    for (const item of catalog) {
+      if (item.isInfinite) continue;
+      const lvl = (this.techUpgrades && this.techUpgrades[item.id]) || 0;
+      if (lvl >= item.maxLevel) continue;
+      const cost = item.costs ? item.costs[lvl] : Math.round(item.baseCost * Math.pow(item.costMult || 1.15, lvl));
+      if (this.totalCrystals >= cost && (!best || cost < best.cost)) {
+        best = { item, lvl, cost };
+      }
+    }
+
+    if (!best) {
+      bar.style.display = 'none';
+      return;
+    }
+
+    bar.style.display = 'flex';
+    const nameText = best.item.name || best.item.id;
+    labelEl.textContent = `${nameText} (Lv.${best.lvl} -> ${best.lvl + 1}) • ${best.cost.toLocaleString()} CR`;
+    btnEl.onclick = () => {
+      if (this.totalCrystals < best.cost) return;
+      sounds.init();
+      this.totalCrystals -= best.cost;
+      localStorage.setItem('neon_total_crystals', String(this.totalCrystals));
+      if (!this.techUpgrades) this.techUpgrades = {};
+      this.techUpgrades[best.item.id] = best.lvl + 1;
+      if (this.techUpgrades[best.item.id] >= 10) unlockPlayGamesAchievement('tech_master');
+      if (typeof this.saveTechUpgrades === 'function') this.saveTechUpgrades();
+      else localStorage.setItem('neon_tech_upgrades', JSON.stringify(this.techUpgrades));
+      try { analytics.logTechUpgrade(best.item.id, this.techUpgrades[best.item.id], best.cost, false); } catch (e) {}
+      if (sounds && sounds.playLevelUp) sounds.playLevelUp();
+      else if (sounds && sounds.playPowerup) sounds.playPowerup();
+      if (vibrate && vibrate.success) vibrate.success();
+      this.updateCrystalsDisplay();
+      this.renderTechUpgrades();
+      if (typeof this.updateHangarStage2Guide === 'function') this.updateHangarStage2Guide();
+    };
+  }
+
+  initMonetizationAndAccountUI() {
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
+    const updateMonetizationUI = () => {
+      const bm = this.billingManager;
+      const spState = bm.seasonPass.getState();
+      const spTier = bm.seasonPass.getTierFromXp(spState.xp);
+      const vipActive = bm.isMonthlyVipActive();
+      const vipDays = bm.monthlyVip.getDaysRemaining();
+      const fundOwned = bm.isGrowthFundPurchased();
+      const statusEl = document.getElementById('monetization-status-line');
+      if (statusEl) {
+        statusEl.textContent = `Pass T${spTier}/20 (${spState.premiumUnlocked ? 'PRO' : 'FREE'}) • VIP: ${vipActive ? vipDays + 'd' : 'OFF'} • Fund: ${fundOwned ? 'ON' : 'OFF'}`;
+      }
+      const settingsNovaEl = document.getElementById('settings-nova-gems-val');
+      if (settingsNovaEl) settingsNovaEl.textContent = `${getNovaGems().toLocaleString()} NG`;
+    };
+    this.updateMonetizationUI = updateMonetizationUI;
+
+    const updateAccountUI = () => {
+      const acc = getLinkedAccountState();
+      const badge = document.getElementById('account-link-status-badge');
+      if (badge) {
+        badge.textContent = acc.linked ? (acc.hasGoogle && acc.hasApple ? 'GOOGLE + APPLE' : acc.hasGoogle ? 'GOOGLE' : 'APPLE') : t('account_status_guest');
+        badge.style.color = acc.linked ? '#05ffa1' : '#94a3b8';
+      }
+    };
+    this.updateAccountUI = updateAccountUI;
+
+    const bindOnce = (id, fn) => {
+      const el = document.getElementById(id);
+      if (el && !el._boundMonAcc) {
+        el._boundMonAcc = true;
+        el.addEventListener('click', fn);
+      }
+    };
+
+    bindOnce('btn-menu-nova-gems', () => {
+      const btnSettings = document.getElementById('btn-settings-menu');
+      if (btnSettings) btnSettings.click();
+      const hub = document.getElementById('monetization-hub-section');
+      if (hub && typeof hub.scrollIntoView === 'function') {
+        setTimeout(() => hub.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+      }
+    });
+    bindOnce('btn-buy-season-pass', () => this.billingManager.purchase('neon_season_pass'));
+    bindOnce('btn-claim-season-pass', () => {
+      const res = this.billingManager.seasonPass.claimAllAvailable();
+      if (res.claimedCount > 0) {
+        if (this.showToast) this.showToast(`+${res.totalCrystals} CR / +${res.totalNovaGems} NG`, '#05ffa1');
+      } else if (this.showToast) {
+        this.showToast(t('toast_no_rewards_ready'), '#94a3b8');
+      }
+      updateMonetizationUI();
+    });
+    bindOnce('btn-buy-monthly-vip', () => this.billingManager.purchase('neon_monthly_vip'));
+    bindOnce('btn-claim-vip-daily', () => {
+      const res = this.billingManager.monthlyVip.claimDailyStipend();
+      if (res.success) {
+        if (this.showToast) this.showToast(`VIP +${res.crystals} CR / +${res.novaGems} NG`, '#ffbe0b');
+      } else if (this.showToast) {
+        this.showToast(t('toast_no_rewards_ready'), '#94a3b8');
+      }
+      updateMonetizationUI();
+    });
+    bindOnce('btn-buy-growth-fund', () => this.billingManager.purchase('neon_growth_fund'));
+    bindOnce('btn-claim-growth-fund', () => {
+      const res = this.billingManager.growthFund.claimAllEligible();
+      if (res.claimedCount > 0) {
+        if (this.showToast) this.showToast(`FUND +${res.totalCrystals} CR / +${res.totalNovaGems} NG`, '#22c55e');
+      } else if (this.showToast) {
+        this.showToast(t('toast_no_rewards_ready'), '#94a3b8');
+      }
+      updateMonetizationUI();
+    });
+    bindOnce('btn-link-google', async () => {
+      const res = await linkGoogleAccount();
+      if (res && res.success) {
+        if (this.showToast) this.showToast(t('toast_account_linked_google'), '#05ffa1');
+        if (typeof autoSaveBackupToCloud === 'function' && this.exportSaveString) {
+          autoSaveBackupToCloud(this.exportSaveString()).catch(() => {});
+        }
+      } else if (this.showToast) {
+        this.showToast(t('toast_account_link_unavailable'), '#ffbe0b');
+      }
+      updateAccountUI();
+    });
+    bindOnce('btn-link-apple', async () => {
+      const res = await linkAppleAccount();
+      if (res && res.success) {
+        if (this.showToast) this.showToast(t('toast_account_linked_apple'), '#05ffa1');
+        if (typeof autoSaveBackupToCloud === 'function' && this.exportSaveString) {
+          autoSaveBackupToCloud(this.exportSaveString()).catch(() => {});
+        }
+      } else if (this.showToast) {
+        this.showToast(t('toast_account_link_unavailable'), '#ffbe0b');
+      }
+      updateAccountUI();
+    });
+
+    updateMonetizationUI();
+    updateAccountUI();
+  }
+
+  getChapterTacticalProfile(lvl) {
+    return getChapterTacticalProfile(lvl || this.currentLevel || 1);
+  }
+
+  initChapterObjective(lvl) {
+    this.chapterObjective = new ChapterObjectiveTracker(lvl || this.currentLevel || 1);
+    return this.chapterObjective;
+  }
+
+  _completeChapterObjective() {
+    if (!this.chapterObjective || !this.chapterObjective.completed || this.chapterObjective._rewarded) return;
+    this.chapterObjective._rewarded = true;
+    const reward = this.chapterObjective.getReward();
+    if (reward.crystals > 0) {
+      this.totalCrystals = (this.totalCrystals || 0) + reward.crystals;
+      this.crystalsEarnedThisRun = (this.crystalsEarnedThisRun || 0) + reward.crystals;
+      try { localStorage.setItem('neon_total_crystals', String(this.totalCrystals)); } catch (e) {}
+    }
+    if (reward.novaGems > 0) {
+      addNovaGems(reward.novaGems, this);
+    }
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
+    this.billingManager.seasonPass.addXp(120);
+    if (typeof this.updateCrystalsDisplay === 'function') this.updateCrystalsDisplay();
+    if (typeof this.showToast === 'function') {
+      this.showToast(`OBJECTIVE COMPLETE! +${reward.crystals} CR / +${reward.novaGems} NG`, '#05ffa1');
+    }
+    if (sounds && sounds.playLevelUp) sounds.playLevelUp();
+    if (vibrate && vibrate.success) vibrate.success();
+  }
+
+  spawnCampaignFormation(lvl = null, useSecondary = false) {
+    const profile = this.getChapterTacticalProfile(lvl || this.currentLevel || 1);
+    const pattern = useSecondary ? profile.secondaryFormation : profile.primaryFormation;
+    if (!pattern || typeof pattern.generate !== 'function') return [];
+    const points = pattern.generate(this.width || 400, 5);
+    const spawned = [];
+    for (const pt of points) {
+      const eType = pt.role === 'sniper' ? 'railgun_sniper' : pt.role === 'vanguard' ? 'shield_vanguard' : pt.role === 'swarmer' ? 'cosmic_swarmer' : 'scout';
+      const enemy = new Enemy(pt.x, pt.y, eType, this.difficulty || 1, this.currentLevel || 1);
+      enemy.formationId = pattern.id;
+      enemy.formationRole = pt.role;
+      this.enemies.push(enemy);
+      spawned.push(enemy);
+    }
+    return spawned;
   }
 
   getNoAdsCrystalBonusMultiplier() {
-    return localStorage.getItem('neon_no_ads') === 'true' ? 1.20 : 1.0;
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
+    return this.billingManager.getCrystalBonusMultiplier();
   }
 
   purchaseNoAds() {
-    if (!this.billingManager) this.billingManager = new BillingManager(this);
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
     return this.billingManager.purchase('neon_no_ads');
   }
 
   purchaseStarterPack() {
-    if (!this.billingManager) this.billingManager = new BillingManager(this);
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
     return this.billingManager.purchase('neon_starter_pack');
   }
 
+  purchaseSeasonPass() {
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
+    return this.billingManager.purchase('neon_season_pass');
+  }
+
+  purchaseMonthlyVip() {
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
+    return this.billingManager.purchase('neon_monthly_vip');
+  }
+
+  purchaseGrowthFund() {
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
+    return this.billingManager.purchase('neon_growth_fund');
+  }
+
   restorePurchases() {
-    if (!this.billingManager) this.billingManager = new BillingManager(this);
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
     return this.billingManager.restorePurchases();
   }
 
@@ -9558,7 +9459,8 @@ class Game {
       hpMult,
       speedMult,
       enemyDmgMult,
-      reward
+      reward,
+      tacticalProfile: getChapterTacticalProfile(lvl)
     };
   }
 
@@ -9705,6 +9607,11 @@ class Game {
     }
     localStorage.setItem('neon_total_crystals', this.totalCrystals.toString());
     this.updateCrystalsDisplay();
+
+    // Sezon Bileti XP Ödülü (Bölüm Zaferi)
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
+    this.billingManager.seasonPass.addXp(180 + completedLevel * 10);
+    if (this.updateMonetizationUI) this.updateMonetizationUI();
 
     // Bir sonraki seviye kilidini aç ve aktif seviyeyi ilerlet
     if (completedLevel >= this.unlockedLevel && this.unlockedLevel < 38) {
@@ -13675,8 +13582,6 @@ class Game {
 
     // Bekleme süresini başlat
     this.player.abilityCooldown = this.player.abilityCooldownMax || pilotCfg.cooldown || 600;
-    const btnAbi = document.getElementById('btn-ability');
-    if (btnAbi) btnAbi.classList.remove('ready');
 
     if (pilotId === 'interceptor') {
       // 1. VEGA - KUANTUM ATILMASI / CHRONO DASH (130px hyper-dash, 50 frames i-frames, EMP wake & pulse damage)
@@ -14014,6 +13919,15 @@ class Game {
     this.wave = 1;
     const lvlCfg = this.getLevelConfig(this.selectedLevel);
     this.currentSectorId = this.currentMode === 'classic' ? lvlCfg.sector : 'void';
+    if (this.currentMode === 'classic') {
+      const tactProfile = this.getChapterTacticalProfile(this.selectedLevel || 1);
+      this.initChapterObjective(this.selectedLevel || 1);
+      this.nextFormationTime = tactProfile.formationIntervalSec;
+      this._formationWaveCount = 0;
+    } else {
+      this.chapterObjective = null;
+      this.nextFormationTime = Infinity;
+    }
     this.warpTimer = 0;
     this.particles.setSector(this.currentSectorId, this.width, this.height);
     Enemy.currentSector = this.currentSectorId;
@@ -14264,10 +14178,12 @@ class Game {
       if (mCryBonus > 0) this.player.crystalMultiplier = (this.player.crystalMultiplier || 1.0) * (1 + mCryBonus);
     }
 
-    // Kalıcı Atölye (Tech Tree) & Mastery Reroll Bonusları (+1 VIP Ücretsiz Reroll)
+    // Kalıcı Atölye (Tech Tree) & Mastery Reroll Bonusları (+1 No-Ads + +1 Aylık VIP Ücretsiz Reroll)
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
     this.player.reactorChargeMult = (this.player.reactorChargeMult || 1.0) * (1 + (tech.reactorCharge || 0) * TECH_WORKSHOP_CONFIG.reactorCharge.perLevelMult);
     const vipBonusReroll = localStorage.getItem('neon_no_ads') === 'true' ? 1 : 0;
-    this.player.rerollCount = 1 + vipBonusReroll + (tech.rerollCount || 0) + (this.masteryTree ? ((this.masteryTree.tactics_reroll || 0) + (this.masteryTree.rerollStart || 0)) : 0);
+    const monthlyVipReroll = this.billingManager ? this.billingManager.getExtraFreeRerolls() : 0;
+    this.player.rerollCount = 1 + vipBonusReroll + monthlyVipReroll + (tech.rerollCount || 0) + (this.masteryTree ? ((this.masteryTree.tactics_reroll || 0) + (this.masteryTree.rerollStart || 0)) : 0);
 
     // Gemi Yıldız Yükseltmesi (★1 to ★5 Ascension Bonusları — Toplamsal Might)
     const shipStars = this.getShipStars(this.currentSkinId);
@@ -14884,13 +14800,19 @@ class Game {
         this._hudBossPct = bossPercent;
         bossBarFill.style.width = `${bossPercent}%`;
       }
-      const isPhase2 = !!(this.currentBoss.isEnraged || this.currentBoss.phase === 2);
-      const bossStyleKey = `${this.currentBoss.type}_${isPhase2 ? 2 : 1}`;
+      const bossPhase = this.currentBoss.phase || (this.currentBoss.isEnraged ? 2 : 1);
+      const isPhase3 = bossPhase >= 3;
+      const isPhase2 = !!(this.currentBoss.isEnraged || bossPhase >= 2);
+      const bossStyleKey = `${this.currentBoss.type}_${isPhase3 ? 3 : isPhase2 ? 2 : 1}`;
       if (this._hudBossStyleKey !== bossStyleKey) {
         this._hudBossStyleKey = bossStyleKey;
         if (!this._bossTitleEl) this._bossTitleEl = bossBarContainer.querySelector('.boss-title');
         const bInfo = Enemy.getBossInfo(this.currentBoss.type);
-        if (isPhase2) {
+        if (isPhase3) {
+          bossBarFill.style.background = 'linear-gradient(90deg, #ff0055, #c084fc, #ffd700)';
+          bossBarFill.style.boxShadow = '0 0 14px rgba(255, 0, 85, 0.85)';
+          if (this._bossTitleEl) this._bossTitleEl.textContent = `${bInfo.name} — PHASE III OVERDRIVE`;
+        } else if (isPhase2) {
           bossBarFill.style.background = 'linear-gradient(90deg, #ff1744, #ffd700)';
           bossBarFill.style.boxShadow = '0 0 10px rgba(255, 23, 68, 0.7)';
           if (this._bossTitleEl) this._bossTitleEl.textContent = t('boss_phase_2', { name: bInfo.name });
@@ -14936,64 +14858,6 @@ class Game {
         }
       }
 
-    }
-
-    // Aktif Pilot Yeteneği Butonu & Bekleme Süresi Göstergesi (Dairesel Dolum)
-    // Aktif Pilot Yeteneği Butonu & Bekleme Süresi Göstergesi (Dairesel Dolum)
-    if (btnAbility) {
-      const pilotId = this.selectedPilot || (this.player && this.player.pilotId) || this.activeArchetype || 'interceptor';
-      if (abilityCooldownFill) {
-        if (!this._abilityBtnVisible) {
-          this._abilityBtnVisible = true;
-          btnAbility.classList.remove('hidden');
-        }
-        const cd = Math.max(0, this.player.abilityCooldown || 0);
-        const maxCd = this.player.abilityCooldownMax || 600;
-        const cdPct = (cd / maxCd) * 100;
-        if (this._hudAbilityCdPct === undefined || Math.abs(this._hudAbilityCdPct - cdPct) > 0.5) {
-          this._hudAbilityCdPct = cdPct;
-          const cdDeg = cdPct * 3.6;
-          abilityCooldownFill.style.background = `conic-gradient(from -90deg, rgba(0, 0, 0, 0.75) ${cdDeg}deg, transparent ${cdDeg}deg)`;
-        }
-
-        const pCfg = this.pilots[pilotId] || this.pilots.interceptor;
-        if (abilityIcon && pCfg.icon && abilityIcon.dataset.pilotId !== pilotId) {
-          abilityIcon.innerHTML = pCfg.icon;
-          abilityIcon.dataset.pilotId = pilotId;
-        }
-
-        if (cd <= 0) {
-          if (!btnAbility.classList.contains('ready')) {
-            btnAbility.classList.add('ready');
-            if (this.player && this.player._abilityWasOnCooldown) {
-              this.player._abilityWasOnCooldown = false;
-              if (sounds && sounds.playUltimateReady) sounds.playUltimateReady();
-              else if (sounds && sounds.playPowerup) sounds.playPowerup();
-              vibrate.light();
-            }
-          }
-          if (abilityLabel) {
-            const readyKey = `ready_${pilotId}`;
-            if (this._hudAbilityLabelKey !== readyKey) {
-              this._hudAbilityLabelKey = readyKey;
-              const abilityKey = pilotId === 'dreadnought' ? 'pilot_titan_ability' : pilotId === 'technician' ? 'pilot_nova_ability' : 'pilot_vega_ability';
-              abilityLabel.textContent = t(abilityKey) || pCfg.abilityName;
-            }
-          }
-        } else {
-          if (this.player) this.player._abilityWasOnCooldown = true;
-          if (btnAbility.classList.contains('ready')) {
-            btnAbility.classList.remove('ready');
-          }
-          if (abilityLabel) {
-            const secText = `${Math.ceil(cd / 60)}s`;
-            if (this._hudAbilityLabelKey !== secText) {
-              this._hudAbilityLabelKey = secText;
-              abilityLabel.textContent = secText;
-            }
-          }
-        }
-      }
     }
 
     this.updateHudWeaponsStrip();
@@ -15574,6 +15438,10 @@ class Game {
     let baseMult = 1 + waveBonus + timeBonus + sectorBonus + levelBonus;
     if (this.currentMode === 'storm') {
       baseMult *= 1.65;
+    }
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
+    if (this.billingManager && this.billingManager.isStarterXpBoostActive()) {
+      baseMult *= 1.15;
     }
     return (this.activeMutator && this.activeMutator.xpMult) ? baseMult * this.activeMutator.xpMult : baseMult;
   }
@@ -18583,6 +18451,10 @@ class Game {
     this.modalTransition = null;
     this.resumeRampTimer = 0;
     this.state = 'GAME_OVER';
+    if (!this.billingManager) this.billingManager = new BillingManager(this, NativePurchases);
+    const runPassXp = Math.min(200, Math.max(25, Math.round((this.gameTime || 0) * 1.5 + (this.bossesDefeated || 0) * 60)));
+    this.billingManager.seasonPass.addXp(runPassXp);
+    if (this.updateMonetizationUI) this.updateMonetizationUI();
     if (sounds.playGameOver) sounds.playGameOver();
     const killerSource = this.lastDamageSource || this.lastKillerType || 'hazard';
     this.lastKillerType = killerSource;
@@ -19051,6 +18923,29 @@ class Game {
     if (this.temporalSlowTimer > 0) {
       this.temporalSlowTimer -= dt;
       dt *= 0.35;
+    }
+
+    // Bölüm Ara Görevi (Mid-Chapter Objective) Zamanlayıcısı & Boss Faz 3 İmza Mekaniği Etkileri
+    if (this.currentMode === 'classic' && this.chapterObjective && this.chapterObjective.active) {
+      if (this.chapterObjective.tick(dt / 60)) {
+        this._completeChapterObjective();
+      }
+    }
+    if (this.currentBoss && !this.currentBoss.toRemove && this.player) {
+      if (this.currentBoss.gravityPullStrength > 0 && this.currentBoss.signatureActiveTimer > 0) {
+        const dxG = this.currentBoss.x - this.player.x;
+        const dyG = this.currentBoss.y - this.player.y;
+        const distG = Math.hypot(dxG, dyG) || 1;
+        const pull = Math.min(1.6, this.currentBoss.gravityPullStrength * 0.42) * dt;
+        this.player.x = Math.max(24, Math.min((this.width || 400) - 24, this.player.x + (dxG / distG) * pull));
+        this.player.y = Math.max(80, Math.min((this.height || 700) - 36, this.player.y + (dyG / distG) * pull * 0.55));
+      }
+      if (this.currentBoss.justTriggeredSignature === 'chrono_echo_burst') {
+        this.currentBoss.justTriggeredSignature = null;
+        if (this.particles && typeof this.particles.spawnShockwave === 'function') {
+          this.particles.spawnShockwave(this.currentBoss.x, this.currentBoss.y, '#ffbe0b', 220);
+        }
+      }
     }
 
     // Mini Görev Zamanlayıcısı ve İlerlemesi
@@ -19643,6 +19538,9 @@ class Game {
     // Pasif otomatik kalkan yenilenmesi kaldırıldı: Kalkan SADECE düşen kalkan güçlendiricisi (pickup_shield) veya seviye atlama kartlarıyla yenilenir!
     this.player.shieldRegenTimer = 0;
     this.player.nanoRepairTimer = 0; // Hasar alınınca nanobot onarımı sıfırlanır
+    if (this.chapterObjective && this.chapterObjective.active) {
+      this.chapterObjective.recordEvent('player_hit');
+    }
     if (this.player.activeRelics && this.player.activeRelics.titan_bulkhead) {
       amount = Math.max(1, amount - 2);
     }
@@ -22457,6 +22355,51 @@ class Game {
         this.maybeSpawnArenaObjects();
       }
 
+      // === 38-BÖLÜM TAKTİK FORMASYON & ARA GÖREV DİREKTÖRÜ ===
+      const tactProfile = lvlCfg.tacticalProfile || this.getChapterTacticalProfile(this.selectedLevel || 1);
+      if (this.gameTime >= (this.nextFormationTime || tactProfile.formationIntervalSec) && (lvlCfg.targetDuration - this.gameTime) >= 10) {
+        const useSecondary = ((this._formationWaveCount || 0) % 2) === 1;
+        this.spawnCampaignFormation(this.selectedLevel || 1, useSecondary);
+        this._formationWaveCount = (this._formationWaveCount || 0) + 1;
+        this.nextFormationTime = this.gameTime + tactProfile.formationIntervalSec;
+      }
+      if (
+        this.chapterObjective &&
+        !this.chapterObjective.active &&
+        !this.chapterObjective.completed &&
+        !this.chapterObjective.failed &&
+        this.gameTime >= Math.max(10, lvlCfg.targetDuration * (tactProfile.objectiveTriggerRatio || 0.35)) &&
+        (lvlCfg.targetDuration - this.gameTime) >= 14
+      ) {
+        if (this.chapterObjective.trigger()) {
+          const objDef = this.chapterObjective.profile.objective;
+          const objTitle = t(objDef.titleKey) || objDef.defaultTitle;
+          flashEventBanner(objTitle, 'info');
+          if (objDef.id === 'intercept_convoy') {
+            for (let c = 0; c < objDef.target; c++) {
+              const cx = (this.width || 400) * (c === 0 ? 0.32 : 0.68);
+              const convoy = new Enemy(cx, -35 - c * 42, 'cargo_freighter', 0.9, this.waveSpeedBonus || 1.0);
+              convoy.isConvoyTarget = true;
+              this.enemies.push(convoy);
+            }
+          } else if (objDef.id === 'clear_elites') {
+            for (let eIdx = 0; eIdx < objDef.target; eIdx++) {
+              const ex = 60 + ((this.width || 400) - 120) * (eIdx / Math.max(1, objDef.target - 1));
+              const elite = new Enemy(ex, -40 - eIdx * 28, 'shield_vanguard', Math.max(1.0, lvlCfg.hpMult || 1.0), this.waveSpeedBonus || 1.0);
+              elite.isElite = true;
+              this.enemies.push(elite);
+            }
+          } else if (objDef.id === 'collect_beacons') {
+            for (let bIdx = 0; bIdx < objDef.target; bIdx++) {
+              const bx = (this.width || 400) * (bIdx === 0 ? 0.35 : 0.65);
+              const carrier = new Enemy(bx, -35 - bIdx * 35, 'scout', Math.max(1.0, lvlCfg.hpMult || 1.0), this.waveSpeedBonus || 1.0);
+              carrier.isBeaconCarrier = true;
+              this.enemies.push(carrier);
+            }
+          }
+        }
+      }
+
       // 1. FAZ (12. sn): KOZMİK HAZİNE & ALTIN ASTEROİD AKINTISI (Gold Rush)
       if (this.gameTime >= 12 && !this.intermissionEvents.goldRush && (lvlCfg.targetDuration - this.gameTime) >= 10) {
         this.intermissionEvents.goldRush = true;
@@ -23690,9 +23633,12 @@ class Game {
               sounds.playDeflect();
               this.particles.spawnExplosion(bullet.x, bullet.y, '#38bdf8', 3, 1.2);
             }
-            // Boss Faz 2 (Açık Çekirdek): Zırh plakaları döküldüğü için %30 ekstra hasar alır!
-            if ((enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'))) && enemy.phase === 2) {
+            // Boss Faz 2/3 (Açık Çekirdek): Zırh plakaları döküldüğü için %30 ekstra hasar alır!
+            if ((enemy.isBoss || (enemy.type && enemy.type.startsWith('boss'))) && enemy.phase >= 2) {
               hitDamage *= 1.30;
+              if (enemy.signatureMechanic === 'shield_pylons' && enemy.signatureActiveTimer > 0) {
+                hitDamage *= 0.78;
+              }
             }
 
             // 7. BOSS KIRILABİLİR SİLAH PODLARI & SAVUNMASIZ ÇEKİRDEK (WEAKPOINT)
@@ -24418,6 +24364,19 @@ class Game {
     } else if (enemy.isElite || enemy.type === 'elite_scout') {
       this.elitesKilled = (this.elitesKilled || 0) + 1;
       this.checkAugmentBlueprintDrop('elite');
+    }
+    if (this.chapterObjective && this.chapterObjective.active) {
+      let objDone = false;
+      if (enemy.isConvoyTarget || enemy.type === 'cargo_freighter') {
+        objDone = this.chapterObjective.recordEvent('convoy_kill') || objDone;
+      }
+      if (enemy.isElite || enemy.type === 'elite_scout' || enemy.type === 'shield_vanguard') {
+        objDone = this.chapterObjective.recordEvent('elite_kill') || objDone;
+      }
+      if (enemy.isBeaconCarrier || enemy.formationRole === 'leader' || enemy.formationRole === 'anchor') {
+        objDone = this.chapterObjective.recordEvent('beacon_collect') || objDone;
+      }
+      if (objDone) this._completeChapterObjective();
     }
     if (!isSwarmer) {
       sounds.playExplosion(isThisBoss || enemy.type === 'asteroid_l');

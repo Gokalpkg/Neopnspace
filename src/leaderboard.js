@@ -415,12 +415,9 @@ export async function submitScoreToFirestore(mode, scoreData) {
       if (mode === 'storm') {
         bestScore = Math.max(current.score || 0, scoreData.score || 0);
       } else {
-        const curScoreVal = (current.level || 1) * 1000 + (current.stars || 0);
-        const newScoreVal = (scoreData.level || 1) * 1000 + (scoreData.stars || 0);
-        if (curScoreVal > newScoreVal) {
-          bestLevel = current.level || 1;
-          bestStars = current.stars || 0;
-        }
+        // Alanlar bağımsız olarak max'lanır: firestore.rules level ve stars için ayrı ayrı monoton artış şartı koşar
+        bestLevel = Math.max(Math.floor(current.level || 1), bestLevel);
+        bestStars = Math.max(Math.floor(current.stars || 0), bestStars);
       }
     }
 

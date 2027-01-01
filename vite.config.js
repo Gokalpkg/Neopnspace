@@ -3,8 +3,8 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 
 function readAppVersionInfo() {
-  let version = '1.8.45';
-  let versionCode = 106;
+  let version = '1.8.47';
+  let versionCode = 107;
   try {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
     if (pkg && pkg.version) version = String(pkg.version);
@@ -54,6 +54,27 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
-    sourcemap: false
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
+            return 'vendor-firebase';
+          }
+          if (id.includes('node_modules/@capacitor') || id.includes('node_modules/@capgo')) {
+            return 'vendor-capacitor';
+          }
+          if (id.includes('/src/i18n.js') || id.includes('/src/catalog-i18n.js') || id.includes('\\src\\i18n.js') || id.includes('\\src\\catalog-i18n.js')) {
+            return 'i18n-data';
+          }
+          if (id.includes('/src/monetization.js') || id.includes('/src/account-auth.js') || id.includes('\\src\\monetization.js') || id.includes('\\src\\account-auth.js')) {
+            return 'game-services';
+          }
+          if (id.includes('/src/campaign-director.js') || id.includes('/src/enemies.js') || id.includes('\\src\\campaign-director.js') || id.includes('\\src\\enemies.js')) {
+            return 'game-combat';
+          }
+        }
+      }
+    }
   }
 });
